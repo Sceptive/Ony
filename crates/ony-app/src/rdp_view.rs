@@ -1,0 +1,1092 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Ony
+
+//! An RDP tab: shows an `ony_rdp::Session`'s pictures and sends it the mouse and keys.
+//! Ported from mRemoteNXT's `RDPView.swift`.
+//!
+//! The desktop is asked for at the tab's size in Retina pixels, and follows the tab as the
+//! window changes unless the connection fixes the size (`Res1280x720`, `SmartSize`); a
+//! picture of another size is scaled into the tab, letterboxed. Keys go through
+//! `ony_rdp::keys` with the Mac's own key codes (`ony_platform::key_events`), so shortcuts
+//! and console programs see real keys. Certificates are judged by `ony_rdp::trust`; the
+//! person is asked only when neither the system nor a remembered fingerprint vouches.
+//!
+//! The remote's pointer is shown as a Mac pointer made from its picture while the mouse is
+//! over the desktop (`ony_platform::cursor`; GPUI has only the system's shapes). Text and
+//! pictures go both ways on the clipboard (`ony_platform::clipboard`, `ony_rdp::clipboard`).
+//!
+//! Not yet: files on the clipboard, the wait-for-the-server panel and the statistics window.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::channel::mpsc::{unbounded, UnboundedSender};
+#[cfg(not(test))]
+use futures::StreamExt;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use ony_rdp::keys::{CommandAsCtrl, KeySettings, KeyState, MacKey, Match, Modifiers};
+use ony_rdp::trust::{self, Policy, Store, Verdict};
+use ony_rdp::{CertificateQuestion, Config, Event, Handler, Session};
+
+use crate::dialogs::{self, Choice, Style};
+use crate::prefs::Prefs;
+use crate::strings::{t, tf};
+
+/// The reconnect tries the engine makes before it gives up (RDPCore.c's count).
+const RECONNECT_TRIES: u32 = 10;
+
+/// Once at launch: the key monitor RDP tabs read, OpenSSL's legacy provider (NTLM needs
+/// MD4) and FreeRDP's log, verbose into ~/Library/Logs/Ony when diagnostic logging is on.
+pub fn init(cx: &mut App) {
+    ony_platform::key_events::install();
+    // In the app bundle the legacy provider sits in Contents/Frameworks; a build run from
+    // target/ finds Homebrew's through OpenSSL's own path.
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("Frameworks")))
+        .filter(|d| d.join("legacy.dylib").exists());
+    ony_rdp::init_crypto(bundled.as_deref());
+    let logs = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join("Library/Logs/Ony"))
+        .unwrap_or_else(|| std::env::temp_dir().join("ony-logs"));
+    let on = Prefs::global(cx).diagnostic_logging();
+    if on {
+        let _ = std::fs::create_dir_all(&logs);
+    }
+    ony_rdp::set_diagnostic_logging(on, &logs);
+}
+
+/// The certificates trusted with "Trust and Connect", one store for every window.
+pub fn trust_store(data: &std::path::Path) -> Arc<Store> {
+    static STORE: std::sync::OnceLock<Arc<Store>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| Arc::new(Store::open(&data.join("rdp-certificates.json")))).clone()
+}
+
+/// What a connection of the file asks for. `shared_folder` is Settings' folder, shared when
+/// the connection asks for drives and names none of its own.
+pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, shared_folder: &str) -> Target {
+    let c = doc.cons();
+    let (user, domain) = ony_rdp::split_account(c.username(node), c.domain(node));
+    let password = doc.decrypt_secret(c.encrypted_password(node)).filter(|p| !p.is_empty());
+    let share = c.redirect_disk_drives(node).then(|| {
+        let own = c.redirect_disk_drives_custom(node);
+        if own.is_empty() {
+            shared_folder.to_owned()
+        } else {
+            own.to_owned()
+        }
+    });
+    let share = share.filter(|p| !p.is_empty()).map(std::path::PathBuf::from);
+    let gateway = (c.gateway_usage_method(node) == "Always" || c.gateway_usage_method(node) == "Detect")
+        .then(|| {
+            let (host, port) = ony_rdp::split_host_port(c.gateway_hostname(node), 443);
+            let same = c.gateway_use_connection_credentials(node) == "Yes";
+            let (gu, gd, gp) = if same {
+                (user.clone(), domain.clone(), password.clone().unwrap_or_default())
+            } else {
+                let (u, d) = ony_rdp::split_account(c.gateway_username(node), c.gateway_domain(node));
+                (u, d, doc.decrypt_secret(c.gateway_encrypted_password(node)).unwrap_or_default())
+            };
+            ony_rdp::Gateway {
+                host,
+                port,
+                detect: c.gateway_usage_method(node) == "Detect",
+                same_credentials: same,
+                user: gu,
+                domain: gd,
+                password: gp,
+            }
+        })
+        .filter(|g| !g.host.is_empty());
+    Target {
+        name: c.get(node).map(|n| n.name().to_owned()).unwrap_or_default(),
+        config: Config {
+            host: c.hostname(node).trim().to_owned(),
+            port: u16::try_from(c.port(node)).ok().filter(|p| *p > 0).unwrap_or(3389),
+            user,
+            domain,
+            password,
+            share,
+            sound: ony_rdp::Sound::from_attribute(c.redirect_sound(node)),
+            gateway,
+            ..Default::default()
+        },
+        resolution: c.resolution(node).to_owned(),
+        automatic_resize: c.automatic_resize(node),
+        authentication_level: c.rdp_authentication_level(node).to_owned(),
+    }
+}
+
+/// What an RDP tab tells its window.
+pub enum RdpEvent {
+    /// The session ended, failed connections included.
+    Ended,
+}
+
+impl EventEmitter<RdpEvent> for RdpView {}
+
+/// What a connection asks for, settled when the tab opens.
+#[derive(Clone)]
+pub struct Target {
+    /// The connection's name, for the questions.
+    pub name: String,
+    pub config: Config,
+    /// `Resolution`: FitToWindow, SmartSize, Fullscreen or Res<w>x<h>.
+    pub resolution: String,
+    pub automatic_resize: bool,
+    /// `RDPAuthenticationLevel`.
+    pub authentication_level: String,
+}
+
+/// How the desktop is sized.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sizing {
+    /// The tab's size, followed as it changes when `follows`.
+    Fit { follows: bool },
+    /// A size from the connection, scaled into the tab.
+    Fixed(u32, u32),
+    /// The tab's size when connecting, kept and scaled afterwards (mRemoteNG's SmartSize).
+    Smart,
+}
+
+fn sizing(resolution: &str, automatic_resize: bool) -> Sizing {
+    match resolution {
+        "SmartSize" => Sizing::Smart,
+        // The whole screen: the tab's size here, which full screen makes the screen's.
+        "Fullscreen" => Sizing::Smart,
+        r => match ony_rdp::fixed_size(r) {
+            Some((w, h)) => Sizing::Fixed(w, h),
+            None => Sizing::Fit { follows: automatic_resize },
+        },
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum State {
+    /// Waiting for the tab to have a size.
+    Waiting,
+    Connecting,
+    Up,
+    Reconnecting(u32),
+    /// Ended, with what to say.
+    Ended(String),
+}
+
+/// From the engine's thread to the tab.
+enum Msg {
+    Event(Event),
+    Certificate { question: CertificateQuestion, verdict: Verdict, reply: SyncSender<bool> },
+    Gateway { consent: bool, message: String, reply: SyncSender<bool> },
+}
+
+/// The session's [`Handler`]: certificates are judged here, on the engine's thread (the
+/// system check can go to the network), and only a question reaches the tab.
+struct Bridge {
+    tx: UnboundedSender<Msg>,
+    policy: Policy,
+    store: Arc<Store>,
+}
+
+impl Handler for Bridge {
+    fn event(&self, event: Event) {
+        let _ = self.tx.unbounded_send(Msg::Event(event));
+    }
+
+    fn verify_certificate(&self, question: CertificateQuestion) -> bool {
+        let verdict = trust::evaluate(
+            &question.pem,
+            &question.host,
+            question.port,
+            self.policy,
+            &self.store,
+            trust::system_trusts,
+        );
+        match verdict {
+            Verdict::Accept => true,
+            Verdict::Reject => false,
+            verdict => {
+                let (reply, answer) = sync_channel(1);
+                if self.tx.unbounded_send(Msg::Certificate { question, verdict, reply }).is_err() {
+                    return false;
+                }
+                // The tab gone, or the question dropped unanswered: refused.
+                answer.recv().unwrap_or(false)
+            }
+        }
+    }
+
+    fn gateway_message(&self, consent: bool, message: &str) -> bool {
+        let (reply, answer) = sync_channel(1);
+        if self.tx.unbounded_send(Msg::Gateway { consent, message: message.to_owned(), reply }).is_err() {
+            return false;
+        }
+        answer.recv().unwrap_or(false)
+    }
+}
+
+pub struct RdpView {
+    target: Target,
+    sizing: Sizing,
+    session: Option<Session>,
+    state: State,
+    focus: FocusHandle,
+    image: Option<Arc<RenderImage>>,
+    /// The desktop size in remote pixels, once known.
+    desktop: (u32, u32),
+    /// Where the tab's area and the picture were last laid out.
+    area: Bounds<Pixels>,
+    picture: Bounds<Pixels>,
+    /// The scale the session was asked at (100 = points, 200 = Retina pixels).
+    scale_percent: u32,
+    keys: KeyState,
+    key_settings: KeySettings,
+    /// What to say about the keyboard layout, shown with the first picture.
+    keyboard_notice: Option<String>,
+    notice: Option<String>,
+    wheel: f32,
+    resize: Option<Task<()>>,
+    connected_once: bool,
+    store: Arc<Store>,
+    tx: UnboundedSender<Msg>,
+    /// The Mac clipboard's change count last announced to the remote; None: announce now.
+    clipboard_seen: Option<i64>,
+    /// The remote's pointer as it sent it, and the shape made from it at `pointer_scale`
+    /// points per remote pixel. None: the system's arrow.
+    remote_pointer: Option<ony_rdp::Cursor>,
+    pointer: Option<ony_platform::cursor::Shape>,
+    pointer_scale: f32,
+    /// Whether the remote's pointer is the one showing.
+    pointer_shown: bool,
+    _pump: Task<()>,
+    _clipboard_poll: Task<()>,
+}
+
+impl RdpView {
+    pub fn new(target: Target, store: Arc<Store>, window: &mut Window, cx: &mut Context<Self>) -> RdpView {
+        let (tx, mut rx) = unbounded::<Msg>();
+        let pump = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                // The engine's thread sends; in the UI tests GPUI's scheduler refuses wakeups
+                // from other threads, so there the channel is polled on its clock instead.
+                #[cfg(not(test))]
+                let msg = rx.next().await;
+                #[cfg(test)]
+                let msg = loop {
+                    match rx.try_recv() {
+                        Ok(m) => break Some(m),
+                        Err(futures::channel::mpsc::TryRecvError::Closed) => break None,
+                        Err(_) => cx.background_executor().timer(Duration::from_millis(10)).await,
+                    }
+                };
+                let Some(msg) = msg else { break };
+                if this.update_in(cx, |view, window, cx| view.handle(msg, window, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let sizing = sizing(&target.resolution, target.automatic_resize);
+        // What the Mac copies is offered to the remote, as mRemoteNXT does: the clipboard
+        // has no change notice, so its change count is looked at a few times a second.
+        let clipboard_poll = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            if this.update(cx, |v, _| v.offer_clipboard()).is_err() {
+                break;
+            }
+        });
+        RdpView {
+            target,
+            sizing,
+            session: None,
+            state: State::Waiting,
+            focus: cx.focus_handle(),
+            image: None,
+            desktop: (0, 0),
+            area: Bounds::default(),
+            picture: Bounds::default(),
+            scale_percent: 100,
+            keys: KeyState::default(),
+            key_settings: KeySettings::default(),
+            keyboard_notice: None,
+            notice: None,
+            wheel: 0.,
+            resize: None,
+            connected_once: false,
+            store,
+            tx,
+            clipboard_seen: None,
+            remote_pointer: None,
+            pointer: None,
+            pointer_scale: 0.,
+            pointer_shown: false,
+            _pump: pump,
+            _clipboard_poll: clipboard_poll,
+        }
+    }
+
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    /// For the tests: whether a picture is shown, the desktop size, and where the picture is.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> (bool, (u32, u32), Bounds<Pixels>) {
+        (self.image.is_some() && self.state == State::Up, self.desktop, self.picture)
+    }
+
+    /// Whether the session was up at least once (a failed connection was not).
+    pub fn connected_once(&self) -> bool {
+        self.connected_once
+    }
+
+    /// Sends Ctrl+Alt+Del.
+    pub fn send_ctrl_alt_del(&self) {
+        if let Some(s) = &self.session {
+            s.ctrl_alt_del();
+        }
+    }
+
+    /// The desktop size to ask for in a tab of `area`, and the scale.
+    fn wanted_size(&self, area: Bounds<Pixels>, scale_factor: f32, retina: bool) -> (u32, u32, u32) {
+        if let Sizing::Fixed(w, h) = self.sizing {
+            return (w, h, 100);
+        }
+        let scale = if retina { scale_factor } else { 1. };
+        let (w, h) = ony_rdp::fit_size(f32::from(area.size.width) * scale, f32::from(area.size.height) * scale);
+        (w, h, (scale * 100.).round() as u32)
+    }
+
+    /// Starts (or starts again) the session at the tab's size.
+    fn start(&mut self, scale_factor: f32, cx: &mut Context<Self>) {
+        let prefs = Prefs::global(cx);
+        let (w, h, scale) = self.wanted_size(self.area, scale_factor, prefs.rdp_optimize_for_retina());
+        let mut config = self.target.config.clone();
+        config.width = w;
+        config.height = h;
+        config.scale_percent = scale;
+        config.legacy_graphics =
+            config.legacy_graphics || prefs.legacy_graphics_hosts().contains(&config.host.to_lowercase());
+        self.key_settings = KeySettings {
+            option_sends_alt: prefs.rdp_option_sends_alt(),
+            command_as_ctrl: CommandAsCtrl::from_pref(&prefs.rdp_command_as_ctrl()),
+            layout_exact: false,
+            iso: ony_platform::key_events::keyboard_is_iso(),
+        };
+        // The layout goes out with the logon: without it the server reads key positions
+        // through whatever layout the session happens to have.
+        self.keyboard_notice = None;
+        if prefs.rdp_scancode_typing() {
+            let id = ony_platform::key_events::input_source_id().unwrap_or_default();
+            let name = id.rsplit('.').next().unwrap_or("?").to_owned();
+            match ony_rdp::keys::klid_for_input_source(&id) {
+                Some((klid, m)) => {
+                    config.keyboard_layout = Some(klid);
+                    self.key_settings.layout_exact = m == Match::Exact;
+                    if m == Match::Closest {
+                        self.keyboard_notice = Some(tf("Keyboard.Closest", &[&name]));
+                    }
+                }
+                None => self.keyboard_notice = Some(tf("Keyboard.Unknown", &[&name])),
+            }
+        }
+        let policy = Policy::from_pref(&prefs.rdp_server_verification()).effective(&self.target.authentication_level);
+        let bridge = Arc::new(Bridge { tx: self.tx.clone(), policy, store: self.store.clone() });
+        self.desktop = (w, h);
+        self.scale_percent = scale;
+        self.keys = KeyState::default();
+        self.clipboard_seen = None;
+        self.set_remote_pointer(None);
+        match Session::start(&config, bridge) {
+            Ok(s) => {
+                self.session = Some(s);
+                self.state = State::Connecting;
+            }
+            Err(e) => self.state = State::Ended(e.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// The connection's settings changed in the file: the next connection (this tab's own
+    /// Reconnect, or the engine's after a legacy-graphics hint) uses them.
+    pub fn set_target(&mut self, target: Target) {
+        self.sizing = sizing(&target.resolution, target.automatic_resize);
+        self.target = target;
+    }
+
+    /// Connects again in this tab.
+    pub fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session = None;
+        self.state = State::Waiting;
+        self.start(window.scale_factor(), cx);
+        window.focus(&self.focus, cx);
+    }
+
+    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Event(e) => self.event(e, window, cx),
+            Msg::Certificate { question, verdict, reply } => self.ask_certificate(question, verdict, reply, window, cx),
+            Msg::Gateway { consent, message, reply } => {
+                let reply = Rc::new(RefCell::new(Some(reply)));
+                let answer = move |yes: bool| {
+                    let reply = reply.clone();
+                    move |_: &mut Window, _: &mut App| {
+                        if let Some(r) = reply.borrow_mut().take() {
+                            let _ = r.send(yes);
+                        }
+                    }
+                };
+                let choices = if consent {
+                    vec![
+                        Choice::new(t("Gateway.Accept"), Style::Primary, answer(true)),
+                        Choice::cancel(t("Gateway.Decline")),
+                    ]
+                } else {
+                    vec![Choice::new(t("Gateway.OK"), Style::Primary, answer(true))]
+                };
+                dialogs::ask(window, cx, tf("Gateway.MessageTitle", &[&self.target.name]), message, choices);
+            }
+        }
+    }
+
+    fn event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Connected { width, height } => {
+                self.desktop = (width, height);
+                self.connected_once = true;
+                self.state = State::Up;
+            }
+            Event::Frame => {
+                self.take_frame(window);
+                if matches!(self.state, State::Connecting | State::Reconnecting(_)) {
+                    self.state = State::Up;
+                }
+                if let Some(n) = self.keyboard_notice.take() {
+                    self.show_notice(n, cx);
+                }
+            }
+            Event::Reconnecting(n) => self.state = State::Reconnecting(n),
+            Event::Disconnected { error, reason } => {
+                let text = match (reason, error) {
+                    (Some(r), Some(e)) => format!("{}\n{e}", t(&r)),
+                    (Some(r), None) => t(&r).to_owned(),
+                    (None, Some(e)) => e,
+                    (None, None) => t("RDP.Disconnected").to_owned(),
+                };
+                self.state = State::Ended(text);
+                self.release_keys();
+                self.set_remote_pointer(None);
+                cx.emit(RdpEvent::Ended);
+            }
+            Event::LegacyGraphicsSuggested => {
+                // The pipeline went out before the server said what it is, so this
+                // connection cannot be saved: connect again on the classic path.
+                let host = self.target.config.host.clone();
+                Prefs::update(cx, |p| p.add_legacy_graphics_host(&host));
+                self.show_notice(t("Status.ReconnectingLegacyGraphics").to_owned(), cx);
+                self.reconnect(window, cx);
+            }
+            Event::Cursor(c) => {
+                self.set_remote_pointer(match c {
+                    ony_rdp::Cursor::Default => None,
+                    c => Some(c),
+                });
+                return;
+            }
+            // The engine fetches what the remote copied itself (text first), and it comes
+            // as RemoteClipboardData.
+            Event::RemoteClipboard { .. } => return,
+            Event::RemoteClipboardData { format, data } => {
+                self.take_remote_clipboard(format, &data);
+                return;
+            }
+            Event::ClipboardWanted { format } => {
+                self.give_clipboard(format);
+                return;
+            }
+            // Offered again when the channel is back.
+            Event::ClipboardClosed => {
+                self.clipboard_seen = None;
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Tells the remote what the Mac's clipboard holds, when it changed since it was last
+    /// told. Kept for later while the channel is not up.
+    fn offer_clipboard(&mut self) {
+        let (Some(s), State::Up) = (&self.session, &self.state) else { return };
+        let Some(count) = ony_platform::clipboard::change_count() else { return };
+        if self.clipboard_seen == Some(count) {
+            return;
+        }
+        let kinds = ony_platform::clipboard::kinds();
+        if s.announce_clipboard(kinds.text, kinds.image) {
+            self.clipboard_seen = Some(count);
+        }
+    }
+
+    /// The remote pastes: the Mac's clipboard in the format it asked for, or nothing.
+    fn give_clipboard(&self, format: u32) {
+        let Some(s) = &self.session else { return };
+        let data = match format {
+            ony_rdp::CF_UNICODETEXT => {
+                ony_platform::clipboard::read_text().map(|t| ony_rdp::clipboard::text_to_remote(&t))
+            }
+            ony_rdp::CF_DIB | ony_rdp::CF_DIBV5 => {
+                ony_platform::clipboard::read_bmp().and_then(|b| ony_rdp::clipboard::bmp_to_dib(&b))
+            }
+            _ => None,
+        };
+        s.provide_clipboard(data.as_deref());
+    }
+
+    /// What the remote copied, onto the Mac's clipboard. Not offered back to the remote.
+    fn take_remote_clipboard(&mut self, format: u32, data: &[u8]) {
+        let written = match format {
+            ony_rdp::CF_UNICODETEXT => ony_platform::clipboard::write_text(&ony_rdp::clipboard::text_from_remote(data)),
+            ony_rdp::CF_DIB | ony_rdp::CF_DIBV5 => {
+                ony_rdp::clipboard::dib_to_bmp(data).is_some_and(|b| ony_platform::clipboard::write_bmp(&b))
+            }
+            _ => false,
+        };
+        if written {
+            self.clipboard_seen = ony_platform::clipboard::change_count();
+        }
+    }
+
+    /// The remote's pointer changed: None is the system's arrow.
+    fn set_remote_pointer(&mut self, pointer: Option<ony_rdp::Cursor>) {
+        self.remote_pointer = pointer;
+        self.pointer = None;
+        self.pointer_scale = 0.;
+        if self.pointer_shown {
+            self.show_pointer();
+        }
+    }
+
+    /// Shows the remote's pointer (over the picture), made at the picture's scale.
+    fn show_pointer(&mut self) {
+        let scale = if self.desktop.0 > 0 { f32::from(self.picture.size.width) / self.desktop.0 as f32 } else { 1. };
+        if self.pointer.is_none() || (scale - self.pointer_scale).abs() > 0.001 {
+            self.pointer = self.remote_pointer.as_ref().and_then(|c| pointer_shape(c, scale));
+            self.pointer_scale = scale;
+        }
+        match &self.pointer {
+            Some(p) => p.set(),
+            None => ony_platform::cursor::set_arrow(),
+        }
+        self.pointer_shown = true;
+    }
+
+    /// The system's arrow again, when the mouse leaves the picture.
+    fn hide_pointer(&mut self) {
+        if self.pointer_shown {
+            ony_platform::cursor::set_arrow();
+            self.pointer_shown = false;
+        }
+    }
+
+    /// The newest picture, as an image GPUI can draw. The engine's alpha is not the
+    /// desktop's (it is 0 in places), so it is made opaque.
+    fn take_frame(&mut self, window: &mut Window) {
+        let Some(session) = &self.session else { return };
+        let image = session.frames().with(|f| {
+            if f.width == 0 || f.height == 0 || f.bgra.len() < (f.stride * (f.height - 1) + f.width * 4) as usize {
+                return None;
+            }
+            let row = f.width as usize * 4;
+            let mut pixels = Vec::with_capacity(row * f.height as usize);
+            if f.stride as usize == row {
+                pixels.extend_from_slice(&f.bgra[..row * f.height as usize]);
+            } else {
+                for y in 0..f.height as usize {
+                    pixels.extend_from_slice(&f.bgra[y * f.stride as usize..][..row]);
+                }
+            }
+            opaque(&mut pixels);
+            // GPUI keeps images as B G R A in an RgbaImage's buffer.
+            let buffer = image::RgbaImage::from_raw(f.width, f.height, pixels)?;
+            Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
+        });
+        if let Some(image) = image {
+            if let Some(old) = self.image.replace(image) {
+                let _ = window.drop_image(old);
+            }
+        }
+    }
+
+    fn show_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notice = Some(text.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(7)).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.notice.as_deref() == Some(text.as_str()) {
+                    v.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn ask_certificate(
+        &mut self,
+        q: CertificateQuestion,
+        verdict: Verdict,
+        reply: SyncSender<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (info, previous) = match verdict {
+            Verdict::AskNew(info) => (info, None),
+            Verdict::AskChanged { info, previous } => (info, Some(previous)),
+            Verdict::Accept => {
+                let _ = reply.send(true);
+                return;
+            }
+            Verdict::Reject => {
+                let _ = reply.send(false);
+                return;
+            }
+        };
+        let target = if q.gateway { tf("Cert.GatewayTarget", &[&q.host]) } else { q.host.clone() };
+        let date = |s: Option<i64>| s.map(format_date).unwrap_or_else(|| "?".into());
+        let mut details = tf(
+            "Cert.Details",
+            &[&info.subject, &info.issuer, &date(info.not_before), &date(info.not_after), &info.fingerprint],
+        );
+        if info.self_signed {
+            details += &format!("\n\n{}", t("Cert.SelfSigned"));
+        }
+        let reply = Rc::new(RefCell::new(Some(reply)));
+        let store = self.store.clone();
+        let key = trust::store_key(&q.host, q.port);
+        let answer = move |yes: bool, remember: bool| {
+            let (reply, store, key, info) = (reply.clone(), store.clone(), key.clone(), info.clone());
+            move |_: &mut Window, _: &mut App| {
+                if remember {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    let _ = store.remember(&key, &info, now);
+                }
+                if let Some(r) = reply.borrow_mut().take() {
+                    let _ = r.send(yes);
+                }
+            }
+        };
+        let name = self.target.name.clone();
+        match previous {
+            Some(previous) => {
+                let body = format!(
+                    "{}\n\n{details}\n\n{}",
+                    t("Cert.ChangedBody"),
+                    tf("Cert.PreviousFingerprint", &[&previous])
+                );
+                // Changed: the dangerous case; refusing comes first.
+                dialogs::ask(
+                    window,
+                    cx,
+                    tf("Cert.ChangedTitle", &[&target, &name]),
+                    body,
+                    vec![
+                        Choice::cancel(t("Cert.Cancel")),
+                        Choice::new(t("Cert.TrustNew"), Style::Danger, answer(true, true)),
+                    ],
+                );
+            }
+            None => {
+                let body = format!("{}\n\n{details}", t("Cert.NewBody"));
+                dialogs::ask(
+                    window,
+                    cx,
+                    tf("Cert.NewTitle", &[&target, &name]),
+                    body,
+                    vec![
+                        Choice::cancel(t("Cert.Cancel")),
+                        Choice::new(t("Cert.ConnectOnce"), Style::Plain, answer(true, false)),
+                        Choice::new(t("Cert.TrustAndRemember"), Style::Primary, answer(true, true)),
+                    ],
+                );
+            }
+        }
+    }
+
+    /// The tab's area changed: start, or follow it with the desktop (debounced).
+    fn laid_out(&mut self, area: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let changed = area.size != self.area.size;
+        self.area = area;
+        if area.size.width < px(100.) || area.size.height < px(100.) {
+            return;
+        }
+        if self.state == State::Waiting && self.session.is_none() {
+            self.start(window.scale_factor(), cx);
+            return;
+        }
+        if !changed || self.sizing != (Sizing::Fit { follows: true }) || self.state != State::Up {
+            return;
+        }
+        let (w, h, scale) = self.wanted_size(area, window.scale_factor(), Prefs::global(cx).rdp_optimize_for_retina());
+        if (w, h) == self.desktop {
+            return;
+        }
+        self.resize = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let _ = this.update(cx, |v, _| {
+                if let Some(s) = &v.session {
+                    v.desktop = (w, h);
+                    s.resize(w, h, scale);
+                }
+            });
+        }));
+    }
+
+    /// A point in the window to the desktop's pixels.
+    fn remote_point(&self, p: Point<Pixels>) -> (i32, i32) {
+        let b = self.picture;
+        let (dw, dh) = self.desktop;
+        if b.size.width <= px(0.) || b.size.height <= px(0.) || dw == 0 || dh == 0 {
+            return (0, 0);
+        }
+        let nx = f32::from(p.x - b.origin.x) / f32::from(b.size.width);
+        let ny = f32::from(p.y - b.origin.y) / f32::from(b.size.height);
+        let x = (nx * dw as f32).round().clamp(0., dw as f32 - 1.) as i32;
+        let y = (ny * dh as f32).round().clamp(0., dh as f32 - 1.) as i32;
+        (x, y)
+    }
+
+    fn button(b: MouseButton) -> Option<i32> {
+        match b {
+            MouseButton::Left => Some(1),
+            MouseButton::Right => Some(2),
+            MouseButton::Middle => Some(3),
+            _ => None,
+        }
+    }
+
+    fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let (Some(s), Some(b)) = (&self.session, Self::button(e.button)) else { return };
+        let (x, y) = self.remote_point(e.position);
+        s.mouse_button(b, true, x, y);
+        cx.stop_propagation();
+    }
+
+    fn mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (Some(s), Some(b)) = (&self.session, Self::button(e.button)) else { return };
+        let (x, y) = self.remote_point(e.position);
+        s.mouse_button(b, false, x, y);
+        cx.stop_propagation();
+    }
+
+    fn mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        let over = self.picture.contains(&e.position) && self.state == State::Up;
+        if over {
+            // Every move: AppKit puts GPUI's arrow back whenever the window's cursor
+            // rectangles are redone.
+            self.show_pointer();
+        } else {
+            self.hide_pointer();
+        }
+        if !self.picture.contains(&e.position) && e.pressed_button.is_none() {
+            return;
+        }
+        if let Some(s) = &self.session {
+            let (x, y) = self.remote_point(e.position);
+            s.mouse_move(x, y);
+        }
+    }
+
+    fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        // Lines as they are; a trackpad's pixels in notches of about a line.
+        self.wheel += match e.delta {
+            ScrollDelta::Lines(d) => d.y,
+            ScrollDelta::Pixels(d) => f32::from(d.y) / 20.,
+        };
+        let steps = self.wheel.trunc();
+        if steps != 0. {
+            self.wheel -= steps;
+            let (x, y) = self.remote_point(e.position);
+            s.scroll(steps as i32, x, y);
+        }
+        cx.stop_propagation();
+    }
+
+    /// The key event AppKit recorded for the one GPUI is handling.
+    fn mac_key(down: bool) -> Option<MacKey> {
+        let raw = ony_platform::key_events::last()?;
+        (!raw.flags_changed).then(|| MacKey {
+            code: raw.code,
+            down,
+            modifiers: Modifiers::from_ns_flags(raw.flags),
+            characters: raw.characters,
+            characters_ignoring: raw.characters_ignoring,
+        })
+    }
+
+    fn key_down(&mut self, _: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (Some(s), Some(k)) = (&self.session, Self::mac_key(true)) else { return };
+        s.send(&self.keys.key(&k, &self.key_settings));
+        cx.stop_propagation();
+    }
+
+    fn key_up(&mut self, _: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (Some(s), Some(k)) = (&self.session, Self::mac_key(false)) else { return };
+        s.send(&self.keys.key(&k, &self.key_settings));
+        cx.stop_propagation();
+    }
+
+    fn modifiers_changed(&mut self, _: &ModifiersChangedEvent, _: &mut Window, _: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let Some(raw) = ony_platform::key_events::last() else { return };
+        s.send(&self.keys.modifiers_changed(Modifiers::from_ns_flags(raw.flags), &self.key_settings));
+    }
+
+    /// Lets go of every modifier the server holds, so none sticks when the tab loses the keyboard.
+    fn release_keys(&mut self) {
+        let actions = self.keys.release_all();
+        if let Some(s) = &self.session {
+            s.send(&actions);
+        }
+    }
+}
+
+impl Drop for RdpView {
+    fn drop(&mut self) {
+        // The session closes as it drops; the engine's thread ends in the background.
+        self.session.take();
+    }
+}
+
+/// The remote's pointer as a Mac pointer, `scale` points per remote pixel.
+fn pointer_shape(c: &ony_rdp::Cursor, scale: f32) -> Option<ony_platform::cursor::Shape> {
+    let ony_rdp::Cursor::Shape { bgra, width, height, hot_x, hot_y } = c else {
+        return ony_platform::cursor::Shape::hidden();
+    };
+    let png = pointer_png(bgra, *width, *height)?;
+    let s = f64::from(scale.max(0.01));
+    ony_platform::cursor::Shape::from_png(
+        &png,
+        f64::from(*width) * s,
+        f64::from(*height) * s,
+        (f64::from(*hot_x) * s, f64::from(*hot_y) * s),
+    )
+}
+
+/// B G R A with straight alpha as a PNG.
+fn pointer_png(bgra: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
+        return None;
+    }
+    let mut rgba = bgra[..(width * height * 4) as usize].to_vec();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    let image = image::RgbaImage::from_raw(width, height, rgba)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// Every pixel's alpha to 255.
+fn opaque(pixels: &mut [u8]) {
+    for px in pixels.as_chunks_mut::<4>().0 {
+        px[3] = 0xFF;
+    }
+}
+
+/// Seconds since 1970 as a date, YYYY-MM-DD (UTC).
+fn format_date(seconds: i64) -> String {
+    // Howard Hinnant's civil_from_days.
+    let z = seconds.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Where a picture of `size` goes in `area`: as large as fits, centred.
+fn letterbox(area: Bounds<Pixels>, size: (u32, u32)) -> Bounds<Pixels> {
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
+    let s = (aw / w).min(ah / h);
+    let (dw, dh) = (w * s, h * s);
+    Bounds::new(
+        point(area.origin.x + px((aw - dw) / 2.), area.origin.y + px((ah - dh) / 2.)),
+        gpui_kit::size(px(dw), px(dh)),
+    )
+}
+
+impl Render for RdpView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let image = self.image.clone();
+        let desktop = self.desktop;
+        // Lost focus: no modifier may stay down on the server.
+        if !self.focus.is_focused(window) && self.session.is_some() {
+            let actions = self.keys.release_all();
+            if let (Some(s), false) = (&self.session, actions.is_empty()) {
+                s.send(&actions);
+            }
+        }
+        let picture = canvas(
+            {
+                let entity = entity.clone();
+                move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                    entity.update(cx, |v, cx| {
+                        v.picture = letterbox(bounds, if v.desktop.0 > 0 { v.desktop } else { (1, 1) });
+                        v.laid_out(bounds, window, cx);
+                    });
+                }
+            },
+            move |bounds, (), window, _| {
+                if let Some(image) = image {
+                    let size = image.size(0);
+                    let at = letterbox(bounds, (size.width.0 as u32, size.height.0 as u32));
+                    let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
+                }
+                let _ = desktop;
+            },
+        )
+        .size_full();
+
+        let host = self.target.config.host.clone();
+        let status: Option<(String, bool)> = match &self.state {
+            State::Waiting | State::Connecting if self.image.is_none() => Some((tf("VNC.Connecting", &[&host]), false)),
+            State::Reconnecting(0) => Some((tf("RDP.Reconnecting", &[&host]), false)),
+            State::Reconnecting(n) => {
+                Some((tf("RDP.ReconnectingAttempt", &[&host, &n.to_string(), &RECONNECT_TRIES.to_string()]), false))
+            }
+            State::Ended(text) => Some((text.clone(), true)),
+            _ => None,
+        };
+        let notice = self.notice.clone();
+
+        div()
+            .id("rdp")
+            .track_focus(&self.focus)
+            .key_context("Rdp")
+            .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(Self::key_up))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .on_action(cx.listener(|v, _: &crate::app::SendCtrlAltDel, _, _| v.send_ctrl_alt_del()))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_hover(cx.listener(|v, hovered: &bool, _, _| {
+                if !hovered {
+                    v.hide_pointer();
+                }
+            }))
+            .on_scroll(cx.listener(Self::scroll))
+            .relative()
+            .size_full()
+            .bg(rgb(0x000000))
+            .child(picture)
+            .when_some(notice, |d, n| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .px_4()
+                        .py_2()
+                        .bg(rgba(0x000000c0))
+                        .text_color(rgb(0xffffff))
+                        .text_sm()
+                        .text_center()
+                        .child(n),
+                )
+            })
+            .when_some(status, |d, (text, ended)| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .max_w(px(560.))
+                                .px_4()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgba(0x000000a6))
+                                .text_color(rgb(0xffffff))
+                                .text_center()
+                                .whitespace_normal()
+                                .children(text.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
+                        )
+                        .when(ended, |d| {
+                            d.child(
+                                Button::new("rdp-reconnect")
+                                    .primary()
+                                    .label(t("RDP.ReconnectNow"))
+                                    .on_click(cx.listener(|v, _, window, cx| v.reconnect(window, cx))),
+                            )
+                        }),
+                )
+            })
+            // Found by the UI tests; nothing outside them.
+            .test_support()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn the_remote_pointer_becomes_a_png_with_its_colours_and_alpha() {
+        // One blue pixel, half transparent; one red, opaque. B G R A.
+        let png = pointer_png(&[255, 0, 0, 128, 0, 0, 255, 255], 2, 1).expect("a png");
+        let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap().to_rgba8();
+        assert_eq!(back.get_pixel(0, 0).0, [0, 0, 255, 128]);
+        assert_eq!(back.get_pixel(1, 0).0, [255, 0, 0, 255]);
+        assert_eq!(pointer_png(&[0; 4], 2, 1), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn dates() {
+        assert_eq!(format_date(0), "1970-01-01");
+        assert_eq!(format_date(1_798_761_600), "2027-01-01");
+        assert_eq!(format_date(951_782_400), "2000-02-29");
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_resolution_decides_the_sizing() {
+        assert_eq!(sizing("FitToWindow", true), Sizing::Fit { follows: true });
+        assert_eq!(sizing("FitToWindow", false), Sizing::Fit { follows: false });
+        assert_eq!(sizing("", true), Sizing::Fit { follows: true });
+        assert_eq!(sizing("SmartSize", true), Sizing::Smart);
+        assert_eq!(sizing("Res1280x720", true), Sizing::Fixed(1280, 720));
+    }
+
+    #[::core::prelude::v1::test]
+    fn pictures_are_letterboxed() {
+        let area = Bounds::new(point(px(0.), px(0.)), gpui_kit::size(px(200.), px(100.)));
+        let b = letterbox(area, (100, 100));
+        assert_eq!((b.origin.x, b.size.width, b.size.height), (px(50.), px(100.), px(100.)));
+    }
+}

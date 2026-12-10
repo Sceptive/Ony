@@ -1,0 +1,31 @@
+[package]
+name = "ony-platform"
+description = "Ony's per-OS places: configuration and data folders, and the system secret store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror = "2"
+# Backup names carry the local time, as mRemoteNXT's do.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+# Keychain on macOS, Credential Manager on Windows, Secret Service over D-Bus elsewhere.
+# keyring 3.6 rather than 4.x: 4 splits the stores into separate crates that are not settled
+# yet; moving is a deps/ change of its own. The pure-Rust D-Bus client avoids libdbus.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "=3.6.3", features = ["apple-native"] }
+objc2 = "0.6"
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "NSEvent", "block2", "NSPasteboard", "NSImageRep", "NSBitmapImageRep", "NSImage", "NSCursor",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "NSData", "NSString", "NSArray", "NSDictionary", "NSGeometry", "NSObject",
+] }
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "=3.6.3", features = ["windows-native"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
+keyring = { version = "=3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }

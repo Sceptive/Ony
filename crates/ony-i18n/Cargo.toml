@@ -1,0 +1,10 @@
+[package]
+name = "ony-i18n"
+description = "Ony's interface text: the .lproj string tables, the language choice and the %@ formatter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sys-locale = "0.3"

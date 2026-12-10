@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Ony
+
+//! Ony's preferences: `preferences.json` in the configuration folder, shared by every
+//! window. Keys and defaults are mRemoteNXT's (`Preferences.swift`, UserDefaults), so
+//! importing its settings is a copy. Keys Ony does not know, such as the RDP and VNC ones
+//! before those phases, are kept as they are.
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{App, Global};
+use ony_core::quick_connect::{HistoryEntry, PROTOCOLS};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+/// mRemoteNXT's `ExternalTool`: a command line with `%Host%`-style macros.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalTool {
+    #[serde(default = "new_tool_id")]
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "commandLine")]
+    pub command_line: String,
+}
+
+fn new_tool_id() -> String {
+    ony_core::model::new_id().to_uppercase()
+}
+
+impl ExternalTool {
+    pub fn new(name: &str, command_line: &str) -> ExternalTool {
+        ExternalTool { id: new_tool_id(), name: name.into(), command_line: command_line.into() }
+    }
+}
+
+/// One file's open tabs, to reopen next time: node Ids and panels, never passwords.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSessions {
+    pub file: String,
+    pub items: Vec<SavedItem>,
+    #[serde(rename = "selectedNodeID")]
+    pub selected_node_id: Option<String>,
+    #[serde(default)]
+    pub selected_sftp: bool,
+    pub selected_panel: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedItem {
+    #[serde(rename = "nodeID")]
+    pub node_id: String,
+    pub sftp: bool,
+    pub panel: String,
+}
+
+pub struct Prefs {
+    path: Option<PathBuf>,
+    values: Map<String, Value>,
+}
+
+impl Global for Prefs {}
+
+/// A window's frame, in GPUI's coordinates for the display it is on (top left of that
+/// display at 0,0), and the display by its stable UUID.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedFrame {
+    pub display: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The terminal theme mRemoteNXT starts with.
+pub const DEFAULT_THEME: &str = "Implicit";
+
+impl Prefs {
+    pub fn load() -> Prefs {
+        let path = ony_platform::paths::Places::detect().map(|p| p.config.join("preferences.json"));
+        Prefs::load_from(path)
+    }
+
+    pub fn load_from(path: Option<PathBuf>) -> Prefs {
+        let values = path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        Prefs { path, values }
+    }
+
+    pub fn global(cx: &App) -> &Prefs {
+        cx.global::<Prefs>()
+    }
+
+    /// Changes the preferences and writes them, without redrawing the windows: for what
+    /// Ony keeps for itself, such as where the window was.
+    pub fn update_quietly(cx: &mut App, f: impl FnOnce(&mut Prefs)) {
+        f(cx.global_mut::<Prefs>());
+        cx.global::<Prefs>().store();
+    }
+
+    /// Changes the preferences and writes them.
+    pub fn update(cx: &mut App, f: impl FnOnce(&mut Prefs)) {
+        f(cx.global_mut::<Prefs>());
+        cx.global::<Prefs>().store();
+        cx.refresh_windows();
+    }
+
+    fn store(&self) {
+        let Some(path) = &self.path else { return };
+        if let Some(dir) = path.parent() {
+            let _ = ony_platform::paths::create_private_dir(dir);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&Value::Object(self.values.clone())) {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, path);
+            }
+        }
+    }
+
+    // MARK: plain values
+
+    pub fn bool(&self, key: &str, default: bool) -> bool {
+        self.values.get(key).and_then(Value::as_bool).unwrap_or(default)
+    }
+
+    pub fn number(&self, key: &str, default: f64) -> f64 {
+        self.values.get(key).and_then(Value::as_f64).unwrap_or(default)
+    }
+
+    pub fn string(&self, key: &str, default: &str) -> String {
+        self.values.get(key).and_then(Value::as_str).unwrap_or(default).to_owned()
+    }
+
+    pub fn set(&mut self, key: &str, value: impl Into<Value>) {
+        self.values.insert(key.into(), value.into());
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.values.remove(key);
+    }
+
+    // MARK: settings, with mRemoteNXT's defaults
+
+    pub fn language_choice(&self) -> String {
+        self.string("languageChoice", ony_i18n::AUTO)
+    }
+    pub fn terminal_font_size(&self) -> f32 {
+        self.number("terminalFontSize", 13.0).clamp(MIN_FONT, MAX_FONT) as f32
+    }
+    pub fn terminal_theme(&self) -> String {
+        self.string("terminalTheme", DEFAULT_THEME)
+    }
+    pub fn scrollback_lines(&self) -> usize {
+        self.number("scrollbackLines", 10_000.0).clamp(0.0, 1_000_000.0) as usize
+    }
+    pub fn option_as_meta(&self) -> bool {
+        self.bool("optionAsMetaKey", false)
+    }
+    pub fn copy_on_select(&self) -> bool {
+        self.bool("copyOnSelect", false)
+    }
+    pub fn show_protocol(&self) -> bool {
+        self.bool("showProtocol", false)
+    }
+    pub fn command_w_closes_tab(&self) -> bool {
+        self.bool("commandWClosesTab", true)
+    }
+    pub fn update_tab_title_from_terminal(&self) -> bool {
+        self.bool("updateTabTitleFromTerminal", true)
+    }
+    pub fn close_tab_on_disconnect(&self) -> bool {
+        self.bool("closeTabOnDisconnect", false)
+    }
+    pub fn reopen_switches_to_tab(&self) -> bool {
+        self.bool("reopenSwitchesToTab", false)
+    }
+    pub fn restore_sessions(&self) -> bool {
+        self.bool("restoreSessions", true)
+    }
+    pub fn restore_windows(&self) -> bool {
+        self.bool("restoreWindows", true)
+    }
+    pub fn autosave_minutes(&self) -> u64 {
+        self.number("autosaveMinutes", 5.0).clamp(0.0, 1440.0) as u64
+    }
+    pub fn backup_keep_count(&self) -> usize {
+        self.number("backupKeepCount", ony_platform::files::DEFAULT_BACKUP_KEEP as f64).clamp(0.0, 1000.0) as usize
+    }
+    /// "system", "light" or "dark".
+    pub fn appearance(&self) -> String {
+        self.string("appearance", "system")
+    }
+    /// The Material theme of the interface, by its gpui-kit-material name ("baseline", …).
+    pub fn ui_theme(&self) -> String {
+        self.string("uiTheme", crate::theme::DEFAULT_THEME)
+    }
+    /// Its contrast: "standard", "medium" or "high".
+    pub fn ui_contrast(&self) -> String {
+        self.string("uiContrast", "standard")
+    }
+    pub fn tab_bars_hidden(&self) -> bool {
+        self.bool("tabBarsHidden", false)
+    }
+
+    // MARK: external tools
+
+    /// The external tools; mRemoteNXT's three examples until the list is first changed.
+    pub fn external_tools(&self) -> Vec<ExternalTool> {
+        match self.values.get("externalTools") {
+            Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
+            None => default_tools(),
+        }
+    }
+
+    pub fn set_external_tools(&mut self, tools: &[ExternalTool]) {
+        if let Ok(v) = serde_json::to_value(tools) {
+            self.values.insert("externalTools".into(), v);
+        }
+    }
+
+    /// The tool an IntApp connection names, matched as mRemoteNG does: by name, ignoring case.
+    pub fn external_tool(&self, name: &str) -> Option<ExternalTool> {
+        let wanted = name.trim();
+        if wanted.is_empty() {
+            return None;
+        }
+        self.external_tools().into_iter().find(|t| t.name.to_lowercase() == wanted.to_lowercase())
+    }
+
+    // MARK: windows and sessions
+
+    /// The files open when Ony last quit, in window order.
+    pub fn open_documents(&self) -> Vec<PathBuf> {
+        self.values
+            .get("openDocuments")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn set_open_documents(&mut self, paths: &[PathBuf]) {
+        let list = paths.iter().map(|p| Value::String(p.display().to_string())).collect();
+        self.values.insert("openDocuments".into(), Value::Array(list));
+    }
+
+    pub fn last_opened_file(&self) -> Option<PathBuf> {
+        self.values.get("lastOpenedFile").and_then(Value::as_str).map(PathBuf::from)
+    }
+
+    pub fn set_last_opened_file(&mut self, path: Option<&Path>) {
+        match path {
+            Some(p) => self.set("lastOpenedFile", p.display().to_string()),
+            None => self.remove("lastOpenedFile"),
+        }
+    }
+
+    fn sessions_key(file: &Path) -> String {
+        format!("openSessions:{}", file.display())
+    }
+
+    pub fn saved_sessions(&self, file: &Path) -> Option<SavedSessions> {
+        let v = self.values.get(&Prefs::sessions_key(file))?;
+        let s: SavedSessions = serde_json::from_value(v.clone()).ok()?;
+        (Path::new(&s.file) == file).then_some(s)
+    }
+
+    pub fn set_saved_sessions(&mut self, file: &Path, sessions: Option<&SavedSessions>) {
+        let key = Prefs::sessions_key(file);
+        match sessions.and_then(|s| serde_json::to_value(s).ok()) {
+            Some(v) => self.values.insert(key, v),
+            None => self.values.remove(&key),
+        };
+    }
+
+    // MARK: Quick Connect
+
+    /// The Quick Connects made, newest first.
+    pub fn quick_connect_history(&self) -> Vec<HistoryEntry> {
+        self.values
+            .get("quickConnectHistory")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|e| {
+                        Some(HistoryEntry::new(e.get("address")?.as_str()?, e.get("protocolType")?.as_str()?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn set_quick_connect_history(&mut self, history: &[HistoryEntry]) {
+        let list: Vec<Value> =
+            history.iter().map(|e| json!({ "address": e.address, "protocolType": e.protocol })).collect();
+        self.values.insert("quickConnectHistory".into(), Value::Array(list));
+    }
+
+    /// The protocol the field starts on: the one last connected with, RDP at first.
+    pub fn quick_connect_protocol(&self) -> String {
+        self.values
+            .get("quickConnectProtocol")
+            .and_then(Value::as_str)
+            .filter(|p| PROTOCOLS.contains(p))
+            .unwrap_or("RDP")
+            .to_owned()
+    }
+
+    pub fn set_quick_connect_protocol(&mut self, protocol: &str) {
+        self.set("quickConnectProtocol", protocol);
+    }
+    /// How a Quick Connect over SSH signs in: "auto", "password", "key" or "agent", as the
+    /// editor's `OnySSHAuth`.
+    pub fn quick_connect_ssh_auth(&self) -> String {
+        self.string("onyQuickConnectSSHAuth", "auto")
+    }
+    /// The key file a Quick Connect over SSH signs in with, when it uses a key.
+    pub fn quick_connect_identity(&self) -> String {
+        self.string("onyQuickConnectIdentityFile", "")
+    }
+
+    // MARK: RDP, with mRemoteNXT's keys and defaults
+
+    /// "ask", "strict" or "acceptAll".
+    /// Whether master passwords and key passphrases are kept in the system's secret store
+    /// (the Keychain on macOS, off there unless turned on).
+    pub fn use_keychain(&self) -> bool {
+        self.bool("useKeychain", ony_platform::secrets::DEFAULT_ENABLED)
+    }
+
+    /// The certificate trusted for an HTTPS host the system does not vouch for, as its
+    /// SHA-256 fingerprint. mRemoteNXT's `trustedCertificates`, host (lowercase) to
+    /// fingerprint, so an imported list applies as it is.
+    pub fn trusted_certificate(&self, host: &str) -> Option<String> {
+        let all = self.values.get("trustedCertificates")?.as_object()?;
+        all.get(&host.to_ascii_lowercase())?.as_str().map(str::to_owned)
+    }
+
+    pub fn trust_certificate(&mut self, host: &str, fingerprint: &str) {
+        let mut all = self.values.get("trustedCertificates").and_then(Value::as_object).cloned().unwrap_or_default();
+        all.insert(host.to_ascii_lowercase(), Value::String(fingerprint.to_owned()));
+        self.values.insert("trustedCertificates".into(), Value::Object(all));
+    }
+
+    /// Where the main window was last: see `app::place_window`.
+    pub fn main_window_frame(&self) -> Option<SavedFrame> {
+        let v = self.values.get("mainWindowFrame")?;
+        let n = |k: &str| v.get(k).and_then(Value::as_f64).map(|x| x as f32);
+        Some(SavedFrame {
+            display: v.get("display")?.as_str()?.to_owned(),
+            x: n("x")?,
+            y: n("y")?,
+            width: n("width")?,
+            height: n("height")?,
+        })
+    }
+
+    pub fn set_main_window_frame(&mut self, f: &SavedFrame) {
+        let v = serde_json::json!({"display": f.display, "x": f.x, "y": f.y, "width": f.width, "height": f.height});
+        self.values.insert("mainWindowFrame".into(), v);
+    }
+
+    /// Whether Ony quits when its last window closes. On by default, as on Windows and
+    /// Linux; off, a Mac Ony stays in the Dock with no window, as mRemoteNXT does.
+    pub fn quit_after_last_window(&self) -> bool {
+        self.bool("quitAfterLastWindowClosed", true)
+    }
+
+    pub fn rdp_server_verification(&self) -> String {
+        self.string("rdpServerVerification", "ask")
+    }
+    pub fn rdp_option_sends_alt(&self) -> bool {
+        self.bool("rdpOptionSendsAlt", true)
+    }
+    /// "both", "left" or "right".
+    pub fn rdp_command_as_ctrl(&self) -> String {
+        self.string("rdpCommandAsCtrl", "both")
+    }
+    /// Typing by key position once the server knows the layout (needed by PowerShell).
+    pub fn rdp_scancode_typing(&self) -> bool {
+        self.bool("rdpScancodeTyping", true)
+    }
+    /// The session at the tab's size in Retina pixels rather than in points.
+    pub fn rdp_optimize_for_retina(&self) -> bool {
+        self.bool("rdpOptimizeForRetina", true)
+    }
+    /// The folder shared with sessions whose connection asks for drives but names none.
+    pub fn shared_folder_path(&self) -> String {
+        self.string("sharedFolderPath", "")
+    }
+    pub fn diagnostic_logging(&self) -> bool {
+        self.bool("diagnosticLogging", false)
+    }
+    /// Hosts found too old for the graphics pipeline, lowercased. Kept here, not in the
+    /// file: mRemoteNG drops attributes it does not know.
+    pub fn legacy_graphics_hosts(&self) -> Vec<String> {
+        self.values
+            .get("legacyGraphicsHosts")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default()
+    }
+    pub fn add_legacy_graphics_host(&mut self, host: &str) {
+        let host = host.to_lowercase();
+        let mut all = self.legacy_graphics_hosts();
+        if host.is_empty() || all.contains(&host) {
+            return;
+        }
+        all.push(host);
+        self.set("legacyGraphicsHosts", all);
+    }
+}
+
+pub const MIN_FONT: f64 = 8.0;
+pub const MAX_FONT: f64 = 36.0;
+
+/// mRemoteNXT's starting tools, with the commands of the system Ony runs on.
+fn default_tools() -> Vec<ExternalTool> {
+    let ping = if cfg!(windows) { "ping -n 5 %Host%" } else { "ping -c 5 %Host%" };
+    let trace = if cfg!(windows) { "tracert %Host%" } else { "traceroute %Host%" };
+    let browse = if cfg!(target_os = "macos") {
+        "open http://%Host%"
+    } else if cfg!(windows) {
+        "start http://%Host%"
+    } else {
+        "xdg-open http://%Host%"
+    };
+    vec![
+        ExternalTool::new("Ping", ping),
+        ExternalTool::new("Traceroute", trace),
+        ExternalTool::new("Open in browser", browse),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_unknown_keys_and_reads_mremotenxt_values() {
+        let dir = std::env::temp_dir().join(format!("ony-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("preferences.json");
+        std::fs::write(&path, r#"{"rdpScancodeTyping": false, "terminalFontSize": 15, "externalTools": [{"id":"A","name":"SSH copy","commandLine":"ssh-copy-id %Username%@%Host%"}]}"#).unwrap();
+        let mut p = Prefs::load_from(Some(path.clone()));
+        assert_eq!(p.terminal_font_size(), 15.0);
+        assert_eq!(p.external_tool("ssh COPY").unwrap().command_line, "ssh-copy-id %Username%@%Host%");
+        p.set("scrollbackLines", 500);
+        let file = PathBuf::from("/x/confCons.xml");
+        let s = SavedSessions {
+            file: "/x/confCons.xml".into(),
+            items: vec![SavedItem { node_id: "n1".into(), sftp: true, panel: "General".into() }],
+            ..Default::default()
+        };
+        p.set_saved_sessions(&file, Some(&s));
+        p.store();
+        let back = Prefs::load_from(Some(path));
+        assert!(!back.bool("rdpScancodeTyping", true));
+        assert_eq!(back.scrollback_lines(), 500);
+        assert_eq!(back.saved_sessions(&file), Some(s));
+        assert!(back.saved_sessions(Path::new("/other.xml")).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

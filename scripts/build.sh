@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Builds Ony on this machine, for this machine: macOS, Linux, or Windows under Git Bash/MSYS2.
+# No containers or VMs; the target is the host Rust reports (`rustc -vV`).
+#
+#   scripts/build.sh [options]
+#
+#   --install-deps       first install the missing system prerequisites in build/deps.env
+#                        (scripts/install-deps.sh; on Linux with apt or dnf and sudo)
+#   --debug              debug build (default: release)
+#   --test               also run fmt check, clippy and the test suites
+#   --compat <mrngprobe> also run scripts/compat-check.sh against mRemoteNXT's mrngprobe
+#   --clean              remove target/ and dist/ first
+#   --package            then package for this OS (scripts/package-<os>.sh; release only)
+#   -h, --help           this text
+#
+# Result: dist/<target>/ with the binaries and BUILDINFO (version, commit, toolchain).
+# Packaging settings (signing, update feed) are read from the environment by the package scripts.
+#
+# On macOS, ONY_SIGN_IDENTITY (a certificate in the keychain, e.g. "Developer ID Application:
+# …" or "Apple Development: …") also signs the binaries in dist/. The keychain ties the
+# passwords Ony stores to the program's signature: unsigned builds get a new one each time, so
+# every rebuild is refused the passwords an earlier build stored. Signed with one certificate,
+# every build keeps access.
+
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+profile=release
+run_tests=0
+compat_probe=""
+clean=0
+install_deps=0
+package=0
+
+usage() { sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --install-deps) install_deps=1 ;;
+        --debug) profile=debug ;;
+        --test) run_tests=1 ;;
+        --compat) compat_probe=${2:?--compat needs the path to mrngprobe}; shift ;;
+        --clean) clean=1 ;;
+        --package) package=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+step() { printf '\n==> %s\n' "$*"; }
+die() { echo "error: $*" >&2; exit 1; }
+
+# --- The environment -------------------------------------------------------------------------
+
+command -v cargo >/dev/null || die "cargo not found; install Rust from https://rustup.rs"
+command -v rustc >/dev/null || die "rustc not found; install Rust from https://rustup.rs"
+
+target=$(rustc -vV | sed -n 's/^host: //p')
+[ -n "$target" ] || die "could not read the host target from rustc -vV"
+
+case "$target" in
+    *-apple-darwin) os=macos ;;
+    *-linux-*) os=linux ;;
+    *-windows-*) os=windows ;;
+    *) die "unsupported host $target" ;;
+esac
+exe=""
+[ "$os" = windows ] && exe=.exe
+
+# Rust's minimum version, from Cargo.toml.
+need=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+have=$(rustc --version | awk '{print $2}')
+if [ -n "$need" ] && [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -1)" != "$need" ]; then
+    die "Rust $have is older than the $need Ony needs; run: rustup update"
+fi
+
+# --- System prerequisites (build/deps.env) ---------------------------------------------------
+
+if [ "$install_deps" = 1 ]; then
+    step "Installing prerequisites"
+    scripts/install-deps.sh
+else
+    step "Prerequisites"
+    # Nothing built yet uses GPUI or wry, so a missing prerequisite is reported, not fatal.
+    # The app crate will make this an error.
+    scripts/install-deps.sh --check || echo "(not needed by what is built so far)"
+fi
+
+cargo_flags=()
+[ "$profile" = release ] && cargo_flags+=(--release)
+
+echo "Ony build: $target ($os), $profile, rustc $have"
+
+if [ "$clean" = 1 ]; then
+    step "Cleaning"
+    cargo clean
+    rm -rf dist
+fi
+
+# --- Build -----------------------------------------------------------------------------------
+
+step "Building the Rust workspace"
+cargo build --locked --workspace ${cargo_flags[@]+"${cargo_flags[@]}"}
+
+# Collected now: `cargo test` rebuilds the binaries with the dev-dependencies' features (the
+# RDP test server among them), and those builds are not the ones to ship.
+step "Collecting dist/$target"
+out="dist/$target"
+rm -rf "$out"
+mkdir -p "$out"
+binaries=(ony onyprobe ony-askpass)
+for bin in "${binaries[@]}"; do
+    cp "target/$profile/$bin$exe" "$out/"
+done
+if [ "$os" = macos ] && otool -L "$out/ony" | grep -q freerdp-server; then
+    die "dist/$target/ony links the RDP test server: a test build was collected"
+fi
+
+# --- Checks ----------------------------------------------------------------------------------
+
+if [ "$run_tests" = 1 ]; then
+    step "Format check"
+    cargo fmt --all --check
+    step "Clippy"
+    cargo clippy --locked --workspace --all-targets ${cargo_flags[@]+"${cargo_flags[@]}"} -- -D warnings
+    step "Tests"
+    cargo test --locked --workspace ${cargo_flags[@]+"${cargo_flags[@]}"}
+fi
+
+if [ -n "$compat_probe" ]; then
+    step "Compatibility with mRemoteNXT"
+    scripts/compat-check.sh "$compat_probe"
+fi
+
+# --- Output ----------------------------------------------------------------------------------
+
+
+if [ "$os" = macos ] && [ -n "${ONY_SIGN_IDENTITY:-}" ]; then
+    step "Signing with $ONY_SIGN_IDENTITY"
+    for bin in "${binaries[@]}"; do
+        # One identifier for all of them: the keychain item stays Ony's, whichever runs.
+        codesign --force --options runtime --identifier "${ONY_BUNDLE_ID:-app.ony.Ony}" \
+            --sign "$ONY_SIGN_IDENTITY" "$out/$bin"
+    done
+elif [ "$os" = macos ]; then
+    echo "(ONY_SIGN_IDENTITY not set: dist/ binaries are signed ad hoc, so each rebuild is a new"
+    echo " program to the keychain and must be allowed again to use the passwords Ony stored)"
+fi
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo "none")
+dirty=""
+[ -n "$(git status --porcelain 2>/dev/null)" ] && dirty=" (uncommitted changes)"
+{
+    echo "version:   $version"
+    echo "commit:    $commit$dirty"
+    echo "target:    $target"
+    echo "profile:   $profile"
+    echo "toolchain: $(rustc --version)"
+    echo "built:     $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} > "$out/BUILDINFO"
+
+echo
+cat "$out/BUILDINFO"
+echo "Binaries:  $(cd "$out" && ls | grep -v BUILDINFO | tr '\n' ' ')"
+
+if [ "$package" = 1 ]; then
+    [ "$profile" = release ] || die "--package needs a release build (leave out --debug)"
+    case "$os" in
+        macos) scripts/package-macos.sh ;;
+        linux) scripts/package-linux.sh ;;
+        windows) powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 ;;
+    esac
+fi

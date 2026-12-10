@@ -1,0 +1,41 @@
+Ony
+Licensed under the GNU General Public License, version 2 or (at your option) any later version.
+
+Ony is a rewrite of mRemoteNXT (https://github.com/cremenescu/mRemoteNXT),
+Copyright (c) 2026 Razvan Cremenescu, licensed GPL-2.0-or-later. Files ported from it say so
+in their header. The test fixtures in tests/fixtures come from mRemoteNXT's tests and examples,
+or were made from them.
+
+The connection file format and its encryption are mRemoteNG's (https://mremoteng.org).
+
+The fonts in crates/ony-app/fonts are IBM Plex Sans and IBM Plex Mono, Copyright (c) 2017
+IBM Corp. with Reserved Font Name "Plex", licensed under the SIL Open Font License 1.1
+(crates/ony-app/fonts/OFL.txt). They are built into the ony executable unchanged.
+
+The logo font, Norwester (crates/ony-app/fonts/Norwester-Regular.otf), is Copyright (c) 2013
+Jamie Wilson (jamiewilson.io), with Reserved Font Name Norwester, licensed under the SIL Open
+Font License 1.1 (crates/ony-app/fonts/OFL-Norwester.txt). It is built in unchanged.
+
+The connection, protocol and folder icons in resources/icons and resources/ui-icons are
+Material Design Icons by Pictogrammers (https://pictogrammers.com, https://github.com/Templarian/MaterialDesign),
+licensed Apache-2.0 (resources/icons/LICENSE-MDI.txt), taken through Iconify and unchanged
+apart from the SVG wrapper; resources/icons/README.md lists which is which. Brand symbols among
+them (Linux, Windows, SharePoint, Docker, Kubernetes, Raspberry Pi, Apple, Ubuntu, Debian,
+Red Hat, FreeBSD, Android, Azure, AWS, Google Cloud) are their owners' trademarks.
+
+The interface text in resources/*.lproj/Localizable.strings is mRemoteNXT's, with its
+translators' work, unchanged; Ony's own text is in Ony.strings.
+
+The interface themes come from gpui-kit-material (https://github.com/mizorewww/gpui-kit-material),
+licensed MIT, with parts under Apache-2.0, and its colour crate gpui-kit-material-color; Ony
+uses its Material 3 schemes and theme bridge as a library, unchanged.
+
+The RDP engine in crates/ony-engines-sys/c (RDPCore.c, RDPSound.c, and the tests' RDPTestServer.c
+and RDPProbe.c) is mRemoteNXT's, copied from commit c0925dd; each file's header says so and
+Ony's changes in it are marked "Ony:".
+
+It is built on FreeRDP (https://www.freerdp.com), licensed Apache-2.0, which the macOS app
+bundles from Homebrew together with the libraries FreeRDP links and those they link in turn:
+OpenSSL (Apache-2.0); FFmpeg, which Homebrew builds with its GPL parts (x264, x265), so
+GPL-2.0-or-later as a whole; and the X11 libraries (MIT), among others. Each keeps the licence
+of the Homebrew package it comes from; the app's Contents/Frameworks lists them.

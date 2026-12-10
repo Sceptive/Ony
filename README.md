@@ -1,0 +1,119 @@
+# Ony
+
+A remote connection manager for macOS, Linux and Windows that opens mRemoteNG's
+`confCons.xml` as it is: SSH (with key login), Telnet, SFTP, then RDP, HTTP/HTTPS and VNC.
+Ony is the cross-platform rewrite of [mRemoteNXT](https://github.com/cremenescu/mRemoteNXT),
+in Rust: a [GPUI](https://www.gpui.rs) interface, Alacritty's terminal engine
+(`alacritty_terminal`), and the system's own web view for HTTP/HTTPS (WKWebView on macOS,
+composited by GPUI as a native view).
+
+The development plan is [docs/ONY_DEVPLAN.md](docs/ONY_DEVPLAN.md).
+
+## Status
+
+Phase 1 (foundation and SSH) has started. Done so far:
+
+- **`ony-core`**: reads and writes `confCons.xml`, schemas 2.5 to 2.9, byte-for-byte as
+  mRemoteNXT does. It also handles mRemoteNG's encryption (AES-GCM with PBKDF2-SHA1, and reading
+  the AES-CBC scheme of 1.75 and older) and Ony's master-password rules.
+- **`onyprobe`**: reads a file and writes it back, to show what a save would change.
+- **`ony-ssh`**: the ssh, sftp and telnet commands for a connection, through its jump hosts;
+  SSH key and agent login (`OnySSHAuth`, `OnySSHIdentityFile`, inheritable); and the askpass
+  broker, which answers ssh's password and passphrase prompts from the app instead of reading
+  the terminal (macOS and Linux; Windows still to come). Its tests run real `sshd` servers.
+
+- **`ony-term`** and **`ony`** (the app):
+  - one window per connection file, with the tree, tabs in panels, the connection editor, settings, quick connect and the master-password dialogs; the main window opens where it was last, when that place is still on a screen;
+  - filled, one-colour icons for devices, protocols and folders (Material Design Icons) in the theme's text colour, or a colour of each connection's own (`OnyIconColor`, `#RRGGBB`, inheritable), picked from palettes, typed as hex or set with sliders;
+  - the terminal runs on Alacritty's engine, with selection, mouse reporting, themes and IME;
+  - the interface is in mRemoteNXT's seven languages.
+
+  VNC comes in a later phase.
+
+## Master passwords
+
+mRemoteNG uses the built-in password `mR3m` when a file has no master password of its own, so
+anyone with the file can read every stored password. Ony reads those files but never writes one:
+
+- a new file gets a random 24-character master password, shown once;
+- a file sealed with `mR3m` opens **read-only** until you protect it with a new password, which
+  re-encrypts every stored secret;
+- `mR3m` is refused as a new password.
+
+A file Ony protects still opens in mRemoteNG and mRemoteNXT: they ask for the password.
+
+## The connection file
+
+`ony file.xml` opens that file. Started without one, Ony opens `confCons.xml` in its
+configuration folder, and creates it, empty and with a new random master password, if it is
+not there yet:
+
+| OS | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/Ony` |
+| Windows | `%APPDATA%\Ony` |
+| Linux and others | `$XDG_CONFIG_HOME/ony`, or `~/.config/ony` |
+
+The folder is private to you (0700) and so is the file (0600). The master password goes into
+the system's secret store (Keychain, Credential Manager or Secret Service), under the file's
+path, so Ony opens the file without asking; `ONY_PASSWORD` overrides it. `ONY_TEST_PROFILE=<folder>`
+moves everything, secrets included, into that folder, for tests.
+
+## Build and test
+
+Builds run on the machine they are for, with `scripts/build.sh` (macOS, Linux, or Windows
+under Git Bash/MSYS2). It builds for the host and puts the binaries and a `BUILDINFO` file in
+`dist/<target>/`:
+
+```bash
+scripts/build.sh                 # release build
+scripts/build.sh --test          # plus format check, clippy and all tests
+scripts/build.sh --debug         # debug build
+scripts/build.sh --package       # plus the packages for this OS, in dist/
+scripts/build.sh --help          # all options
+```
+
+The package scripts read their signing and update settings from the environment. The settings are listed at the top of each script:
+
+- `scripts/package-macos.sh`: .app and DMG; Developer ID signing, notarization, Sparkle;
+- `scripts/package-windows.ps1`: MSI through cargo-wix; Authenticode, WinSparkle;
+- `scripts/package-linux.sh`: .deb, AppImage and Flatpak.
+
+Without signing settings the macOS app is signed ad hoc and runs only on the Mac that built it.
+
+The app icons for all three (`.icns`, `.ico` and the Linux PNGs) are made from `packaging/icon/source.jpg` by `scripts/make-icons.sh`; see `packaging/icon/README.md`.
+
+Versions are pinned: Rust in `rust-toolchain.toml` (1.100.1, the release Zed builds GPUI with), and the libraries in the root
+`Cargo.toml` and `Cargo.lock`:
+
+| Library | Version | For |
+|---|---|---|
+| `gpui-kit` | 0.13.0 | the interface: GPUI (Zed's UI framework, as `gpui-pre` 0.3.16) and gpui-component's tree, tabs, forms and dialogs |
+| `alacritty_terminal` | 0.26.0 | the terminal engine |
+| `objc2-web-kit` | 0.3 | the HTTP/HTTPS tab on macOS: WKWebView |
+
+The system prerequisites are in [build/deps.env](build/deps.env): full Xcode with its Metal
+toolchain on macOS; MSVC and the WebView2 Runtime on Windows; the X11, Wayland, Vulkan and
+WebKitGTK development packages on Linux. `scripts/install-deps.sh --check` reports what is
+missing, and `scripts/build.sh --install-deps` installs the Linux packages (apt or dnf, with sudo).
+
+The fuzz test (`tests/mutation.rs`) uses a fixed seed. `ONY_FUZZ_SEED=random` tries a new
+one and `ONY_FUZZ_ROUNDS` sets the number of inputs; a failure prints the seed and the input.
+
+### Compatibility with mRemoteNXT
+
+`scripts/compat-check.sh` saves every file in `tests/fixtures` with both Ony and mRemoteNXT's
+`mrngprobe`, and checks that the saves are identical and that each app re-saves the other's
+output unchanged:
+
+```bash
+(cd ../mRemoteNXT && swift build --product mrngprobe)
+scripts/build.sh --test --compat ../mRemoteNXT/.build/debug/mrngprobe
+```
+
+## Licence
+
+GPL-2.0-or-later; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+The interface uses IBM Plex Sans and the terminal IBM Plex Mono, both built in and under the
+SIL Open Font License 1.1: see [crates/ony-app/fonts](crates/ony-app/fonts/README.md).

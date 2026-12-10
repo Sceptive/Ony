@@ -1,0 +1,5 @@
+# The GUI suites' Python packages, pinned with their hashes (pip --require-hashes).
+# oculix 1.0.0 is a thin wrapper around the OculiX engine, a Java program it runs; the engine
+# itself is fetched and checked by scripts/gui-tests.sh, never by the wrapper.
+robotframework==7.5.1 --hash=sha256:a46196098d92a30cb8b68c426d8d9a35b048d7936fc2cd9959b8c5c6f57524c8
+oculix==1.0.0 --hash=sha256:76753d6e3d622809a6ecc4d351d118d3b1b5132295d661a7e96238a1daad8d86

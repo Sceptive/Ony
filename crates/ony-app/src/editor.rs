@@ -1,0 +1,1199 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Ony — after mRemoteNXT's App/EditorSheet.swift
+
+//! The connection editor: a dialog with the pages of mRemoteNXT's editor sheet on the left
+//! and the rows of the chosen page on the right. Edits go into the node as they are typed,
+//! as in mRemoteNXT; Discard puts the attributes back as they were when the editor opened
+//! (and takes a connection made by New connection away again), Apply and close keeps them.
+//!
+//! Phase 1 has the General, Connection, Credentials and Advanced pages. Display, Local
+//! resources, Gateway and the VNC page come with RDP and VNC.
+
+use std::collections::BTreeMap;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ony_core::model::{default_port, ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE};
+use ony_core::{ConfCons, Document, NodeId};
+use ony_ssh::auth::{AUTH_ATTRIBUTE, IDENTITY_FILE_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE};
+
+use crate::assets::Lucide;
+use crate::strings::{t, tf};
+use crate::workspace::Workspace;
+
+/// The protocols the editor offers: mRemoteNXT's list. A value from a newer mRemoteNG is
+/// listed as it is.
+const PROTOCOLS: [&str; 8] = ["RDP", "SSH2", "SSH1", "Telnet", "VNC", "HTTP", "HTTPS", "IntApp"];
+pub(crate) const SSH_AUTH_MODES: [&str; 4] = ["auto", "password", "key", "agent"];
+const LABEL_WIDTH: f32 = 130.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    General,
+    Connection,
+    Credentials,
+    Advanced,
+}
+
+impl Page {
+    const ALL: [Page; 4] = [Page::General, Page::Connection, Page::Credentials, Page::Advanced];
+
+    fn title(self) -> &'static str {
+        match self {
+            Page::General => t("Editor.Category.General"),
+            Page::Connection => t("Editor.Category.Connection"),
+            Page::Credentials => t("Editor.Category.Credentials"),
+            Page::Advanced => t("Editor.Category.Advanced"),
+        }
+    }
+}
+
+/// A text field over an attribute, with the flag that hands it to the folder above.
+#[derive(Clone, Copy)]
+struct Field {
+    key: &'static str,
+    inherit: Option<&'static str>,
+}
+
+const FIELDS: [Field; 8] = [
+    Field { key: "Name", inherit: None },
+    Field { key: "Descr", inherit: Some("InheritDescription") },
+    Field { key: "Panel", inherit: Some("InheritPanel") },
+    // mRemoteNG has no InheritHostname: every connection has its own address.
+    Field { key: "Hostname", inherit: None },
+    Field { key: "Port", inherit: Some("InheritPort") },
+    Field { key: "Username", inherit: Some("InheritUsername") },
+    Field { key: "Domain", inherit: Some("InheritDomain") },
+    Field { key: IDENTITY_FILE_ATTRIBUTE, inherit: Some(INHERIT_IDENTITY_FILE_ATTRIBUTE) },
+];
+
+/// mRemoteNG's default `Icon` value: its own app icon. Ony shows the protocol's icon.
+const DEFAULT_ICON: &str = "mRemoteNG";
+
+/// `mRemoteNG`, `mRemote` (older files) and no value all mean the default icon.
+fn is_default_icon(value: &str) -> bool {
+    matches!(value.trim(), "" | "mRemoteNG" | "mRemote")
+}
+
+/// `#RRGGBB`, as `OnyIconColor` stores it; the picker's transparency is not kept.
+fn hex(color: Hsla) -> String {
+    let c = Rgba::from(color);
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
+}
+
+pub struct Editor {
+    ws: WeakEntity<Workspace>,
+    node: NodeId,
+    page: Page,
+    /// The attributes when the editor opened, for Discard.
+    snapshot: BTreeMap<String, String>,
+    /// Made by New connection: Discard takes it away again.
+    is_new: bool,
+    dirty_at_open: bool,
+    saves_at_open: u64,
+    inputs: Vec<(Field, Entity<InputState>)>,
+    password: Entity<InputState>,
+    filter: Entity<InputState>,
+    /// The icon's colour: palettes, a hex field and sliders.
+    icon_color: Entity<ColorPickerState>,
+    /// What the last protocol choice did to the port, said under the rows.
+    port_note: Option<String>,
+    /// What Generate key or Copy public key last did.
+    key_note: Option<String>,
+}
+
+impl Editor {
+    /// Opened from inside the workspace, which passes what the editor would otherwise read
+    /// from it: the workspace is being updated, and cannot be read until that is over.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        ws: WeakEntity<Workspace>,
+        doc: &Document,
+        node: NodeId,
+        is_new: bool,
+        dirty_at_open: bool,
+        saves_at_open: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Editor {
+        let snapshot = doc.cons().get(node).map(|n| n.attributes.clone()).unwrap_or_default();
+
+        let mut inputs = Vec::new();
+        for field in FIELDS {
+            let input = cx.new(|cx| InputState::new(window, cx));
+            cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    let typed = input.read(cx).value().to_string();
+                    this.typed(field, typed, cx);
+                }
+            })
+            .detach();
+            inputs.push((field, input));
+        }
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe_in(&password, window, |this, input, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                let typed = input.read(cx).value().to_string();
+                this.typed_password(typed, cx);
+            }
+        })
+        .detach();
+        let shown_color = crate::sidebar::icon_color(doc.cons().icon_color(node).as_deref());
+        let icon_color = cx.new(|cx| {
+            let state = ColorPickerState::new(window, cx);
+            match shown_color {
+                Some(c) => state.default_value(c),
+                None => state,
+            }
+        });
+        cx.subscribe(&icon_color, |this, _, event: &ColorPickerEvent, cx| {
+            let ColorPickerEvent::Change(picked) = event;
+            this.pick_color(*picked, cx);
+        })
+        .detach();
+        let search = tf("Editor.AdvancedSearch", &[&snapshot.len().to_string()]);
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(search));
+        cx.subscribe(&filter, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+
+        let editor = Editor {
+            ws,
+            node,
+            page: Page::General,
+            snapshot,
+            is_new,
+            dirty_at_open,
+            saves_at_open,
+            inputs,
+            password,
+            filter,
+            icon_color,
+            port_note: None,
+            key_note: None,
+        };
+        let values: Vec<String> = editor.inputs.iter().map(|(f, _)| Self::shown(doc.cons(), node, *f)).collect();
+        for ((_, input), value) in editor.inputs.iter().zip(values) {
+            input.update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+        let pw = Self::shown_password(doc, node);
+        editor.password.update(cx, |s, cx| s.set_value(pw, window, cx));
+        editor
+    }
+
+    /// The icon colour's picker, for tests.
+    #[cfg(test)]
+    pub(crate) fn icon_color_picker(&self) -> Entity<ColorPickerState> {
+        self.icon_color.clone()
+    }
+
+    /// Shows page `index` (0 General, 1 Connection, 2 Credentials, 3 Advanced). For the
+    /// screenshot tool and tests.
+    #[allow(dead_code)]
+    pub fn set_page(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(p) = Page::ALL.get(index) {
+            self.page = *p;
+            cx.notify();
+        }
+    }
+
+    fn with_doc<R>(&self, cx: &App, f: impl FnOnce(&Document) -> R) -> Option<R> {
+        let ws = self.ws.upgrade()?;
+        let ws = ws.read(cx);
+        ws.doc().map(f)
+    }
+
+    /// Changes the node through the workspace, which marks the file changed.
+    fn change(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut ConfCons, NodeId)) {
+        let node = self.node;
+        if let Some(ws) = self.ws.upgrade() {
+            ws.update(cx, |w, cx| w.change(|cons| f(cons, node), cx));
+        }
+        cx.notify();
+    }
+
+    /// What a field shows: the folder's value while the node inherits it, its own otherwise.
+    fn shown(cons: &ConfCons, node: NodeId, field: Field) -> String {
+        match field.inherit {
+            Some(flag) if cons.inherits(node, flag) => cons.resolved(node, field.key, flag).unwrap_or("").to_owned(),
+            _ => cons.get(node).and_then(|n| n.attr(field.key)).unwrap_or("").to_owned(),
+        }
+    }
+
+    /// The password as the node resolves it now: through the folders while it inherits it.
+    fn shown_password(doc: &Document, node: NodeId) -> String {
+        doc.decrypt_secret(doc.cons().encrypted_password(node)).unwrap_or_default()
+    }
+
+    fn reload(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.node;
+        if key == "Password" {
+            let pw = self.with_doc(cx, |d| Self::shown_password(d, node)).unwrap_or_default();
+            self.password.update(cx, |s, cx| s.set_value(pw, window, cx));
+            return;
+        }
+        if key == ICON_COLOR_ATTRIBUTE {
+            let shown = self.with_doc(cx, |d| d.cons().icon_color(node)).flatten();
+            let shown = crate::sidebar::icon_color(shown.as_deref());
+            self.icon_color.update(cx, |s, cx| match shown {
+                Some(c) => s.set_value(c, window, cx),
+                None => s.clear_value(window, cx),
+            });
+            return;
+        }
+        if let Some((field, input)) = self.inputs.iter().find(|(f, _)| f.key == key) {
+            let value = self.with_doc(cx, |d| Self::shown(d.cons(), node, *field)).unwrap_or_default();
+            input.update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+    }
+
+    /// Typing writes the node's own value and stops the inheritance. Filling the field from
+    /// the node changes nothing, and neither does a value the field already showed.
+    fn typed(&mut self, field: Field, typed: String, cx: &mut Context<Self>) {
+        let node = self.node;
+        if self.with_doc(cx, |d| Self::shown(d.cons(), node, field)).is_none_or(|shown| shown == typed) {
+            return;
+        }
+        // A single-line field: a pasted line break has no meaning here, and for the host it
+        // made a connection that silently went nowhere.
+        let value: String = typed.lines().collect();
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                node.set_attr(field.key, value);
+                if let Some(flag) = field.inherit {
+                    node.set_attr(flag, "false");
+                }
+            }
+        });
+    }
+
+    /// Only what was typed or pasted: filling the field, and a password that comes from a
+    /// folder, leave the node's own as it is — including one that does not decrypt, which
+    /// would be written back empty.
+    fn typed_password(&mut self, typed: String, cx: &mut Context<Self>) {
+        let node = self.node;
+        let Some((inherits, shown, sealed)) = self.with_doc(cx, |d| {
+            let sealed = if typed.is_empty() { Ok(String::new()) } else { d.encrypt_secret(&typed) };
+            (d.cons().inherits(node, "InheritPassword"), Self::shown_password(d, node), sealed)
+        }) else {
+            return;
+        };
+        if inherits || shown == typed {
+            return;
+        }
+        // Encryption failing keeps whatever is stored rather than an empty attribute.
+        let Ok(sealed) = sealed else { return };
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                node.set_attr("Password", sealed);
+                node.set_attr("InheritPassword", "false");
+            }
+        });
+    }
+
+    /// The chain of a row: it only flips the flag. The node's own value stays as it was, so
+    /// handing a row back to the folder and taking it again brings the same value back.
+    fn toggle_inherit(&mut self, key: &'static str, flag: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.node;
+        let inheriting = self.with_doc(cx, |d| d.cons().inherits(node, flag)).unwrap_or(false);
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                node.set_attr(flag, if inheriting { "false" } else { "true" });
+            }
+        });
+        let _ = node;
+        self.reload(key, window, cx);
+    }
+
+    /// A protocol picked here. The port goes with it when it was the old protocol's
+    /// default — a port someone chose stays — and the page says so under the rows.
+    fn pick_protocol(&mut self, picked: String, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.node;
+        let Some((old, port)) = self.with_doc(cx, |d| {
+            let c = d.cons();
+            (c.protocol_type(node).to_owned(), c.resolved(node, "Port", "InheritPort").unwrap_or("").to_owned())
+        }) else {
+            return;
+        };
+        let old_default = default_port(&old).to_string();
+        let new_default = default_port(&picked).to_string();
+        self.port_note = None;
+        let follows = picked != old && port == old_default && new_default != old_default;
+        if follows {
+            self.port_note = Some(tf("Editor.PortFollows", &[&port, &new_default, &old]));
+        }
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                if follows {
+                    node.set_attr("Port", new_default);
+                    node.set_attr("InheritPort", "false");
+                }
+                node.set_attr("Protocol", picked);
+                node.set_attr("InheritProtocol", "false");
+            }
+        });
+        self.reload("Port", window, cx);
+    }
+
+    /// An attribute with a fixed set of values (the SSH sign-in), stored as the picker says.
+    fn pick_value(&mut self, key: &'static str, flag: &'static str, value: String, cx: &mut Context<Self>) {
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                node.set_attr(key, value);
+                node.set_attr(flag, "false");
+            }
+        });
+    }
+
+    /// A colour picked or typed: the node's own, `#RRGGBB`. Cleared, the attribute goes
+    /// away and the icon takes the theme's text colour again.
+    fn pick_color(&mut self, picked: Option<Hsla>, cx: &mut Context<Self>) {
+        let value = picked.map(hex);
+        let node = self.node;
+        let own =
+            self.with_doc(cx, |d| d.cons().get(node).and_then(|n| n.attr(ICON_COLOR_ATTRIBUTE)).map(str::to_owned));
+        let inherits = self.with_doc(cx, |d| d.cons().inherits(node, INHERIT_ICON_COLOR_ATTRIBUTE)).unwrap_or(false);
+        if !inherits && own.flatten().and_then(|o| ony_core::model::normalize_color(&o)) == value {
+            return;
+        }
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                match value {
+                    Some(v) => {
+                        node.set_attr(ICON_COLOR_ATTRIBUTE, v);
+                        node.set_attr(INHERIT_ICON_COLOR_ATTRIBUTE, "false");
+                    }
+                    None => {
+                        node.attributes.remove(ICON_COLOR_ATTRIBUTE);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Cleared means the attribute goes away rather than being written empty, so a file that
+    /// never used a jump host still saves exactly as it loaded.
+    fn pick_jump(&mut self, id: String, cx: &mut Context<Self>) {
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                if id.is_empty() {
+                    node.attributes.remove(JUMP_CONNECTION_ATTRIBUTE);
+                } else {
+                    node.set_attr(JUMP_CONNECTION_ATTRIBUTE, id);
+                }
+            }
+        });
+    }
+
+    pub(crate) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (node, snapshot, is_new) = (self.node, self.snapshot.clone(), self.is_new);
+        let (dirty_at_open, saves_at_open) = (self.dirty_at_open, self.saves_at_open);
+        if let Some(ws) = self.ws.upgrade() {
+            ws.update(cx, |w, cx| {
+                if is_new {
+                    w.remove_node(node, cx);
+                } else {
+                    w.change(
+                        |cons| {
+                            if let Some(n) = cons.get_mut(node) {
+                                n.attributes = snapshot;
+                            }
+                        },
+                        cx,
+                    );
+                }
+                // Clean again only if it was clean at opening and nothing was written since:
+                // a save in between put the edits being discarded into the file.
+                w.dirty = dirty_at_open || w.save_count != saves_at_open;
+                w.editor_closed(cx);
+            });
+        }
+        window.close_dialog(cx);
+    }
+
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Changes are already in the node; this only closes.
+        if let Some(ws) = self.ws.upgrade() {
+            ws.update(cx, |w, cx| w.editor_closed(cx));
+        }
+        window.close_dialog(cx);
+    }
+}
+
+/// What the pages show, read from the document once per frame.
+struct Snap {
+    container: bool,
+    has_parent: bool,
+    protocol: String,
+    ssh: bool,
+    has_domain: bool,
+    inherits: BTreeMap<&'static str, (bool, String)>,
+    auth: String,
+    jump_id: String,
+    jump_candidates: Vec<(String, String)>,
+    jump_hint: String,
+    attributes: Vec<(String, String)>,
+    breadcrumb: (String, String),
+    icon: String,
+    /// The colour the icon is painted in, through the folders while it inherits it.
+    icon_color: Option<String>,
+    /// The node has a colour of its own, which "Theme colour" takes away.
+    own_icon_color: bool,
+    ext_app: String,
+    identity: String,
+}
+
+fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
+    let cons = doc.cons();
+    let node = cons.get(n)?;
+    let protocol = cons.protocol_type(n).to_owned();
+    let ssh = |c: NodeId| matches!(cons.protocol_type(c), "SSH1" | "SSH2");
+    let flags = [
+        "InheritDescription",
+        "InheritPanel",
+        "InheritProtocol",
+        "InheritPort",
+        "InheritUsername",
+        "InheritDomain",
+        "InheritPassword",
+        INHERIT_AUTH_ATTRIBUTE,
+        INHERIT_IDENTITY_FILE_ATTRIBUTE,
+        "InheritIcon",
+        INHERIT_ICON_COLOR_ATTRIBUTE,
+        "InheritExtApp",
+    ];
+    let inherits = flags
+        .into_iter()
+        .map(|f| {
+            // The folder the value comes from while inheriting; otherwise the parent, which it
+            // would come from.
+            let source = cons.inherit_source(n, f).or_else(|| cons.parent(n));
+            let name = source.and_then(|s| cons.get(s)).map(|s| s.name().to_owned()).unwrap_or_default();
+            (f, (cons.inherits(n, f), name))
+        })
+        .collect();
+
+    // Every ssh connection in the file except itself, and except any that would already
+    // have to be reached through it: choosing one of those closes a loop.
+    let mut jump_candidates: Vec<(String, String)> = cons
+        .all_nodes()
+        .into_iter()
+        .filter(|&c| c != n && cons.get(c).is_some_and(|x| !x.is_container()) && ssh(c))
+        .filter(|&c| !cons.jump_chain(c).contains(&n))
+        .filter_map(|c| {
+            let x = cons.get(c)?;
+            let host = cons.hostname(c);
+            // Name plus host: two bastions are often named alike.
+            let label = if host.is_empty() { x.name().to_owned() } else { format!("{} — {host}", x.name()) };
+            Some((x.id().to_owned(), label))
+        })
+        .collect();
+    jump_candidates.sort_by_key(|(_, l)| l.to_lowercase());
+    let jump_id = cons.jump_connection_id(n).to_owned();
+    let chain = cons.jump_chain(n);
+    let jump_hint = if chain.is_empty() {
+        t(if jump_id.is_empty() { "Editor.JumpHostNone" } else { "Editor.JumpHostMissing" }).to_owned()
+    } else {
+        let route: Vec<String> =
+            chain.iter().chain([&n]).filter_map(|c| cons.get(*c)).map(|c| c.name().to_owned()).collect();
+        tf("Editor.JumpHostChain", &[&route.join(" → ")])
+    };
+
+    let mut folders = Vec::new();
+    let mut up = cons.parent(n);
+    while let Some(f) = up {
+        folders.insert(0, cons.get(f).map(|x| x.name().to_owned()).unwrap_or_default());
+        up = cons.parent(f);
+    }
+    Some(Snap {
+        container: node.is_container(),
+        has_parent: cons.parent(n).is_some(),
+        ssh: !node.is_container() && ssh(n),
+        // Domain is for Windows sign-ins: RDP, VNC with Windows logon and the external
+        // tools. A folder can hold any of them.
+        has_domain: node.is_container() || ["RDP", "VNC", "IntApp"].contains(&protocol.as_str()),
+        protocol,
+        inherits,
+        auth: cons.resolved(n, AUTH_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE).unwrap_or("auto").to_owned(),
+        jump_id,
+        jump_candidates,
+        jump_hint,
+        attributes: node.attributes.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        breadcrumb: (folders.iter().map(|f| format!("{f} › ")).collect(), node.name().to_owned()),
+        icon: cons.icon(n).to_owned(),
+        icon_color: cons.icon_color(n),
+        own_icon_color: node.attr(ICON_COLOR_ATTRIBUTE).is_some_and(|v| !v.is_empty()),
+        ext_app: cons.external_app(n).to_owned(),
+        identity: cons.resolved(n, IDENTITY_FILE_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE).unwrap_or("").to_owned(),
+    })
+}
+
+impl Editor {
+    fn input(&self, key: &str) -> Entity<InputState> {
+        self.inputs.iter().find(|(f, _)| f.key == key).map(|(_, i)| i.clone()).expect("editor field")
+    }
+
+    /// One row: the label, the control, then the chain or room for one, so that the
+    /// controls of a page line up. Under it, the folder an inherited value comes from, then
+    /// the row's small print.
+    fn row(
+        &self,
+        s: &Snap,
+        label: &str,
+        flag: Option<(&'static str, &'static str)>,
+        control: AnyElement,
+        notes: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let inherit = flag.and_then(|(key, f)| s.inherits.get(f).map(|(on, from)| (key, f, *on, from.clone())));
+        let mut notes = notes;
+        if let Some((_, _, true, from)) = &inherit {
+            notes.insert(0, tf("Editor.InheritedFrom", &[from]));
+        }
+        let chain = match inherit.filter(|_| s.has_parent) {
+            Some((key, f, on, from)) => {
+                let help = tf(if on { "Editor.Chain.Inherited" } else { "Editor.Chain.Own" }, &[&from]);
+                Button::new(SharedString::from(format!("chain-{f}")))
+                    .xsmall()
+                    .ghost()
+                    .selected(on)
+                    .icon(Lucide::Link)
+                    .tooltip(help)
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_inherit(key, f, window, cx)))
+                    .into_any_element()
+            }
+            None => div().into_any_element(),
+        };
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(LABEL_WIDTH)).flex_shrink_0().text_sm().child(label.to_owned()))
+                    .child(div().flex_1().min_w_0().child(control))
+                    .child(div().w(px(28.)).flex_shrink_0().child(chain)),
+            )
+            .children(notes.into_iter().filter(|n| !n.is_empty()).map(|n| {
+                div()
+                    .pl(px(LABEL_WIDTH + 8.))
+                    .pr(px(36.))
+                    .whitespace_normal()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(n)
+            }))
+            .into_any_element()
+    }
+
+    fn text_row(&self, s: &Snap, label: &str, key: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let field = FIELDS.iter().find(|f| f.key == key).copied().expect("editor field");
+        let inheriting = field.inherit.is_some_and(|f| s.inherits.get(f).is_some_and(|(on, _)| *on));
+        let input = Input::new(&self.input(key)).disabled(inheriting).into_any_element();
+        self.row(s, label, field.inherit.map(|f| (key, f)), input, Vec::new(), cx)
+    }
+
+    fn menu_button(
+        &self,
+        id: &'static str,
+        shown: String,
+        options: Vec<(String, String)>,
+        current: String,
+        on_pick: impl Fn(&mut Editor, String, &mut Window, &mut Context<Editor>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.menu_button_with(id, shown, options, current, false, on_pick, cx)
+    }
+
+    /// A menu button; with `pictures`, each entry shows its connection icon before its name.
+    #[allow(clippy::too_many_arguments)]
+    fn menu_button_with(
+        &self,
+        id: &'static str,
+        shown: String,
+        options: Vec<(String, String)>,
+        current: String,
+        pictures: bool,
+        on_pick: impl Fn(&mut Editor, String, &mut Window, &mut Context<Editor>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let on_pick = std::rc::Rc::new(on_pick);
+        Button::new(id)
+            .outline()
+            .small()
+            .label(shown)
+            .icon(IconName::ChevronDown)
+            .dropdown_menu(move |mut menu, _, _| {
+                if pictures {
+                    // 70-odd icons: the menu scrolls rather than running off the window.
+                    menu = menu.max_h(px(420.)).scrollable(true);
+                }
+                for (value, label) in &options {
+                    let (this, value, on_pick) = (this.clone(), value.clone(), on_pick.clone());
+                    let item = if pictures {
+                        let (label, picture) = (label.clone(), crate::sidebar::icon_asset(&value));
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(match &picture {
+                                    Some(p) => {
+                                        crate::sidebar::picture(p.clone()).small().flex_none().into_any_element()
+                                    }
+                                    None => div().size_4().flex_none().into_any_element(),
+                                })
+                                .child(label.clone())
+                        })
+                    } else {
+                        PopupMenuItem::new(label.clone())
+                    };
+                    menu = menu.item(item.checked(value == current).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |e, cx| on_pick(e, value.clone(), window, cx));
+                    }));
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    fn general_page(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            self.row(
+                s,
+                t("Editor.Field.Name"),
+                None,
+                Input::new(&self.input("Name")).into_any_element(),
+                Vec::new(),
+                cx,
+            ),
+            self.text_row(s, t("Editor.Field.Description"), "Descr", cx),
+            self.text_row(s, t("Editor.Field.Panel"), "Panel", cx),
+            self.icon_row(s, cx),
+            self.icon_color_row(s, cx),
+        ]
+    }
+
+    /// The `Icon` attribute, by name: mRemoteNG's names and Ony's device types
+    /// (resources/icons). mRemote and mRemoteNG name the app's own icon, mRemoteNG's
+    /// default: they are not offered, and show as the protocol's icon. Choosing that writes
+    /// mRemoteNG's default value, so the file reads in mRemoteNG as it always did. A name
+    /// Ony has no picture for is kept and listed as it is.
+    fn icon_row(&self, s: &Snap, cx: &mut Context<Self>) -> AnyElement {
+        let is_default = is_default_icon(&s.icon);
+        let mut options: Vec<(String, String)> =
+            vec![(DEFAULT_ICON.to_owned(), t("Ony.Editor.IconDefault").to_owned())];
+        options.extend(crate::assets::connection_icons().into_iter().map(|n| (n.to_owned(), n.to_owned())));
+        if !is_default && !options.iter().any(|(v, _)| *v == s.icon) {
+            options.push((s.icon.clone(), s.icon.clone()));
+        }
+        let picker = self.menu_button_with(
+            "icon",
+            if is_default { t("Ony.Editor.IconDefault").to_owned() } else { s.icon.clone() },
+            options,
+            if is_default { DEFAULT_ICON.to_owned() } else { s.icon.clone() },
+            true,
+            |e, v, _, cx| e.pick_value("Icon", "InheritIcon", v, cx),
+            cx,
+        );
+        // What the tree shows, in its colour.
+        let path = crate::sidebar::icon_asset(&s.icon).unwrap_or_else(|| {
+            if s.container {
+                crate::sidebar::folder_picture(false)
+            } else {
+                crate::sidebar::protocol_picture(&s.protocol)
+            }
+        });
+        let color = crate::sidebar::icon_color(s.icon_color.as_deref());
+        let picture = crate::sidebar::picture(path).size_6().when_some(color, |i, c| i.text_color(c));
+        let control = div().flex().items_center().gap_2().child(picture).child(picker).into_any_element();
+        self.row(s, t("Editor.Field.Icon"), Some(("Icon", "InheritIcon")), control, Vec::new(), cx)
+    }
+
+    /// `OnyIconColor`: a swatch from the palettes, a `#RRGGBB` typed in, or the sliders.
+    /// Without one the icon follows the theme.
+    fn icon_color_row(&self, s: &Snap, cx: &mut Context<Self>) -> AnyElement {
+        let field = ColorSelect::new(&self.icon_color).small().placeholder(t("Ony.Editor.IconColorTheme"));
+        let reset = s.own_icon_color.then(|| {
+            Button::new("icon-color-theme").small().ghost().label(t("Ony.Editor.IconColorReset")).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.pick_color(None, cx);
+                    this.reload(ICON_COLOR_ATTRIBUTE, window, cx);
+                },
+            ))
+        });
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().w(px(200.)).child(field))
+            .children(reset)
+            .into_any_element();
+        self.row(
+            s,
+            t("Ony.Editor.IconColor"),
+            Some((ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE)),
+            control,
+            vec![t("Ony.Editor.IconColorHint").to_owned()],
+            cx,
+        )
+    }
+
+    fn connection_page(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut options: Vec<(String, String)> = PROTOCOLS.iter().map(|p| (p.to_string(), p.to_string())).collect();
+        if !PROTOCOLS.contains(&s.protocol.as_str()) {
+            options.push((s.protocol.clone(), s.protocol.clone()));
+        }
+        let picker = self.menu_button(
+            "protocol",
+            s.protocol.clone(),
+            options,
+            s.protocol.clone(),
+            |e, p, window, cx| e.pick_protocol(p, window, cx),
+            cx,
+        );
+        let mut rows = vec![self.row(
+            s,
+            t("Editor.Field.Protocol"),
+            Some(("Protocol", "InheritProtocol")),
+            picker,
+            Vec::new(),
+            cx,
+        )];
+        if !s.container {
+            rows.push(self.row(
+                s,
+                t("Editor.Field.Host"),
+                None,
+                Input::new(&self.input("Hostname")).into_any_element(),
+                Vec::new(),
+                cx,
+            ));
+        }
+        let mut port = vec![self.port_note.clone().unwrap_or_default()];
+        if s.container {
+            port.push(t("Editor.FolderConnectionNote").to_owned());
+        }
+        let inheriting = s.inherits.get("InheritPort").is_some_and(|(on, _)| *on);
+        let port_input = Input::new(&self.input("Port")).disabled(inheriting).into_any_element();
+        rows.push(self.row(s, t("Editor.Field.Port"), Some(("Port", "InheritPort")), port_input, port, cx));
+        if s.protocol == "IntApp" || s.container {
+            let mut options = vec![(String::new(), t("Editor.ExternalAppNone").to_owned())];
+            options
+                .extend(crate::prefs::Prefs::global(cx).external_tools().into_iter().map(|t| (t.name.clone(), t.name)));
+            if !s.ext_app.is_empty() && !options.iter().any(|(v, _)| v.eq_ignore_ascii_case(&s.ext_app)) {
+                options.push((s.ext_app.clone(), s.ext_app.clone()));
+            }
+            let shown = options
+                .iter()
+                .find(|(v, _)| v.eq_ignore_ascii_case(&s.ext_app))
+                .map(|(_, l)| l.clone())
+                .unwrap_or_else(|| s.ext_app.clone());
+            let picker = self.menu_button(
+                "ext-app",
+                shown,
+                options,
+                s.ext_app.clone(),
+                |e, v, _, cx| e.pick_value("ExtApp", "InheritExtApp", v, cx),
+                cx,
+            );
+            rows.push(self.row(
+                s,
+                t("Editor.Field.ExternalApp"),
+                Some(("ExtApp", "InheritExtApp")),
+                picker,
+                vec![t("Editor.ExternalAppHint").to_owned()],
+                cx,
+            ));
+        }
+        if s.ssh {
+            rows.push(section(t("Editor.Route"), cx));
+            let mut options = vec![(String::new(), t("Editor.JumpHost.Direct").to_owned())];
+            options.extend(s.jump_candidates.iter().cloned());
+            let shown = options
+                .iter()
+                .find(|(id, _)| *id == s.jump_id)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_else(|| t("Editor.JumpHost.Direct").to_owned());
+            let picker =
+                self.menu_button("jump", shown, options, s.jump_id.clone(), |e, id, _, cx| e.pick_jump(id, cx), cx);
+            rows.push(self.row(s, t("Editor.Field.JumpHost"), None, picker, vec![s.jump_hint.clone()], cx));
+        }
+        rows
+    }
+
+    fn credentials_page(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![self.text_row(s, t("Editor.Field.Username"), "Username", cx)];
+        if s.has_domain {
+            rows.push(self.text_row(s, t("Editor.Field.Domain"), "Domain", cx));
+        }
+        // Not greyed as a whole: an inherited password can still be shown and copied.
+        let inheriting = s.inherits.get("InheritPassword").is_some_and(|(on, _)| *on);
+        let password = self.password.clone();
+        let copy_from = self.password.clone();
+        let control = div()
+            .flex()
+            .gap_1()
+            .child(
+                div().flex_1().child(
+                    Input::new(&self.password).mask_toggle().font_family(crate::fonts::MONO).disabled(inheriting),
+                ),
+            )
+            .child(
+                Button::new("pw-copy").ghost().small().icon(IconName::Copy).tooltip(t("Editor.CopyPassword")).on_click(
+                    move |_, _, cx| {
+                        let text = copy_from.read(cx).value().to_string();
+                        if !text.is_empty() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                    },
+                ),
+            )
+            .child(
+                Button::new("pw-paste")
+                    .ghost()
+                    .small()
+                    .icon(Lucide::ClipboardPaste)
+                    .tooltip(t("Editor.PastePassword"))
+                    .disabled(inheriting)
+                    .on_click(move |_, window, cx| {
+                        // Strip leading and trailing line breaks: password managers often copy
+                        // one along, which silently makes the password wrong.
+                        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                            let text = text.trim_matches(['\r', '\n']).to_owned();
+                            password.update(cx, |s, cx| s.set_value(text, window, cx));
+                        }
+                    }),
+            )
+            .into_any_element();
+        rows.push(self.row(
+            s,
+            t("Editor.Field.Password"),
+            Some(("Password", "InheritPassword")),
+            control,
+            Vec::new(),
+            cx,
+        ));
+
+        if s.ssh || s.container {
+            rows.push(section("SSH", cx));
+            let options: Vec<(String, String)> =
+                SSH_AUTH_MODES.iter().map(|m| (m.to_string(), t(&format!("Ony.SSH.Auth.{m}")).to_owned())).collect();
+            let shown = options.iter().find(|(v, _)| *v == s.auth).map(|(_, l)| l.clone()).unwrap_or(s.auth.clone());
+            let picker = self.menu_button(
+                "ssh-auth",
+                shown,
+                options,
+                s.auth.clone(),
+                |e, v, _, cx| e.pick_value(AUTH_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, v, cx),
+                cx,
+            );
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.SSHAuth"),
+                Some((AUTH_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE)),
+                picker,
+                vec![t("Ony.Editor.SSHAuthHint").to_owned()],
+                cx,
+            ));
+            if s.auth == "key" || s.container {
+                rows.push(self.text_row(s, t("Ony.Editor.IdentityFile"), IDENTITY_FILE_ATTRIBUTE, cx));
+                let identity = s.identity.clone();
+                let buttons = div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        Button::new("keygen")
+                            .small()
+                            .outline()
+                            .icon(Lucide::KeyRound)
+                            .label(t("Ony.Editor.GenerateKey"))
+                            .on_click(cx.listener(|e, _, window, cx| e.ask_keygen(window, cx))),
+                    )
+                    .child(
+                        Button::new("copy-public")
+                            .small()
+                            .outline()
+                            .icon(Lucide::Copy)
+                            .label(t("Ony.Editor.CopyPublicKey"))
+                            .disabled(identity.is_empty())
+                            .on_click(cx.listener(move |e, _, _, cx| {
+                                let path = crate::keygen::expand(&identity);
+                                match crate::keygen::public_key(&path) {
+                                    Ok(k) => {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(k));
+                                        e.key_note = Some(t("Ony.Editor.PublicKeyCopied").to_owned());
+                                    }
+                                    Err(err) => e.key_note = Some(err),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element();
+                let note = self.key_note.clone().map(|n| vec![n]).unwrap_or_default();
+                rows.push(self.row(s, "", None, buttons, note, cx));
+            }
+        }
+        rows
+    }
+
+    /// The attributes as the file has them, for what the pages do not show. Read-only.
+    fn advanced_page(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let filter = self.filter.read(cx).value().to_lowercase();
+        let shown: Vec<&(String, String)> = s
+            .attributes
+            .iter()
+            .filter(|(k, v)| {
+                filter.is_empty() || k.to_lowercase().contains(&filter) || v.to_lowercase().contains(&filter)
+            })
+            .collect();
+        let mut rows = vec![
+            div().text_xs().text_color(cx.theme().muted_foreground).child(t("Editor.AdvancedNote")).into_any_element(),
+            div().child(Input::new(&self.filter)).into_any_element(),
+        ];
+        rows.extend(shown.into_iter().map(|(k, v)| {
+            div()
+                .flex()
+                .gap_2()
+                .text_xs()
+                .child(div().w(px(220.)).flex_shrink_0().text_color(cx.theme().muted_foreground).child(k.clone()))
+                .child(div().flex_1().overflow_hidden().child(v.clone()))
+                .into_any_element()
+        }));
+        rows
+    }
+}
+
+fn section(title: &str, cx: &App) -> AnyElement {
+    div()
+        .pt_3()
+        .pb_1()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().muted_foreground)
+        .child(title.to_owned())
+        .into_any_element()
+}
+
+impl Render for Editor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let node = self.node;
+        let Some(s) = self.with_doc(cx, |d| snap(d, node)).flatten() else {
+            return div().p_4().child(t("Placeholder.SelectToEdit")).into_any_element();
+        };
+        let rows = match self.page {
+            Page::General => self.general_page(&s, cx),
+            Page::Connection => self.connection_page(&s, cx),
+            Page::Credentials => self.credentials_page(&s, cx),
+            Page::Advanced => self.advanced_page(&s, cx),
+        };
+        let current = self.page;
+        let pages =
+            div().w(px(160.)).flex_shrink_0().flex().flex_col().gap_1().children(Page::ALL.into_iter().map(|p| {
+                Button::new(SharedString::from(format!("page-{}", p.title())))
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .justify_start()
+                    .selected(p == current)
+                    .label(p.title())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.page = p;
+                        cx.notify();
+                    }))
+            }));
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                div().flex_1().overflow_hidden().text_xs().child(
+                    div()
+                        .flex()
+                        .child(div().text_color(cx.theme().muted_foreground).child(s.breadcrumb.0.clone()))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(s.breadcrumb.1.clone())),
+                ),
+            )
+            .child(
+                Button::new("discard")
+                    .label(t("Editor.Discard"))
+                    .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx))),
+            )
+            .child(
+                Button::new("apply")
+                    .primary()
+                    .label(t("Editor.ApplyClose"))
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().flex().gap_4().h(px(420.)).child(pages).child(
+                div().id("editor-page").flex_1().min_w_0().flex().flex_col().gap_2().overflow_y_scroll().children(rows),
+            ))
+            .child(footer)
+            .into_any_element()
+    }
+}
+
+impl Editor {
+    /// Generate key…: a second dialog with where the key goes and its passphrase.
+    pub(crate) fn ask_keygen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name =
+            self.with_doc(cx, |d| d.cons().get(self.node).map(|n| n.name().to_owned())).flatten().unwrap_or_default();
+        let editor = cx.entity().downgrade();
+        open_keygen(
+            &name,
+            move |path, window, cx| {
+                let _ = editor.update(cx, |e, cx| e.use_key(path, window, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// A key was made: the connection signs in with it.
+    fn use_key(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let value = path.display().to_string();
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                node.set_attr(IDENTITY_FILE_ATTRIBUTE, value);
+                node.set_attr(INHERIT_IDENTITY_FILE_ATTRIBUTE, "false");
+                node.set_attr(AUTH_ATTRIBUTE, "key");
+                node.set_attr(INHERIT_AUTH_ATTRIBUTE, "false");
+            }
+        });
+        self.reload(IDENTITY_FILE_ATTRIBUTE, window, cx);
+        self.key_note = Some(tf("Ony.Editor.KeyGenerated", &[&path.display().to_string()]));
+        cx.notify();
+    }
+}
+
+/// What to do with a key once it is made: the editor and Quick Connect each sign in with it.
+type OnMade = std::rc::Rc<dyn Fn(&std::path::Path, &mut Window, &mut App)>;
+
+/// Opens the Generate key dialog for a connection called `connection` (the key's comment).
+pub(crate) fn open_keygen(
+    connection: &str,
+    on_made: impl Fn(&std::path::Path, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_made: OnMade = std::rc::Rc::new(on_made);
+    let form = cx.new(|cx| KeygenForm::new(on_made, connection, window, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog.w(px(480.)).close_button(false).overlay_closable(false).child(form.clone())
+    });
+}
+
+/// The Generate key dialog.
+pub struct KeygenForm {
+    on_made: OnMade,
+    path: Entity<InputState>,
+    passphrase: Entity<InputState>,
+    confirm: Entity<InputState>,
+    error: Option<String>,
+    busy: bool,
+    comment: String,
+}
+
+impl KeygenForm {
+    fn new(on_made: OnMade, connection: &str, window: &mut Window, cx: &mut Context<Self>) -> KeygenForm {
+        let path = cx.new(|cx| InputState::new(window, cx));
+        if let Some(p) = crate::keygen::default_path(connection) {
+            path.update(cx, |s, cx| s.set_value(p.display().to_string(), window, cx));
+        }
+        let passphrase = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t("Ony.Keygen.Passphrase")));
+        let confirm = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t("Master.Confirm")));
+        for i in [&passphrase, &confirm] {
+            cx.observe(i, |_, _, cx| cx.notify()).detach();
+        }
+        let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
+        let comment =
+            if connection.is_empty() { format!("{user} (Ony)") } else { format!("{user} (Ony: {connection})") };
+        KeygenForm { on_made, path, passphrase, confirm, error: None, busy: false, comment }
+    }
+
+    fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = crate::keygen::expand(self.path.read(cx).value().trim());
+        let passphrase = self.passphrase.read(cx).value().to_string();
+        let comment = self.comment.clone();
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let task = cx.background_spawn({
+            let path = path.clone();
+            async move { crate::keygen::generate(&path, &passphrase, &comment) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |form, window, cx| {
+                form.busy = false;
+                match result {
+                    Ok(()) => {
+                        window.close_dialog(cx);
+                        (form.on_made.clone())(&path, window, cx);
+                    }
+                    Err(e) => {
+                        form.error = Some(e);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for KeygenForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let passphrase = self.passphrase.read(cx).value().to_string();
+        let confirm = self.confirm.read(cx).value().to_string();
+        let mismatch = passphrase != confirm;
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Keygen.Title")))
+            .child(div().text_sm().whitespace_normal().child(t("Ony.Keygen.Body")))
+            .child(Input::new(&self.path))
+            .child(Input::new(&self.passphrase).mask_toggle().font_family(crate::fonts::MONO))
+            .child(Input::new(&self.confirm).mask_toggle().font_family(crate::fonts::MONO))
+            .children(mismatch.then(|| div().text_sm().text_color(cx.theme().danger).child(t("Master.Mismatch"))))
+            .children(
+                self.error.clone().map(|e| div().text_sm().text_color(cx.theme().danger).whitespace_normal().child(e)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("keygen-cancel")
+                            .label(t("Delete.Cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("keygen-go")
+                            .primary()
+                            .label(t("Ony.Keygen.Action"))
+                            .disabled(mismatch || self.busy)
+                            .on_click(cx.listener(|f, _, window, cx| f.generate(window, cx))),
+                    ),
+            )
+    }
+}

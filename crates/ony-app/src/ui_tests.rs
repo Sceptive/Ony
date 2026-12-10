@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Ony
+
+//! The interface in a headless window: Ony's own window and dialogs, driven by clicks and
+//! key presses as a person would, through gpui-kit's test support. Every test uses one
+//! profile folder (`ONY_TEST_PROFILE`), so the secret store is a file there and the
+//! person's own keychain and settings are never touched.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use gpui_kit::base::Root;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::{TestAppContextExt, TestWindowExt};
+use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
+
+use crate::dialogs::{self, Choice, Style};
+use crate::prefs::Prefs;
+use crate::strings::t;
+use crate::workspace::{Body, Workspace};
+
+const PASSWORD: &str = "ui-Test-Password-4r7q";
+
+/// The tests' profile folder, set before anything reads it.
+fn profile() -> &'static PathBuf {
+    static PROFILE: OnceLock<PathBuf> = OnceLock::new();
+    PROFILE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("ony-ui-tests-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a profile folder");
+        std::env::set_var("ONY_TEST_PROFILE", &dir);
+        dir
+    })
+}
+
+fn setup(cx: &mut TestAppContext) {
+    profile();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::fonts::install(cx);
+        crate::app::init(cx);
+    });
+    // The tests' store is a file in the profile; on macOS Ony leaves it off by default.
+    ony_platform::secrets::set_enabled(true);
+}
+
+/// A file under `PASSWORD` whose password is in no secret store: it opens locked.
+fn locked_file(name: &str) -> PathBuf {
+    let path = profile().join(name);
+    let doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
+    std::fs::write(&path, doc.save().expect("saved")).expect("written");
+    path
+}
+
+/// Ony's window on `path`, as the app opens it.
+fn open(cx: &mut TestAppContext, path: &std::path::Path) -> (AnyWindowHandle, Entity<Workspace>) {
+    let started = crate::startup::open(path);
+    let mut view = None;
+    let handle = cx.add_window(|window, cx| {
+        let ws = cx.new(|cx| Workspace::new(started, window, cx));
+        view = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    (handle.into(), view.expect("the window's workspace"))
+}
+
+fn stored_master_password(path: &std::path::Path) -> Option<String> {
+    ony_platform::secrets::master_password(path).ok().flatten()
+}
+
+#[gpui_kit::test]
+async fn unlocking_with_remember_off_opens_the_file_and_stores_nothing(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = locked_file("remember-off.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, w, cx| {
+        w.input(PASSWORD, cx);
+        w.click("remember", cx);
+        // Return with the focus off the password field (here moved on by Tab) went to the
+        // dialog, whose default closed it without unlocking.
+        w.press("tab", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.read(|cx| assert!(ws.read(cx).locked.is_none()));
+    assert_eq!(stored_master_password(&path), None, "Remember was off");
+}
+
+#[gpui_kit::test]
+async fn unlocking_with_remember_on_stores_the_password(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = locked_file("remember-on.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, w, cx| {
+        w.input(PASSWORD, cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    assert_eq!(stored_master_password(&path).as_deref(), Some(PASSWORD));
+}
+
+#[gpui_kit::test]
+async fn a_wrong_password_keeps_the_file_locked_and_the_dialog_open(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = locked_file("wrong.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, w, cx| {
+        w.input("not-the-password", cx);
+        w.click("unlock", cx);
+    })
+    .unwrap();
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.has_active_dialog(cx), "the dialog stays for another try");
+    })
+    .unwrap();
+    cx.read(|cx| assert!(ws.read(cx).doc.is_none() && ws.read(cx).locked.is_some()));
+    // The field was emptied; the right password now opens it.
+    cx.update_window(window, |_, w, cx| {
+        w.input(PASSWORD, cx);
+        w.click("unlock", cx);
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+}
+
+#[gpui_kit::test]
+async fn escape_in_a_question_is_its_cancel(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = locked_file("escape.xml");
+    let (window, _ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    let discarded = Rc::new(Cell::new(false));
+    cx.update_window(window, |_, w, cx| {
+        w.close_dialog(cx);
+        let d = discarded.clone();
+        dialogs::ask(
+            w,
+            cx,
+            "Unsaved changes",
+            "body",
+            vec![Choice::new("Discard", Style::Danger, move |_, _| d.set(true)), Choice::cancel("Cancel")],
+        );
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, w, cx| w.press("escape", cx)).unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| !w.has_active_dialog(cx)).await;
+    assert!(!discarded.get(), "Escape is Cancel when there is one");
+
+    // With only one answer, Escape gives it.
+    let answered = Rc::new(Cell::new(false));
+    cx.update_window(window, |_, w, cx| {
+        let a = answered.clone();
+        dialogs::ask(w, cx, "Notice", "body", vec![Choice::new("OK", Style::Primary, move |_, _| a.set(true))]);
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, w, cx| w.press("escape", cx)).unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| !w.has_active_dialog(cx)).await;
+    assert!(answered.get());
+}
+
+#[gpui_kit::test]
+fn every_theme_keeps_ibm_plex_and_readable_toolbar_text(cx: &mut TestAppContext) {
+    setup(cx);
+    for (theme, _) in crate::theme::themes() {
+        for appearance in ["light", "dark"] {
+            cx.update(|cx| {
+                crate::prefs::Prefs::update(cx, |p| {
+                    p.set("uiTheme", theme);
+                    p.set("appearance", appearance);
+                    p.set("uiContrast", "high");
+                });
+                crate::theme::apply_appearance(None, cx);
+                let t = gpui_kit::component::Theme::global(cx);
+                assert_eq!(t.font_family.as_ref(), crate::fonts::UI, "{theme} {appearance}");
+                assert_eq!(t.mono_font_family.as_ref(), crate::fonts::MONO);
+                assert_eq!(t.is_dark(), appearance == "dark", "{theme} {appearance}");
+                // Ghost buttons' text is the surface's text, never the colour meant for a
+                // filled button (which vanished in high-contrast dark schemes).
+                assert_eq!(t.secondary_foreground, t.foreground, "{theme} {appearance}");
+            });
+        }
+    }
+}
+
+/// A file with one VNC connection (which cannot start yet, so no program runs), its
+/// master password in the tests' store: it opens unlocked.
+fn file_with_connection(name: &str) -> (PathBuf, String) {
+    let path = profile().join(name);
+    let mut doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
+    let id = "4f1c2a52-6a8e-4c43-9a51-2d1f0a7e0b10".to_owned();
+    let mut attributes = std::collections::BTreeMap::new();
+    for (k, v) in [("Protocol", "VNC"), ("Hostname", "old.example.test"), ("Panel", "General")] {
+        attributes.insert(k.to_owned(), v.to_owned());
+    }
+    {
+        let cons = doc.cons_mut().expect("editable");
+        let n = cons.insert(ony_core::model::Node::new(id.clone(), "Box", false, attributes));
+        assert!(cons.place(n, None, None));
+    }
+    std::fs::write(&path, doc.save().expect("saved")).expect("written");
+    ony_platform::secrets::set_master_password(&path, PASSWORD).expect("kept");
+    (path, id)
+}
+
+/// An HTTPS connection opens a web tab on its address, with the connection's logon, which
+/// follows the connection's edits. The tests run off the main thread, where there is no web
+/// view (ony-web's own test drives one), so the tab says the page cannot be shown.
+#[gpui_kit::test]
+async fn an_https_connection_opens_a_web_tab_with_its_address_and_logon(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("web-tab.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let w = ws.read(cx);
+        let c = w.doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+    });
+    ws.update(cx, |w, cx| {
+        let sealed = w.doc.as_ref().unwrap().encrypt_secret("w3b-secret").unwrap();
+        w.change(
+            |c| {
+                let n = c.get_mut(node).unwrap();
+                n.set_attr("Protocol", "HTTPS");
+                n.set_attr("Port", "8443");
+                n.set_attr("Username", "admin");
+                n.set_attr("Password", sealed);
+            },
+            cx,
+        )
+    });
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    let web = cx.update(|cx| match &ws.read(cx).tabs[0].body {
+        Body::Web(view) => view.clone(),
+        _ => panic!("an HTTPS connection opens a web tab"),
+    });
+    cx.update(|cx| {
+        let tab = web.read(cx);
+        assert_eq!(tab.url().as_deref(), Some("https://old.example.test:8443"));
+        assert_eq!(tab.problem(), Some(t("Ony.Web.Unavailable")));
+        let logon = tab.logon();
+        assert_eq!(
+            (logon.host.as_str(), logon.user.as_str(), logon.password.as_str()),
+            ("old.example.test", "admin", "w3b-secret")
+        );
+    });
+
+    // A new password reaches the open page's logon.
+    ws.update(cx, |w, cx| {
+        let sealed = w.doc.as_ref().unwrap().encrypt_secret("n3w-secret").unwrap();
+        w.change(|c| c.get_mut(node).unwrap().set_attr("Password", sealed), cx)
+    });
+    cx.update(|cx| assert_eq!(web.read(cx).logon().password, "n3w-secret"));
+
+    // Trusted certificates: by host, any case, in mRemoteNXT's key.
+    cx.update(|cx| {
+        Prefs::update(cx, |p| p.trust_certificate("Router.LAN", "AB:CD"));
+        let p = Prefs::global(cx);
+        assert_eq!(p.trusted_certificate("router.lan").as_deref(), Some("AB:CD"));
+        assert_eq!(p.trusted_certificate("other.lan"), None);
+        assert_eq!(p.string("trustedCertificates", "?"), "?", "a map, not a string");
+    });
+}
+
+#[gpui_kit::test]
+async fn an_open_tab_follows_its_connections_edits(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("follows-edits.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let w = ws.read(cx);
+        let c = w.doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+    });
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    let tab = || ws.clone();
+    let state = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let t = &tab().read(cx).tabs[0];
+            (t.name.to_string(), t.panel.clone(), t.stale)
+        })
+    };
+    assert_eq!(state(cx), ("Box".into(), "General".into(), false));
+
+    // A new name and panel follow at once; neither needs connecting again.
+    ws.update(cx, |w, cx| {
+        w.change(
+            |c| {
+                let n = c.get_mut(node).unwrap();
+                n.set_attr("Name", "Server");
+                n.set_attr("Panel", "Lab");
+            },
+            cx,
+        )
+    });
+    assert_eq!(state(cx), ("Server".into(), "Lab".into(), false));
+
+    // The host does: the tab says so, and says it no more once the host is back.
+    let set_host =
+        |host: &'static str| move |c: &mut ony_core::ConfCons| c.get_mut(node).unwrap().set_attr("Hostname", host);
+    ws.update(cx, |w, cx| w.change(set_host("new.example.test"), cx));
+    assert!(state(cx).2, "a changed host makes the tab stale");
+    ws.update(cx, |w, cx| w.change(set_host("old.example.test"), cx));
+    assert!(!state(cx).2, "back as it started");
+
+    // A new password too; connecting again takes the new settings and clears it.
+    ws.update(cx, |w, cx| {
+        let sealed = w.doc.as_ref().unwrap().encrypt_secret("n3w-secret").unwrap();
+        w.change(|c| c.get_mut(node).unwrap().set_attr("Password", sealed), cx)
+    });
+    assert!(state(cx).2, "a changed password makes the tab stale");
+    let id = cx.update(|cx| tab().read(cx).tabs[0].id);
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.reconnect(id, window, cx))).unwrap();
+    assert!(!state(cx).2, "reconnected with the new settings");
+}
+
+#[test]
+fn the_same_password_sealed_again_is_the_same_setting() {
+    let mut doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
+    let first = doc.encrypt_secret("same").unwrap();
+    let again = doc.encrypt_secret("same").unwrap();
+    assert_ne!(first, again, "a new salt each time");
+    let cons = doc.cons_mut().unwrap();
+    let n = cons.insert(ony_core::model::Node::new("a", "A", false, Default::default()));
+    cons.place(n, None, None);
+    cons.get_mut(n).unwrap().set_attr("Password", first);
+    let before = crate::workspace::settings_fingerprint(&doc, n);
+    doc.cons_mut().unwrap().get_mut(n).unwrap().set_attr("Password", again);
+    assert_eq!(crate::workspace::settings_fingerprint(&doc, n), before);
+    doc.cons_mut().unwrap().get_mut(n).unwrap().set_attr("Descr", "notes");
+    assert_eq!(crate::workspace::settings_fingerprint(&doc, n), before, "a description is not a setting");
+}
+
+/// An RDP tab against the tests' RDP server, in real time: the engine runs on its own thread.
+#[cfg(target_os = "macos")]
+mod rdp {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use gpui_kit::{point, App, Bounds, Pixels};
+    use ony_engines_sys::test_server as ts;
+
+    use super::*;
+    use crate::rdp_view::{RdpView, Target};
+
+    struct Server(*mut ts::RDPTestServer);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            // SAFETY: the server's own destructor, once.
+            unsafe { ts::rdptest_free(self.0) }
+        }
+    }
+
+    /// Polls `f` with real waits between frames, for up to `seconds`.
+    fn wait_real(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        seconds: u64,
+        mut f: impl FnMut(&mut App) -> bool,
+    ) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.run_until_parked();
+            let _ = cx.update_window(window, |_, w, cx| TestWindowExt::render_frame(w, cx));
+            if cx.update(|cx| f(cx)) {
+                return true;
+            }
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn an_rdp_tab_shows_the_desktop_at_its_size_and_clicks_land_where_they_point(cx: &mut TestAppContext) {
+        setup(cx);
+        // SAFETY: the test server's own constructor.
+        let server =
+            Server(unsafe { ts::rdptest_start(ts::RDPTestServerOptions { modern: true, ..Default::default() }) });
+        assert!(!server.0.is_null());
+        let port = unsafe { ts::rdptest_port(server.0) } as u16;
+        // The test server's certificate is self-signed; asking is tested in ony-rdp.
+        cx.update(|cx| crate::prefs::Prefs::update(cx, |p| p.set("rdpServerVerification", "acceptAll")));
+        let target = Target {
+            name: "Test server".into(),
+            config: ony_rdp::Config {
+                host: "127.0.0.1".into(),
+                port,
+                user: "tester".into(),
+                password: Some("s3cret".into()),
+                ..Default::default()
+            },
+            resolution: "FitToWindow".into(),
+            automatic_resize: true,
+            authentication_level: String::new(),
+        };
+        let store = Arc::new(ony_rdp::trust::Store::in_memory());
+        let mut view = None;
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let v = cx.new(|cx| RdpView::new(target, store, window, cx));
+                view = Some(v.clone());
+                Root::new(v, window, cx)
+            })
+            .into();
+        let view = view.unwrap();
+
+        let up = wait_real(cx, window, 20, |_| unsafe { ts::rdptest_wait_for_desktop(server.0, 0.0) });
+        assert!(up, "the session did not come up");
+        // The desktop asked for is the tab's size in the window's pixels.
+        let mut logon: ts::RDPTestLogon = unsafe { std::mem::zeroed() };
+        assert!(unsafe { ts::rdptest_logon(server.0, &mut logon) });
+        let scale = cx.update_window(window, |_, w, _| w.scale_factor()).unwrap();
+        let (_, desktop, picture) = cx.update(|cx| view.read(cx).shown());
+        assert_eq!((logon.width as u32, logon.height as u32), desktop);
+        let expected = ony_rdp::fit_size(f32::from(picture.size.width) * scale, f32::from(picture.size.height) * scale);
+        assert!(
+            (desktop.0 as i32 - expected.0 as i32).abs() <= 2 && (desktop.1 as i32 - expected.1 as i32).abs() <= 2,
+            "desktop {desktop:?}, tab {expected:?}"
+        );
+
+        // A picture from the server reaches the tab.
+        let tile = [0x40u8; 16 * 16 * 4];
+        assert!(unsafe { ts::rdptest_paint(server.0, 0, 0, 16, 16, tile.as_ptr()) });
+        assert!(wait_real(cx, window, 10, |cx| view.read(cx).shown().0), "no picture");
+
+        // A click a quarter of the way in lands a quarter of the way into the desktop.
+        unsafe { ts::rdptest_take_input(server.0, [ts::RDPTestInput::default(); 1].as_mut_ptr(), 0) };
+        let picture: Bounds<Pixels> = cx.update(|cx| view.read(cx).shown().2);
+        let offset = point(picture.size.width / 4., picture.size.height / 4.);
+        cx.update_window(window, |_, w, cx| {
+            TestWindowExt::render_frame(w, cx);
+            w.click_at("rdp", offset, cx)
+        })
+        .unwrap();
+        let want = (desktop.0 as i32 / 4, desktop.1 as i32 / 4);
+        let mut downs = Vec::new();
+        let found = wait_real(cx, window, 10, |_| {
+            let mut buf = [ts::RDPTestInput::default(); 64];
+            let n = unsafe { ts::rdptest_take_input(server.0, buf.as_mut_ptr(), 64) };
+            downs.extend(
+                buf[..n.max(0) as usize]
+                    .iter()
+                    .filter(|e| e.kind == ts::RDPTEST_MOUSE && e.flags == 0x9000)
+                    .map(|e| (e.x as i32, e.y as i32)),
+            );
+            !downs.is_empty()
+        });
+        assert!(found, "no click reached the server");
+        let (x, y) = downs[0];
+        assert!((x - want.0).abs() <= 2 && (y - want.1).abs() <= 2, "clicked at {x},{y}, wanted about {want:?}");
+        drop(view);
+    }
+}
+
+/// The icon colour from the editor's picker: stored as `#RRGGBB`, the picker following the
+/// folder's while it inherits, and gone again with "Use theme colour".
+#[gpui_kit::test]
+async fn the_editors_colour_picker_sets_the_icons_colour(cx: &mut TestAppContext) {
+    use gpui_kit::component::color_picker::ColorPickerEvent;
+    use ony_core::model::{ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE};
+
+    setup(cx);
+    let (path, id) = file_with_connection("icon-colour.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+    let editor = cx.update(|cx| ws.read(cx).editor.as_ref().and_then(|e| e.upgrade()).expect("the editor"));
+    let picker = cx.update(|cx| editor.read(cx).icon_color_picker());
+    let own = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+            (c.get(n).unwrap().attr(ICON_COLOR_ATTRIBUTE).map(str::to_owned), c.icon_color(n))
+        })
+    };
+    assert_eq!(own(cx), (None, None));
+    assert_eq!(cx.update(|cx| picker.read(cx).value()), None, "no colour: the theme's");
+
+    // Picked from a swatch or typed as hex: the picker says Change with the colour.
+    let green: gpui_kit::Hsla = gpui_kit::rgb(0x2e7d32).into();
+    picker.update(cx, |_, cx| cx.emit(ColorPickerEvent::Change(Some(green))));
+    assert_eq!(own(cx), (Some("#2E7D32".to_owned()), Some("#2E7D32".to_owned())));
+    cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        let n = c.all_nodes()[0];
+        assert_eq!(c.get(n).unwrap().attr(INHERIT_ICON_COLOR_ATTRIBUTE), Some("false"));
+    });
+
+    // Cleared: the attribute goes, and the theme's colour is back.
+    picker.update(cx, |_, cx| cx.emit(ColorPickerEvent::Change(None)));
+    assert_eq!(own(cx), (None, None));
+    assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
+}
+
+/// A window that moved or changed size is kept in the settings, once it stops, with its
+/// display; the next window opens there.
+#[gpui_kit::test]
+async fn a_moved_window_is_remembered_for_the_next_one(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _) = file_with_connection("window-frame.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update(|cx| Prefs::update(cx, |p| p.remove("mainWindowFrame")));
+    cx.update_window(window, |_, window, cx| window.bounds_changed(cx)).unwrap();
+    // Not while it is still moving.
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| Prefs::global(cx).main_window_frame()), None);
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    let saved = cx.update(|cx| Prefs::global(cx).main_window_frame()).expect("kept");
+    let (display, content) = cx
+        .update_window(window, |_, window, cx| {
+            (window.display(cx).unwrap().uuid().unwrap().to_string(), window.viewport_size())
+        })
+        .unwrap();
+    assert_eq!(saved.display, display);
+    assert_eq!((saved.width, saved.height), (f32::from(content.width), f32::from(content.height)));
+}

@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Flatpak manifest. Built from a checkout with network access for cargo:
+#   flatpak-builder --user --install --force-clean build-flatpak packaging/linux/app.ony.Ony.yml
+# For Flathub, cargo's sources are vendored with flatpak-cargo-generator instead.
+app-id: app.ony.Ony
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ony
+# Ony runs ssh, sftp and telnet from inside the sandbox, so they must be in it: check that the
+# runtime has them (`flatpak run --command=sh org.freedesktop.Platform//24.08 -c 'command -v
+# ssh sftp telnet'`) and add OpenSSH and inetutils modules for any it lacks. Not yet tried.
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # ssh keys, ~/.ssh/config and known_hosts, and the agent.
+  - --filesystem=~/.ssh
+  - --socket=ssh-auth
+  # The secret store (master passwords, remembered key passphrases).
+  - --talk-name=org.freedesktop.secrets
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  build-args:
+    - --share=network
+modules:
+  - name: ony
+    buildsystem: simple
+    build-commands:
+      - cargo build --locked --release -p ony-app
+      - install -Dm755 target/release/ony /app/bin/ony
+      - install -Dm644 packaging/linux/app.ony.Ony.desktop /app/share/applications/app.ony.Ony.desktop
+      - install -Dm644 packaging/linux/app.ony.Ony.metainfo.xml /app/share/metainfo/app.ony.Ony.metainfo.xml
+      - for s in 16 24 32 48 64 128 256 512; do install -Dm644 packaging/linux/icons/${s}x${s}/app.ony.Ony.png /app/share/icons/hicolor/${s}x${s}/apps/app.ony.Ony.png; done
+    sources:
+      - type: dir
+        path: ../..

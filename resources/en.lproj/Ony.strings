@@ -1,0 +1,134 @@
+/* Ony's own interface text, beside mRemoteNXT's Localizable.strings. */
+
+"Ony.Toolbar.Shell" = "Open a local shell";
+"Ony.Editor.SSHAuth" = "SSH sign-in";
+"Ony.Editor.SSHAuthHint" = "Automatic: ssh tries the agent, keys and the password, as usual. Key: only the key file below. Agent: only keys in the ssh agent.";
+"Ony.SSH.Auth.auto" = "Automatic";
+"Ony.SSH.Auth.password" = "Password";
+"Ony.SSH.Auth.key" = "Key file";
+"Ony.SSH.Auth.agent" = "SSH agent";
+"Ony.Editor.IdentityFile" = "Key file";
+"Ony.ReadOnly" = "Read-only: this file uses mRemoteNG's built-in password.";
+"Ony.Saved" = "Saved.";
+"Ony.Unsaved" = "Unsaved changes";
+
+/* Menus */
+"Ony.Menu.About" = "About Ony";
+"Ony.Menu.Settings" = "Settings…";
+"Ony.Menu.Quit" = "Quit Ony";
+"Ony.Menu.File" = "File";
+"Ony.Menu.Edit" = "Edit";
+"Ony.Menu.View" = "View";
+"Ony.Menu.Copy" = "Copy";
+"Ony.Menu.Paste" = "Paste";
+"Ony.Menu.ZoomReset" = "Actual size terminal text";
+"Ony.Menu.ToggleTabBars" = "Show or hide the tab bars";
+"Ony.Menu.ChangeMasterPassword" = "Change master password…";
+"Ony.Open.Prompt" = "Open";
+"Ony.Quit.Title" = "Quit Ony?";
+"Ony.About.Version" = "Version %@";
+"Ony.About.Body" = "A client for SSH, Telnet and SFTP, with RDP, VNC and HTTP to come, that opens mRemoteNG's confCons.xml as it is. A rewrite of mRemoteNXT. Licensed under the GNU GPL, version 2 or later.";
+
+/* Master password */
+"Ony.Unlock.Remember" = "Remember in the system's secret store";
+"Ony.Protect.Title" = "Protect this file with a new random password?";
+"Ony.Protect.Body" = "%@ uses mRemoteNG's built-in master password, which is public: anyone with the file can read its passwords. Protecting it makes a new random password, keeps it in the system's secret store, saves the file after a backup and shows the password once; mRemoteNG and mRemoteNXT then ask for it. Without protection the file opens read-only and is never changed.";
+"Ony.Protect.Action" = "Protect with a new password";
+"Ony.Protect.KeepReadOnly" = "Keep read-only";
+"Ony.Master.Generate" = "Generate a new random password";
+"Ony.Master.OrChoose" = "Or choose one yourself:";
+"Ony.Master.BuiltIn" = "That is mRemoteNG's built-in password, which protects nothing.";
+"Ony.Master.TooWeak" = "This password has %@ bits of entropy; a master password needs at least %@.";
+"Ony.Master.Entropy" = "Entropy: %@ bits (at least %@ needed)";
+"Ony.Password.For" = "The master password of %@:";
+"Ony.Password.Label" = "Master password:";
+"Ony.Password.Copy" = "Copy";
+"Ony.Password.SaveToFile" = "Save to file…";
+"Ony.Password.Done" = "I have written it down";
+"Ony.Password.Kept" = "It is kept in the system's secret store, so Ony opens the file without asking. mRemoteNG and mRemoteNXT ask for it: write it down.";
+"Ony.Password.NotKept" = "It could not be kept in the system's secret store (%@). Write it down now: Ony asks for it to open the file again.";
+
+/* Tree */
+"Ony.Context.MoveTo" = "Move to";
+"Ony.Context.CopyTo" = "Copy to";
+"Ony.Context.TopLevel" = "Top level";
+"Ony.Delete.TitleMany" = "Delete %@ items?";
+"Ony.Sidebar.Selected" = "%@ selected";
+"Ony.Sidebar.Empty" = "No connections yet: New connection adds one.";
+
+/* Tabs and prompts */
+"Ony.Tab.Empty" = "Double-click a connection to open it.";
+"Ony.Tab.Ended" = "The connection has ended.";
+"Ony.Tab.EndedCode" = "The connection has ended (exit code %@).";
+"Ony.Tab.Reconnect" = "Reconnect";
+"Ony.Tab.SettingsChanged" = "This connection's settings changed. Reconnect to use them.";
+"Ony.Prompt.Asks" = "%@ asks:";
+"Ony.Prompt.Confirm" = "Type yes or no, or the fingerprint.";
+"Ony.Prompt.RememberPassphrase" = "Remember this passphrase in the system's secret store";
+
+/* Editor: keys */
+"Ony.Editor.GenerateKey" = "Generate key…";
+"Ony.Editor.CopyPublicKey" = "Copy public key";
+"Ony.Editor.PublicKeyCopied" = "The public key is on the clipboard: add it to the server's ~/.ssh/authorized_keys.";
+"Ony.Editor.KeyGenerated" = "Made %@. Copy the public key to the server, then connect.";
+"Ony.Keygen.Title" = "Generate an SSH key";
+"Ony.Keygen.Body" = "An ed25519 key from the system's ssh-keygen. A passphrase protects the key file; leave it empty for none. An existing file is never replaced.";
+"Ony.Keygen.Passphrase" = "Passphrase (optional)";
+"Ony.Keygen.Action" = "Generate";
+
+/* Settings */
+"Ony.Settings.Appearance.System" = "As the system";
+"Ony.Settings.Appearance.Light" = "Light";
+"Ony.Settings.Appearance.Dark" = "Dark";
+"Ony.Settings.CopyOnSelect" = "Copy selected text at once";
+"Ony.Settings.CloseTabOnDisconnect" = "Close the tab when the connection ends";
+"Ony.Settings.CtrlShiftWClosesTab" = "Ctrl+Shift+W closes the tab";
+"Ony.Settings.MasterPasswordNote" = "For the frontmost window's file. Ony makes a new random password, or takes one with at least 40 bits of entropy; mRemoteNG's built-in password is never used.";
+"Ony.Menu.CheckForUpdates" = "Check for Updates…";
+
+/* New configuration file */
+"Ony.Create.Title" = "New configuration file";
+"Ony.Create.Body" = "%@ is made with this master password, which encrypts the passwords stored in it. A random one is filled in; keep it or type your own.";
+"Ony.Create.Note" = "Ony keeps it in the system's secret store. mRemoteNG and mRemoteNXT ask for it: write it down or copy it somewhere safe.";
+"Ony.Create.Regenerate" = "Another random password";
+"Ony.Create.Action" = "Create";
+
+/* Interface theme (Material 3) */
+"Ony.Settings.Theme" = "Theme";
+"Ony.Settings.ThemeNote" = "Material 3 colour themes, then palette pairs; each has a light and a dark scheme, chosen by Appearance. The whole window follows it.";
+"Ony.Web.Back" = "Back";
+"Ony.Web.Forward" = "Forward";
+"Ony.Web.Reload" = "Reload";
+"Ony.Web.Stop" = "Stop loading";
+"Ony.Web.OpenInBrowser" = "Open in the default browser";
+"Ony.Web.NoAddress" = "This connection has no host name.";
+"Ony.Web.Unavailable" = "Web pages cannot be shown in this version.";
+"Ony.Web.CertRefused" = "The page was not opened: its certificate was not trusted. Reload to be asked again.";
+"Ony.Web.CertChanged" = "THE CERTIFICATE HAS CHANGED since you trusted it. That happens when the device's certificate is renewed, but it is also what an intercepted connection looks like. Previously trusted SHA-256:\n%@";
+"Ony.Settings.QuitAfterLastWindow" = "Quit Ony when its last window closes";
+"Ony.Settings.QuitAfterLastWindowNote" = "Off, Ony stays running with no window open; click its Dock icon for a window.";
+"Ony.Settings.ContrastPaletteNote" = "A palette has one contrast; this applies to the Material themes.";
+"Ony.Settings.Contrast" = "Contrast";
+"Ony.Settings.Contrast.Standard" = "Standard";
+"Ony.Settings.Contrast.Medium" = "Medium";
+"Ony.Settings.Contrast.High" = "High";
+
+/* Quick Connect: how an SSH connection signs in */
+"Ony.QuickConnect.SSHAuth" = "SSH sign-in: %@";
+"Ony.QuickConnect.ChooseKey" = "Choose key file…";
+"Ony.QuickConnect.Key" = "Key: %@";
+
+/* Keeping passwords in the Keychain (Settings ▸ Saving): off by default on macOS. */
+"Ony.Settings.UseKeychain" = "Keep master passwords and key passphrases in the Keychain";
+"Ony.Settings.UseSecretStore" = "Keep master passwords and key passphrases in the system's secret store";
+"Ony.Settings.UseKeychainNote" = "Off, Ony reads nothing from it and writes nothing to it, and asks for a file's master password each time it opens the file. Turning it off does not delete what is already there.";
+"Ony.Password.NotKeptOff" = "Ony is set not to keep passwords (Settings ▸ Saving). Write it down now: Ony asks for it each time it opens the file, and so do mRemoteNG and mRemoteNXT.";
+"Ony.Create.NoteNotKept" = "Ony does not keep it (Settings ▸ Saving): it asks for it each time it opens the file, as mRemoteNG and mRemoteNXT do. Write it down or copy it somewhere safe.";
+"Ony.Protect.BodyNotKept" = "%@ uses mRemoteNG's built-in master password, which is public: anyone with the file can read its passwords. Protecting it makes a new random password, saves the file after a backup and shows the password once; Ony, mRemoteNG and mRemoteNXT then ask for it. Without protection the file opens read-only and is never changed.";
+
+/* The editor's icon: mRemoteNG's default value, shown as the protocol's own icon. */
+"Ony.Editor.IconDefault" = "Protocol icon";
+"Ony.Editor.IconColor" = "Icon colour";
+"Ony.Editor.IconColorTheme" = "Theme colour";
+"Ony.Editor.IconColorReset" = "Use theme colour";
+"Ony.Editor.IconColorHint" = "Pick a colour, or type a hex code such as #2E7D32. Without one the icon follows the theme. Saved as OnyIconColor, which mRemoteNG does not keep.";

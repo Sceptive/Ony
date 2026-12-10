@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mrng:Connections xmlns:mrng="http://mremoteng.org" Name="Connections" Export="false" EncryptionEngine="AES" BlockCipherMode="GCM" KdfIterations="1000" FullFileEncryption="false" Protected="pjI/tSfH8AsMybethK/yJiFR7lxX6WBY8AGBUYUqtztUHGDM21P/mIMyt/xlctuX" ConfVersion="2.5">
+    <Node Name="Invented folder" Type="Container" Expanded="true" Id="6f2c1c7e-0000-4000-8000-000000000001" Username="folder.user" Domain="EXAMPLE" Password="I9obOoa7PKA/9e9Aoh10BUTGyf0F/C2JhRZnihx9WclNVEnx9ksQEvb6wDepuF9S">
+        <Node Name="host-a" Type="Connection" Descr="R&amp;D &lt;lab&gt; &quot;x&quot; &apos;y&apos;&#x9;z" Id="6f2c1c7e-0000-4000-8000-000000000002" Username="user.a" Password="Dt76bpi6zX4Mkp7dUbUl3kgC24BSfIYx/LN2MHNB2Vo=" Hostname="192.0.2.10" Protocol="RDP" Port="3389" Resolution="FitToWindow" RDGatewayHostname="gw.example.test" RDGatewayPassword="6I+zaa7X8oOKwA7kE2pvQgiPu7+fvEFH4SjByf5HuXw=" InheritDomain="true" InheritPanel="false" />
+        <Node Name="host-b" Type="Connection" Id="6f2c1c7e-0000-4000-8000-000000000003" Hostname="192.0.2.11" Protocol="SSH2" Port="2222" InheritPassword="false" InheritUsername="true" />
+        <Node Name="host-c" Type="Connection" Id="6f2c1c7e-0000-4000-8000-000000000004" Hostname="192.0.2.12" Protocol="VNC" Port="5901" VNCProxyPassword="wSxKoBmnD75BzX0ZVtZUCUHnTyhxo3fb4pr7W+PTkug=">
+            <PluginData>&lt;x a=&quot;1&quot;&gt;plugin &amp;amp; data&lt;/x&gt;</PluginData>
+        </Node>
+    </Node>
+</mrng:Connections>

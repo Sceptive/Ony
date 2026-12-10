@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = ["crates/ony-app", "crates/ony-core", "crates/ony-engines-sys", "crates/ony-rdp", "crates/ony-i18n", "crates/ony-platform", "crates/ony-ssh", "crates/ony-term", "crates/ony-update", "crates/ony-web", "crates/onyprobe"]
+
+[workspace.package]
+version = "0.1.0-dev"
+edition = "2021"
+license = "GPL-2.0-or-later"
+rust-version = "1.100"
+
+[workspace.dependencies]
+ony-core = { path = "crates/ony-core" }
+ony-engines-sys = { path = "crates/ony-engines-sys" }
+ony-rdp = { path = "crates/ony-rdp" }
+ony-i18n = { path = "crates/ony-i18n" }
+ony-update = { path = "crates/ony-update" }
+ony-platform = { path = "crates/ony-platform" }
+ony-ssh = { path = "crates/ony-ssh" }
+ony-term = { path = "crates/ony-term" }
+ony-web = { path = "crates/ony-web" }
+# The interface stack, pinned exactly: GPUI is before 1.0 and changes its API between
+# releases. A change here is a deps/... pull request of its own.
+# gpui-kit bundles GPUI (as gpui-pre =0.3.16, a snapshot of zed@344bcda06a42 with two marked
+# build fixes), its platform layers, gpui-component and the Lucide icons. The crates.io `gpui`
+# release (0.2.x) is older than what gpui-component builds on.
+gpui-kit = "=0.13.0"
+# Material 3 themes and tokens over gpui-kit (MIT AND Apache-2.0); the same gpui-kit release.
+gpui-kit-material = { version = "=0.6.0", default-features = false, features = ["serde", "dynamic-color"] }
+alacritty_terminal = "=0.26.0"
+
+# The crypto crates are slow unoptimized (each password check is 1,000+ PBKDF2 rounds), which
+# made the fuzz tests take minutes. Dependencies are built optimized even in debug builds.
+[profile.dev.package."*"]
+opt-level = 3

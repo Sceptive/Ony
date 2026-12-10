@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mrng:Connections xmlns:mrng="http://mremoteng.org" Name="Connections" Export="false" EncryptionEngine="AES" BlockCipherMode="GCM" KdfIterations="1000" FullFileEncryption="false" Protected="8tt4LtDy5n5oH53LI+1lE5ina/k+xvkr0Y2wCo8Q9fDT05cQE6F7fbdNz3Wy+VXczZLXp1ePvjcSF3GNPsabsAlf" ConfVersion="2.7">
+    <Node Name="Invented folder" Type="Container" Expanded="true" Id="6f2c1c7e-0000-4000-8000-000000000001" Username="folder.user" Domain="EXAMPLE" Password="hiGvF5PGiu+zffp6QXgqls9TijH3NHTSmflrhmNAzX3o9WO3dYDnVfcK/Uysa7HuwMIyGNfskMTqQD1HMPqWGw==">
+        <Node Name="host-a" Type="Connection" Descr="R&amp;D &lt;lab&gt; &quot;x&quot; &apos;y&apos;&#x9;z" Id="6f2c1c7e-0000-4000-8000-000000000002" Username="user.a" Password="6ng0zYEHfMJQg5bX7MPeK7mJMkwscp2L2x+VObInkpXEYJ7DzNl7gz6zRlXzXHj7KMrYEoyJ4E6XjitECw==" Hostname="192.0.2.10" Protocol="RDP" Port="3389" Resolution="FitToWindow" RDGatewayHostname="gw.example.test" RDGatewayPassword="Fw2FipdpKxpYUlKeeEzU3rIqV7Ww0BfIe53lDcfewN5JXTEZ5m6BKGLuZg5OmKz+4zsdZVqUteg/w/fA" InheritDomain="true" />
+        <Node Name="host-b" Type="Connection" Id="6f2c1c7e-0000-4000-8000-000000000003" Hostname="192.0.2.11" Protocol="SSH2" Port="2222" InheritUsername="true" NXTJumpConnectionId="6f2c1c7e-0000-4000-8000-000000000002" ExternalCredentialProvider="1Password" UserViaAPI="op://Infra/host-b?account=example" OnySSHAuth="key" OnySSHIdentityFile="~/.ssh/id_ed25519" InheritOnySSHAuth="false" ZetaUnknown="z" AlphaUnknown="a&amp;b" SSHOptions="-A" TerminalBackend="ghostty" Color="#336699" InheritColor="true" />
+        <Node Name="host-c" Type="Connection" Id="6f2c1c7e-0000-4000-8000-000000000004" Hostname="192.0.2.12" Protocol="VNC" Port="5901" VNCProxyPassword="Cd7r+TaprMz9MgkQ6vgstY7kXtc4f7GH6f/TjSMEtSDojmG8dbtPiUAJosgCmv777RRJsBzY+QR+hmMKmTrA">
+            <PluginData>&lt;x a=&quot;1&quot;&gt;plugin &amp;amp; data&lt;/x&gt;</PluginData>
+        </Node>
+    </Node>
+</mrng:Connections>

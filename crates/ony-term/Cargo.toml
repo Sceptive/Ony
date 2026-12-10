@@ -1,0 +1,10 @@
+[package]
+name = "ony-term"
+description = "Ony's terminal: alacritty_terminal in a pseudo-terminal, keys to bytes, and screen snapshots for the interface to draw"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true

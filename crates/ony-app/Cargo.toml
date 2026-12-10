@@ -1,0 +1,67 @@
+[package]
+name = "ony-app"
+description = "Ony, the application: the GPUI interface, and the askpass client when run with --askpass"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ony"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit.workspace = true
+gpui-kit-material.workspace = true
+ony-core.workspace = true
+ony-i18n.workspace = true
+ony-update.workspace = true
+ony-platform.workspace = true
+ony-ssh.workspace = true
+ony-term.workspace = true
+ony-rdp.workspace = true
+ony-web.workspace = true
+futures = "0.3"
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The RDP view hands GPUI its pictures as image::Frame; png for the screenshot tool.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+# The UI tests (src/ui_tests.rs): headless windows, clicks and key presses.
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+# The RDP tab against the tests' RDP server (src/ui_tests.rs).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+ony-engines-sys = { workspace = true, features = ["test-server"] }
+
+[features]
+# ONY_SCREENSHOT=<file.png>: render the window to a PNG after start-up and quit (macOS). For
+# checking what the app draws without screen access, and for tests. Never in a release build.
+screenshot = ["gpui-kit/test-support"]
+
+# scripts/package-linux.sh: cargo deb --no-build -p ony-app
+[package.metadata.deb]
+name = "ony"
+maintainer = "Ony developers"
+section = "net"
+priority = "optional"
+depends = "$auto, openssh-client"
+recommends = "telnet, gnome-keyring | kwalletmanager"
+extended-description = "Ony opens mRemoteNG's confCons.xml as it is and saves it so that mRemoteNG on Windows still opens it. SSH, Telnet and SFTP through the system's programs."
+assets = [
+    ["target/release/ony", "usr/bin/", "755"],
+    ["../../packaging/linux/app.ony.Ony.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/app.ony.Ony.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/linux/icons/16x16/app.ony.Ony.png", "usr/share/icons/hicolor/16x16/apps/", "644"],
+    ["../../packaging/linux/icons/24x24/app.ony.Ony.png", "usr/share/icons/hicolor/24x24/apps/", "644"],
+    ["../../packaging/linux/icons/32x32/app.ony.Ony.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
+    ["../../packaging/linux/icons/48x48/app.ony.Ony.png", "usr/share/icons/hicolor/48x48/apps/", "644"],
+    ["../../packaging/linux/icons/64x64/app.ony.Ony.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+    ["../../packaging/linux/icons/128x128/app.ony.Ony.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["../../packaging/linux/icons/256x256/app.ony.Ony.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../../packaging/linux/icons/512x512/app.ony.Ony.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+    ["../../NOTICE", "usr/share/doc/ony/", "644"],
+]

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<component type="desktop-application">
+  <id>app.ony.Ony</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <name>Ony</name>
+  <summary>Remote connections from mRemoteNG connection files</summary>
+  <description>
+    <p>Ony opens mRemoteNG's confCons.xml as it is and saves it so that mRemoteNG on Windows
+    still opens it. It connects over SSH (with keys, the agent and jump hosts), Telnet and
+    SFTP, using the system's OpenSSH.</p>
+  </description>
+  <launchable type="desktop-id">app.ony.Ony.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-09"/>
+  </releases>
+</component>

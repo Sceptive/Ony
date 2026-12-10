@@ -1,0 +1,1992 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Ony
+
+//! One window per connection file: the toolbar across the top, the connection tree on the
+//! left (`sidebar.rs`), the panels and their tabs on the right. A double-click on a
+//! connection opens it in a new tab; tabs keep running while hidden.
+//!
+//! The toolbar is mRemoteNXT's (`ContentView.swift`): New connection (a click makes an RDP
+//! connection, the arrow has the other types), New folder, Save, Expand all, Collapse all,
+//! Sort alphabetically, Edit, then Quick Connect. Panels are mRemoteNXT's too: a tab goes
+//! into the panel its connection's `Panel` attribute names, "General" when it names none.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures::channel::mpsc;
+use futures::StreamExt;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tree::{TreeEvent, TreeState};
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use ony_core::model::{make_connection, make_container};
+use ony_core::quick_connect::{self, Address, HistoryEntry, HISTORY_LIMIT, PROTOCOLS};
+use ony_core::{ConfCons, Document, NodeId};
+use ony_ssh::askpass::classify;
+use ony_ssh::Prompt;
+
+use crate::app::{self, *};
+use crate::assets::Lucide;
+use crate::connect::{self, Ask, Paths, Started};
+use crate::dialogs::{self, Choice, Style};
+use crate::editor::Editor;
+use crate::prefs::{Prefs, SavedItem, SavedSessions};
+use crate::startup::{self, Created, Loaded};
+use crate::strings::{t, tf};
+use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::tools;
+
+/// The types offered for a new connection: the ones that open. The editor's own list is
+/// longer, for files that already have the others.
+pub(crate) const NEW_CONNECTION_TYPES: [&str; 7] = ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp"];
+
+/// The panel of a connection that names none.
+pub(crate) const DEFAULT_PANEL: &str = "General";
+
+pub(crate) enum Body {
+    Terminal(Entity<TerminalView>),
+    Rdp(Entity<crate::rdp_view::RdpView>),
+    /// An HTTP or HTTPS page.
+    Web(Entity<crate::web_view::WebTab>),
+    /// A connection that could not start, with the reason.
+    Message(String),
+}
+
+/// Where a tab's connection lives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Source {
+    File(NodeId),
+    /// Made by Quick Connect: not in the file.
+    Quick(NodeId),
+    Local,
+}
+
+/// What a tab runs.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    Connection {
+        sftp: bool,
+    },
+    /// An external tool's command line, already filled in.
+    Tool {
+        line: String,
+    },
+    Shell,
+}
+
+pub(crate) struct OpenTab {
+    pub id: u64,
+    /// The connection's name, made unique among the tabs.
+    pub name: SharedString,
+    pub panel: String,
+    pub source: Source,
+    pub kind: Kind,
+    pub body: Body,
+    /// The askpass broker of this tab's ssh: kept as long as the tab is.
+    pub _started: Option<Started>,
+    /// The connection's settings when the tab started ([`settings_fingerprint`]).
+    pub settings: u64,
+    /// They changed since: the tab offers to connect again with the new ones.
+    pub stale: bool,
+}
+
+/// A question from ssh the stored passwords could not answer, waiting for the person.
+pub(crate) struct Pending {
+    pub ask: Ask,
+    /// The tab whose ssh is asking.
+    pub tab: u64,
+}
+
+pub struct Workspace {
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) doc: Option<Document>,
+    /// The bytes of a file whose master password Ony does not have yet.
+    pub(crate) locked: Option<Vec<u8>>,
+    /// Why the file could not be opened, shown instead of the tree.
+    pub(crate) problem: Option<String>,
+    /// Changed since the last save.
+    pub(crate) dirty: bool,
+    /// How many times the file was saved, so Discard can tell whether its edits were written.
+    pub(crate) save_count: u64,
+    /// The last save's error, until the next save.
+    pub(crate) save_error: Option<String>,
+    last_save: Instant,
+
+    // The tree (sidebar.rs).
+    pub(crate) nodes: HashMap<SharedString, NodeId>,
+    /// The rows in the order shown, for Shift-click.
+    pub(crate) order: Vec<NodeId>,
+    /// The folders open in the tree, by node Id. In memory, as mRemoteNXT keeps them out of
+    /// the file.
+    pub(crate) expanded: HashSet<String>,
+    pub(crate) tree: Entity<TreeState>,
+    pub(crate) search: Entity<InputState>,
+    pub(crate) query: String,
+    /// The rows selected together (Cmd- and Shift-clicks), in the order they were picked.
+    pub(crate) marked: Vec<NodeId>,
+    pub(crate) anchor: Option<NodeId>,
+    pub(crate) sidebar_focus: FocusHandle,
+
+    pub(crate) editor_open: bool,
+    pub(crate) editor: Option<WeakEntity<Editor>>,
+
+    pub(crate) tabs: Vec<OpenTab>,
+    pub(crate) active: Option<u64>,
+    next_tab: u64,
+    /// The tab each panel was last showing.
+    last_in_panel: HashMap<String, u64>,
+
+    paths: Arc<Paths>,
+    asks: mpsc::UnboundedSender<(Ask, u64)>,
+    pub(crate) pending: Vec<Pending>,
+    pub(crate) answer: Entity<InputState>,
+    answer_masked: bool,
+    pub(crate) remember_answer: bool,
+
+    /// A master password to show once: a file just created or protected anew.
+    pub(crate) shown_password: Option<(PathBuf, Created)>,
+    /// A new file waiting for its master password; nothing is written yet.
+    pub(crate) to_create: bool,
+
+    quick_field: Entity<InputState>,
+    quick_protocol: String,
+    /// How a Quick Connect over SSH signs in, and its key file (see `Prefs`).
+    quick_auth: String,
+    quick_identity: String,
+    /// The port the last choice of a protocol wrote into the field, while it is still there.
+    quick_filled_port: Option<u16>,
+    quick_history: Vec<HistoryEntry>,
+    /// Holds Quick Connect's connections, which are in no file.
+    quick_doc: Option<Document>,
+
+    title_shown: String,
+    _subscriptions: Vec<Subscription>,
+    /// Writes where the window is once it has stopped moving; replaced by each move.
+    frame_save: Option<Task<()>>,
+}
+
+impl Workspace {
+    pub fn new(started: startup::Startup, window: &mut Window, cx: &mut Context<Self>) -> Workspace {
+        let created = started.path.clone().zip(started.created);
+        let to_create = matches!(started.loaded, Loaded::ToCreate);
+        let (doc, locked, problem) = match started.loaded {
+            Loaded::Ready(d) => (Some(d), None, None),
+            Loaded::Locked(data) => (None, Some(data), None),
+            Loaded::Failed(e) => (None, None, Some(e)),
+            Loaded::Empty | Loaded::ToCreate => (None, None, None),
+        };
+        let expanded: HashSet<String> = doc
+            .as_ref()
+            .map(|d| {
+                let c = d.cons();
+                c.all_nodes()
+                    .into_iter()
+                    .filter(|&n| c.expanded(n))
+                    .filter_map(|n| Some(c.get(n)?.id().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut subs = Vec::new();
+        let tree = cx.new(|cx| TreeState::new(cx));
+        subs.push(cx.subscribe(&tree, |this, _, event: &TreeEvent, _| match event {
+            TreeEvent::Expanded(id) => {
+                this.expanded.insert(id.to_string());
+            }
+            TreeEvent::Collapsed(id) => {
+                this.expanded.remove(id.as_ref());
+            }
+        }));
+
+        let (asks, mut rx) = mpsc::unbounded::<(Ask, u64)>();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some((ask, tab)) = rx.next().await {
+                if this.update_in(cx, |w, window, cx| w.on_ask(ask, tab, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let answer = cx.new(|cx| InputState::new(window, cx));
+        subs.push(cx.subscribe_in(&answer, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.reply(true, window, cx);
+            }
+        }));
+
+        let quick_field = cx.new(|cx| InputState::new(window, cx).placeholder(t("QuickConnect.Placeholder")));
+        subs.push(cx.subscribe_in(&quick_field, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.quick_connect_now(window, cx);
+            }
+        }));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search.Placeholder")));
+        subs.push(cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                this.query = state.read(cx).value().trim().to_owned();
+                this.refresh_tree(cx);
+                cx.notify();
+            }
+        }));
+        subs.push(cx.observe_global::<Prefs>(|this, cx| this.refresh_tree(cx)));
+        // The window's place on the screen, for the next one Ony opens.
+        subs.push(cx.observe_window_bounds(window, |this, window, cx| {
+            let Some(frame) = crate::app::remember_window_frame(window, cx) else { return };
+            this.frame_save = Some(cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                cx.update(|cx| Prefs::update_quietly(cx, |p| p.set_main_window_frame(&frame)));
+            }));
+        }));
+        // "As the system": the theme follows the system's light or dark mode as it changes.
+        subs.push(cx.observe_window_appearance(window, |_, window, cx| {
+            if Prefs::global(cx).appearance() == "system" {
+                crate::theme::apply_appearance(Some(window), cx);
+            }
+        }));
+
+        // Autosave, mRemoteNXT's: every so many minutes, when there are changes.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(30)).await;
+            let alive = this.update(cx, |w, cx| {
+                let minutes = Prefs::global(cx).autosave_minutes();
+                if minutes > 0 && w.dirty && w.last_save.elapsed() >= Duration::from_secs(minutes * 60) {
+                    w.save_now(cx);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
+
+        let handle = window.window_handle();
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let Some(ws) = weak.upgrade() else { return true };
+            ws.update(cx, |w, cx| w.request_close(handle, window, cx))
+        });
+
+        let (quick_protocol, quick_history, quick_auth, quick_identity) = {
+            let p = Prefs::global(cx);
+            (
+                p.quick_connect_protocol(),
+                p.quick_connect_history(),
+                p.quick_connect_ssh_auth(),
+                p.quick_connect_identity(),
+            )
+        };
+        let mut w = Workspace {
+            path: started.path,
+            doc,
+            locked,
+            problem,
+            dirty: false,
+            save_count: 0,
+            save_error: None,
+            last_save: Instant::now(),
+            nodes: HashMap::new(),
+            order: Vec::new(),
+            expanded,
+            tree,
+            search,
+            query: String::new(),
+            marked: Vec::new(),
+            anchor: None,
+            sidebar_focus: cx.focus_handle(),
+            editor_open: false,
+            editor: None,
+            tabs: Vec::new(),
+            active: None,
+            next_tab: 1,
+            last_in_panel: HashMap::new(),
+            paths: Arc::new(Paths::detect()),
+            asks,
+            pending: Vec::new(),
+            answer,
+            answer_masked: false,
+            remember_answer: false,
+            shown_password: created,
+            to_create,
+            quick_field,
+            quick_protocol,
+            quick_auth,
+            quick_identity,
+            quick_filled_port: None,
+            quick_history,
+            quick_doc: None,
+            title_shown: String::new(),
+            _subscriptions: subs,
+            frame_save: None,
+        };
+        w.refresh_tree(cx);
+        // What needs the window's dialogs waits until the window is up.
+        cx.defer_in(window, |w, window, cx| w.after_open(window, cx));
+        w
+    }
+
+    /// Asks for the master password, offers protection, or reopens the last tabs.
+    fn after_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.to_create {
+            self.ask_create(window, cx);
+        } else if self.locked.is_some() {
+            self.ask_unlock(window, cx);
+        } else if self.doc.as_ref().is_some_and(|d| d.read_only().is_some()) {
+            self.ask_protect(window, cx);
+        } else {
+            self.restore_sessions(window, cx);
+        }
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// A window with no file, which a file opened next replaces.
+    pub fn is_empty_window(&self) -> bool {
+        self.path.is_none() && self.tabs.is_empty()
+    }
+
+    /// The connections open (tabs still running).
+    pub fn session_count(&self) -> usize {
+        self.tabs.iter().filter(|t| matches!(t.body, Body::Terminal(_) | Body::Rdp(_))).count()
+    }
+
+    pub(crate) fn doc(&self) -> Option<&Document> {
+        self.doc.as_ref()
+    }
+
+    pub(crate) fn editable(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.read_only().is_none())
+    }
+
+    /// Changes the file's tree, marks it changed and redraws it. Refused while read-only.
+    pub(crate) fn change(&mut self, f: impl FnOnce(&mut ConfCons), cx: &mut Context<Self>) {
+        let Some(cons) = self.doc.as_mut().and_then(|d| d.cons_mut().ok()) else { return };
+        f(cons);
+        self.dirty = true;
+        self.refresh_tree(cx);
+        self.refresh_tabs(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn find_named(&self, name: &str) -> Option<NodeId> {
+        let cons = self.doc.as_ref()?.cons();
+        cons.all_nodes().into_iter().find(|&n| cons.get(n).is_some_and(|x| x.name() == name))
+    }
+
+    // MARK: saving and closing
+
+    fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        self.save_now(cx);
+    }
+
+    /// Backs the file up and writes it, as mRemoteNXT's Save does. Returns whether the file
+    /// is saved (or had nothing to save).
+    pub fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        let (Some(doc), Some(path)) = (&self.doc, &self.path) else { return true };
+        if !self.dirty {
+            return true;
+        }
+        let keep = Prefs::global(cx).backup_keep_count();
+        let result = doc
+            .save()
+            .map_err(|e| e.to_string())
+            .and_then(|text| ony_platform::files::save(path, &text, keep).map_err(|e| e.to_string()));
+        let ok = result.is_ok();
+        match result {
+            Ok(()) => {
+                self.dirty = false;
+                self.save_count += 1;
+                self.save_error = None;
+                self.last_save = Instant::now();
+            }
+            Err(e) => self.save_error = Some(tf("Error.SaveFailed", &[&e])),
+        }
+        cx.notify();
+        ok
+    }
+
+    /// Writes down the open tabs, to reopen them next time (when the setting is on).
+    pub fn persist_sessions(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else { return };
+        if !Prefs::global(cx).restore_sessions() || self.doc.is_none() {
+            Prefs::update(cx, |p| p.set_saved_sessions(&path, None));
+            return;
+        }
+        let Some(doc) = &self.doc else { return };
+        let id = |n: NodeId| doc.cons().get(n).map(|x| x.id().to_owned());
+        let items: Vec<SavedItem> = self
+            .tabs
+            .iter()
+            .filter_map(|t| match (t.source, &t.kind) {
+                (Source::File(n), Kind::Connection { sftp }) => {
+                    Some(SavedItem { node_id: id(n)?, sftp: *sftp, panel: t.panel.clone() })
+                }
+                _ => None,
+            })
+            .collect();
+        let selected = self.active_tab();
+        let state = SavedSessions {
+            file: path.display().to_string(),
+            items,
+            selected_node_id: selected.and_then(|t| match t.source {
+                Source::File(n) => id(n),
+                _ => None,
+            }),
+            selected_sftp: selected.is_some_and(|t| t.kind == Kind::Connection { sftp: true }),
+            selected_panel: selected.map(|t| t.panel.clone()),
+        };
+        Prefs::update(cx, |p| p.set_saved_sessions(&path, Some(&state)));
+    }
+
+    /// Reopens the tabs open when the file was last closed. Connections no longer in the
+    /// file are skipped.
+    pub(crate) fn restore_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else { return };
+        if !Prefs::global(cx).restore_sessions() {
+            return;
+        }
+        let Some(state) = Prefs::global(cx).saved_sessions(&path) else { return };
+        let Some(doc) = &self.doc else { return };
+        let wanted: Vec<(NodeId, bool)> = state
+            .items
+            .iter()
+            .filter_map(|i| Some((doc.cons().find_by_id(&i.node_id)?, i.sftp)))
+            .filter(|(n, _)| doc.cons().get(*n).is_some_and(|x| !x.is_container()))
+            .collect();
+        let mut selected = None;
+        for (node, sftp) in wanted {
+            self.open(node, sftp, window, cx);
+            let is_selected = state.selected_node_id.as_deref() == doc_id(self.doc.as_ref(), node).as_deref()
+                && sftp == state.selected_sftp;
+            if is_selected {
+                selected = self.active;
+            }
+        }
+        if let Some(id) = selected {
+            self.activate(id, window, cx);
+        }
+    }
+
+    /// Closing the window: asks first when connections are open or there are unsaved
+    /// changes. Returns whether the window may close now.
+    pub(crate) fn request_close(
+        &mut self,
+        handle: AnyWindowHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.persist_sessions(cx);
+        let sessions = self.session_count();
+        if sessions == 0 && !self.dirty {
+            app::window_closed(handle, cx);
+            return true;
+        }
+        let body = match (sessions > 0, self.dirty) {
+            (true, true) => tf("CloseWindow.BodyBoth", &[&sessions.to_string()]),
+            (true, false) => tf("CloseWindow.BodySessions", &[&sessions.to_string()]),
+            _ => t("CloseWindow.BodyUnsaved").to_owned(),
+        };
+        let this = cx.entity().downgrade();
+        let mut choices = Vec::new();
+        if self.dirty {
+            let this = this.clone();
+            choices.push(Choice::new(t("CloseWindow.SaveAndClose"), Style::Primary, move |window, cx| {
+                if this.update(cx, |w, cx| w.save_now(cx)).unwrap_or(false) {
+                    app::window_closed(handle, cx);
+                    window.remove_window();
+                }
+            }));
+        }
+        choices.push(Choice::new(
+            t("CloseWindow.Confirm"),
+            if self.dirty { Style::Danger } else { Style::Primary },
+            move |window, cx| {
+                app::window_closed(handle, cx);
+                window.remove_window();
+            },
+        ));
+        choices.push(Choice::cancel(t("Delete.Cancel")));
+        dialogs::ask(window, cx, t("CloseWindow.Title"), body, choices);
+        false
+    }
+
+    fn close_window(&mut self, _: &CloseWindow, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = window.window_handle();
+        if self.request_close(handle, window, cx) {
+            window.remove_window();
+        }
+    }
+
+    // MARK: editor
+
+    pub(crate) fn open_editor(&mut self, node: NodeId, is_new: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editable() || self.editor_open || self.doc.as_ref().and_then(|d| d.cons().get(node)).is_none() {
+            return;
+        }
+        self.editor_open = true;
+        let ws = cx.entity().downgrade();
+        let Some(doc) = &self.doc else { return };
+        let (dirty, saves) = (self.dirty, self.save_count);
+        let editor = cx.new(|cx| Editor::new(ws, doc, node, is_new, dirty, saves, window, cx));
+        self.editor = Some(editor.downgrade());
+        window.open_dialog(cx, move |dialog, _, _| {
+            let on_escape = editor.downgrade();
+            dialog
+                .w(px(760.))
+                .overlay_closable(false)
+                .close_button(false)
+                // Escape is Discard: the edits, which went into the file as they were typed,
+                // are taken back. Discard closes the dialog itself.
+                .on_cancel(move |_, window, cx| {
+                    let _ = on_escape.update(cx, |e, cx| e.discard(window, cx));
+                    false
+                })
+                .child(editor.clone())
+        });
+    }
+
+    pub(crate) fn editor_closed(&mut self, cx: &mut Context<Self>) {
+        self.editor_open = false;
+        cx.notify();
+    }
+
+    /// For the screenshot tool and tests: opens the editor on the first connection called
+    /// `name`, or a new SSH connection for "+".
+    #[allow(dead_code)]
+    pub fn edit_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if name == "+" {
+            return self.add_connection("SSH2", window, cx);
+        }
+        if let Some(n) = self.find_named(name) {
+            self.select(n, cx);
+            self.open_editor(n, false, window, cx);
+        }
+    }
+
+    /// For the screenshot tool and tests: types into the sidebar's search field.
+    #[allow(dead_code)]
+    pub fn set_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+        self.query = text.trim().to_owned();
+        self.refresh_tree(cx);
+        cx.notify();
+    }
+
+    /// For the screenshot tool and tests: Generate key… in the open editor.
+    #[allow(dead_code)]
+    pub fn editor_keygen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(e) = self.editor.as_ref().and_then(WeakEntity::upgrade) {
+            e.update(cx, |e, cx| e.ask_keygen(window, cx));
+        }
+    }
+
+    /// For the screenshot tool and tests: shows a page of the open editor.
+    #[allow(dead_code)]
+    pub fn editor_page(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(e) = self.editor.as_ref().and_then(WeakEntity::upgrade) {
+            e.update(cx, |e, cx| e.set_page(index, cx));
+        }
+    }
+
+    /// Adds a connection to the selected folder and opens its editor.
+    pub(crate) fn add_connection(&mut self, protocol: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editable() {
+            return;
+        }
+        let node = make_connection(t("Connection.NewConnectionName"), protocol, "");
+        if let Some(n) = self.insert_new(node, cx) {
+            self.open_editor(n, true, window, cx);
+        }
+    }
+
+    pub(crate) fn add_folder(&mut self, cx: &mut Context<Self>) {
+        if self.editable() {
+            self.insert_new(make_container(t("Connection.NewFolderName")), cx);
+        }
+    }
+
+    // MARK: connecting
+
+    /// Opens a connection of the file in a new tab. An IntApp connection runs the external
+    /// tool it names.
+    pub fn open(&mut self, node: NodeId, sftp: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = &self.doc else { return };
+        let c = doc.cons();
+        if c.get(node).is_none_or(|n| n.is_container()) {
+            return;
+        }
+        // Reopening a connection already open shows its tab, when the setting says so.
+        if Prefs::global(cx).reopen_switches_to_tab() {
+            let open = self.tabs.iter().find(|t| t.source == Source::File(node) && t.kind == Kind::Connection { sftp });
+            if let Some(id) = open.map(|t| t.id) {
+                return self.activate(id, window, cx);
+            }
+        }
+        if c.protocol_type(node) == "IntApp" {
+            let name = c.external_app(node).to_owned();
+            let message = match Prefs::global(cx).external_tool(&name) {
+                Some(tool) => {
+                    return self.run_tool(
+                        &tool,
+                        node,
+                        Some(c.get(node).map(|n| n.name().to_owned()).unwrap_or_default()),
+                        window,
+                        cx,
+                    )
+                }
+                None if name.trim().is_empty() => t("Error.ExternalAppNone").to_owned(),
+                None => tf("Error.ExternalAppMissing", &[&name]),
+            };
+            let title = c.get(node).map(|n| n.name().to_owned()).unwrap_or_default();
+            let panel = panel_of(c, node);
+            self.push_tab(
+                title,
+                panel,
+                Source::File(node),
+                Kind::Connection { sftp },
+                Body::Message(message),
+                None,
+                window,
+                cx,
+            );
+            return;
+        }
+        self.open_source(Source::File(node), sftp, window, cx);
+    }
+
+    fn open_source(&mut self, source: Source, sftp: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, panel, body, started)) = self.start(source, sftp, window, cx) else { return };
+        let id = self.next_tab;
+        self.push_tab(name, panel, source, Kind::Connection { sftp }, body, started, window, cx);
+        self.watch_tab(id, cx);
+    }
+
+    /// Starts what a tab runs: (name, panel, body, broker).
+    fn start(
+        &mut self,
+        source: Source,
+        sftp: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, String, Body, Option<Started>)> {
+        let (doc, node) = match source {
+            Source::File(n) => (self.doc.as_ref()?, n),
+            Source::Quick(n) => (self.quick_doc.as_ref()?, n),
+            Source::Local => return None,
+        };
+        let c = doc.cons();
+        let name = c.get(node).map(|n| n.name().to_owned()).unwrap_or_default();
+        let name = if sftp { format!("{name} (SFTP)") } else { name };
+        let panel = panel_of(c, node);
+        if !sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Rdp {
+            let target = crate::rdp_view::target(doc, node, &Prefs::global(cx).shared_folder_path());
+            let store = crate::rdp_view::trust_store(&self.paths.data);
+            let view = cx.new(|cx| crate::rdp_view::RdpView::new(target, store, window, cx));
+            return Some((name, panel, Body::Rdp(view), None));
+        }
+        if !sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Http {
+            // The file's pages share its website data; Quick Connect's keep none.
+            let file = if matches!(source, Source::File(_)) { self.path.as_deref() } else { None };
+            let target = crate::web_view::target(doc, node, file);
+            let view = cx.new(|cx| crate::web_view::WebTab::new(target, window, cx));
+            return Some((name, panel, Body::Web(view), None));
+        }
+        let asks = self.asks.clone();
+        let tab = self.next_tab;
+        let started = connect::start(doc, node, sftp, &self.paths, move |ask| {
+            let _ = asks.unbounded_send((ask, tab));
+        });
+        Some(match started {
+            Ok(mut started) => {
+                let command = std::mem::take(&mut started.command);
+                let view = cx.new(|cx| TerminalView::new(command, cx));
+                (name, panel, Body::Terminal(view), Some(started))
+            }
+            Err(e) => (name, panel, Body::Message(e.to_string()), None),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_tab(
+        &mut self,
+        name: String,
+        panel: String,
+        source: Source,
+        kind: Kind,
+        body: Body,
+        started: Option<Started>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let name = self.unique_title(&name).into();
+        let settings = self.fingerprint(source);
+        self.tabs.push(OpenTab { id, name, panel, source, kind, body, _started: started, settings, stale: false });
+        self.activate(id, window, cx);
+        self.persist_sessions(cx);
+    }
+
+    /// Follows a terminal tab's title and end, or an RDP tab's end.
+    fn watch_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(Body::Rdp(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
+            let view = view.clone();
+            self._subscriptions.push(cx.subscribe(&view, move |w, v, event: &crate::rdp_view::RdpEvent, cx| {
+                let crate::rdp_view::RdpEvent::Ended = event;
+                // A session that never came up stays, to say why.
+                if v.read(cx).connected_once() && Prefs::global(cx).close_tab_on_disconnect() {
+                    w.close_id(id, cx);
+                }
+                cx.notify();
+            }));
+            return;
+        }
+        let Some(Body::Terminal(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) else { return };
+        let view = view.clone();
+        self._subscriptions.push(cx.subscribe(&view, move |w, _, event: &TerminalEvent, cx| match event {
+            TerminalEvent::Exited => {
+                if Prefs::global(cx).close_tab_on_disconnect() {
+                    w.close_id(id, cx);
+                }
+                cx.notify();
+            }
+            TerminalEvent::Title => cx.notify(),
+        }));
+    }
+
+    /// Starts a tab's connection again, in the same tab.
+    pub(crate) fn reconnect(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
+        let (source, kind) = (tab.source, tab.kind.clone());
+        let fresh = match &kind {
+            Kind::Connection { sftp } => self.start(source, *sftp, window, cx).map(|(_, _, b, s)| (b, s)),
+            Kind::Tool { line } => {
+                let password = self.password_of(source);
+                Some((Body::Terminal(cx.new(|cx| TerminalView::new(tools::command(line, &password), cx))), None))
+            }
+            Kind::Shell => Some((Body::Terminal(cx.new(|cx| TerminalView::new(shell_command(), cx))), None)),
+        };
+        let Some((body, started)) = fresh else { return };
+        self.pending.retain(|p| p.tab != id);
+        let settings = self.fingerprint(source);
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            tab.body = body;
+            tab._started = started;
+            tab.settings = settings;
+            tab.stale = false;
+        }
+        self.watch_tab(id, cx);
+        self.activate(id, window, cx);
+    }
+
+    /// Opens a local shell, for trying the terminal without a file.
+    pub fn open_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| TerminalView::new(shell_command(), cx));
+        let id = self.next_tab;
+        self.push_tab(
+            "Shell".into(),
+            DEFAULT_PANEL.into(),
+            Source::Local,
+            Kind::Shell,
+            Body::Terminal(view),
+            None,
+            window,
+            cx,
+        );
+        self.watch_tab(id, cx);
+    }
+
+    fn password_of(&self, source: Source) -> String {
+        let (doc, node) = match source {
+            Source::File(n) => (self.doc.as_ref(), n),
+            Source::Quick(n) => (self.quick_doc.as_ref(), n),
+            Source::Local => return String::new(),
+        };
+        doc.and_then(|d| d.decrypt_secret(d.cons().encrypted_password(node))).unwrap_or_default()
+    }
+
+    /// Runs an external tool for a connection, in a terminal tab named "<tool>: <name>",
+    /// or `title` (an IntApp connection's own name).
+    pub(crate) fn run_tool(
+        &mut self,
+        tool: &crate::prefs::ExternalTool,
+        node: NodeId,
+        title: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = &self.doc else { return };
+        let line = tools::substitute(&tool.command_line, &tools::Macros::of(doc, node));
+        let password = self.password_of(Source::File(node));
+        let name =
+            title.unwrap_or_else(|| format!("{}: {}", tool.name, doc.cons().get(node).map(|n| n.name()).unwrap_or("")));
+        let panel = panel_of(doc.cons(), node);
+        let view = cx.new(|cx| TerminalView::new(tools::command(&line, &password), cx));
+        let id = self.next_tab;
+        self.push_tab(name, panel, Source::File(node), Kind::Tool { line }, Body::Terminal(view), None, window, cx);
+        self.watch_tab(id, cx);
+    }
+
+    /// Opens the first connection called `name`, or a local shell for "Shell". For the
+    /// screenshot tool and tests.
+    #[allow(dead_code)]
+    pub fn open_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if name == "Shell" {
+            return self.open_shell(window, cx);
+        }
+        if let Some(node) = self.find_named(name) {
+            self.open(node, false, window, cx);
+        }
+    }
+
+    // MARK: Quick Connect
+
+    /// Return: connect, with the protocol the address, the history or the button decides on.
+    fn quick_connect_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.quick_field.read(cx).value().to_string();
+        let Some(protocol) = quick_connect::protocol_to_connect(&text, &self.quick_history, &self.quick_protocol)
+        else {
+            return;
+        };
+        let Some(address) = Address::parse(&text) else { return };
+        self.quick_protocol = protocol.clone();
+        if self.quick_doc.is_none() {
+            self.quick_doc = Document::new_empty().ok().map(|(d, _)| d);
+        }
+        let Some(cons) = self.quick_doc.as_mut().and_then(|d| d.cons_mut().ok()) else { return };
+        let mut made = address.make_connection(&protocol);
+        if protocol.starts_with("SSH") {
+            quick_connect_sign_in(&mut made, &self.quick_auth, &self.quick_identity);
+        }
+        let node = cons.insert(made);
+        cons.place(node, None, None);
+        self.quick_history = HistoryEntry::adding(
+            HistoryEntry::new(&address.without_protocol(), &protocol),
+            &self.quick_history,
+            HISTORY_LIMIT,
+        );
+        let history = self.quick_history.clone();
+        Prefs::update(cx, |p| {
+            p.set_quick_connect_protocol(&protocol);
+            p.set_quick_connect_history(&history);
+        });
+        self.quick_field.update(cx, |s, cx| s.set_value("", window, cx));
+        self.quick_filled_port = None;
+        self.open_source(Source::Quick(node), false, window, cx);
+    }
+
+    /// Types `text` into Quick Connect and presses Return. For the screenshot tool and tests.
+    #[allow(dead_code)]
+    pub fn quick_connect_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_field.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+        self.quick_connect_now(window, cx);
+    }
+
+    /// Choosing a protocol beside the field connects nothing: it sets the protocol and
+    /// writes its standard port into the field, so the address shows where Return will go.
+    fn quick_choose_protocol(&mut self, protocol: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_protocol = protocol.to_owned();
+        let p = protocol.to_owned();
+        Prefs::update(cx, |prefs| prefs.set_quick_connect_protocol(&p));
+        let text = self.quick_field.read(cx).value().to_string();
+        if let Some(new) = quick_connect::text_choosing(&text, protocol, self.quick_filled_port) {
+            self.quick_filled_port = Address::parse(&new).and_then(|a| a.port);
+            self.quick_field.update(cx, |s, cx| s.set_value(new, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// An entry from the list of the Quick Connects made before: into the field, with its
+    /// protocol beside it. Return connects.
+    fn quick_choose_entry(&mut self, entry: HistoryEntry, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_protocol = entry.protocol.clone();
+        self.quick_filled_port = None;
+        self.quick_field.update(cx, |s, cx| s.set_value(entry.address.clone(), window, cx));
+        cx.notify();
+    }
+
+    /// How a Quick Connect over SSH signs in, kept for the next one.
+    fn quick_set_auth(&mut self, auth: &str, identity: Option<String>, cx: &mut Context<Self>) {
+        self.quick_auth = auth.to_owned();
+        if let Some(identity) = identity {
+            self.quick_identity = identity;
+        }
+        let (auth, identity) = (self.quick_auth.clone(), self.quick_identity.clone());
+        Prefs::update(cx, |p| {
+            p.set("onyQuickConnectSSHAuth", auth);
+            p.set("onyQuickConnectIdentityFile", identity);
+        });
+        cx.notify();
+    }
+
+    /// The key file for Quick Connect, from the file dialog; choosing one signs in with it.
+    fn quick_choose_key(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t("Ony.QuickConnect.ChooseKey").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |w, cx| w.quick_set_auth("key", Some(path.display().to_string()), cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Generate key… from Quick Connect: the new key becomes the one it signs in with.
+    fn quick_generate_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        crate::editor::open_keygen(
+            "quick-connect",
+            move |path, _, cx| {
+                let path = path.display().to_string();
+                let _ = this.update(cx, |w, cx| w.quick_set_auth("key", Some(path), cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn quick_clear_history(&mut self, cx: &mut Context<Self>) {
+        self.quick_history.clear();
+        Prefs::update(cx, |p| p.set_quick_connect_history(&[]));
+        cx.notify();
+    }
+
+    // MARK: tabs and panels
+
+    pub(crate) fn active_tab(&self) -> Option<&OpenTab> {
+        self.tabs.iter().find(|t| Some(t.id) == self.active)
+    }
+
+    /// The panels with tabs, in the order their first tab was opened.
+    pub(crate) fn panels(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for t in &self.tabs {
+            if !out.contains(&t.panel) {
+                out.push(t.panel.clone());
+            }
+        }
+        out
+    }
+
+    pub(crate) fn activate(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
+        self.active = Some(id);
+        self.last_in_panel.insert(tab.panel.clone(), id);
+        match &tab.body {
+            Body::Terminal(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            Body::Rdp(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            Body::Web(view) => {
+                let focus = view.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            Body::Message(_) => {}
+        }
+        cx.notify();
+    }
+
+    /// Shows a panel, on the tab it last showed.
+    fn select_panel(&mut self, panel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let remembered = self
+            .last_in_panel
+            .get(panel)
+            .copied()
+            .filter(|id| self.tabs.iter().any(|t| t.id == *id && t.panel == panel));
+        let first = self.tabs.iter().find(|t| t.panel == panel).map(|t| t.id);
+        if let Some(id) = remembered.or(first) {
+            self.activate(id, window, cx);
+        }
+    }
+
+    /// What a tab's connection is set to now, as [`settings_fingerprint`]; 0 for a shell.
+    fn fingerprint(&self, source: Source) -> u64 {
+        match source {
+            Source::File(n) => self.doc.as_ref().map_or(0, |d| settings_fingerprint(d, n)),
+            Source::Quick(n) => self.quick_doc.as_ref().map_or(0, |d| settings_fingerprint(d, n)),
+            Source::Local => 0,
+        }
+    }
+
+    /// After an edit to the file: each tab of it takes its connection's name and panel, an
+    /// RDP tab its settings for its own Reconnect, and a tab whose connection now differs
+    /// from what it started with says so and offers to connect again.
+    pub(crate) fn refresh_tabs(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = &self.doc else { return };
+        let shared = Prefs::global(cx).shared_folder_path();
+        let file = self.path.clone();
+        let c = doc.cons();
+        let mut renames = Vec::new();
+        for tab in &mut self.tabs {
+            let Source::File(n) = tab.source else { continue };
+            let Some(node) = c.get(n) else { continue };
+            tab.stale = settings_fingerprint(doc, n) != tab.settings;
+            if let Kind::Connection { sftp } = tab.kind {
+                tab.panel = panel_of(c, n);
+                let name = if sftp { format!("{} (SFTP)", node.name()) } else { node.name().to_owned() };
+                renames.push((tab.id, name));
+                if let Body::Rdp(view) = &tab.body {
+                    let target = crate::rdp_view::target(doc, n, &shared);
+                    view.update(cx, |v, _| v.set_target(target));
+                }
+                if let Body::Web(view) = &tab.body {
+                    let target = crate::web_view::target(doc, n, file.as_deref());
+                    view.update(cx, |v, _| v.set_target(target));
+                }
+            }
+        }
+        for (id, name) in renames {
+            let current = self.tabs.iter().find(|t| t.id == id).map(|t| t.name.to_string()).unwrap_or_default();
+            // A tab keeps the "(2)" it was given while its connection's name stays.
+            if current != name && !current.starts_with(&format!("{name} (")) {
+                let unique = self.unique_title_except(&name, Some(id));
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    tab.name = unique.into();
+                }
+            }
+        }
+    }
+
+    fn unique_title(&self, name: &str) -> String {
+        self.unique_title_except(name, None)
+    }
+
+    fn unique_title_except(&self, name: &str, except: Option<u64>) -> String {
+        let taken = |t: &str| self.tabs.iter().any(|x| Some(x.id) != except && x.name.as_ref() == t);
+        if !taken(name) {
+            return name.to_owned();
+        }
+        (2..).map(|i| format!("{name} ({i})")).find(|t| !taken(t)).unwrap_or_default()
+    }
+
+    /// What a tab shows: its name, or the terminal's own title with it when the setting is on.
+    pub(crate) fn tab_label(&self, tab: &OpenTab, cx: &App) -> SharedString {
+        if Prefs::global(cx).update_tab_title_from_terminal() {
+            if let Body::Terminal(v) = &tab.body {
+                if let Some(title) = v.read(cx).title().filter(|t| !t.trim().is_empty()) {
+                    if title.contains(tab.name.as_ref()) {
+                        return title.to_owned().into();
+                    }
+                    return format!("{} — {title}", tab.name).into();
+                }
+            }
+        }
+        tab.name.clone()
+    }
+
+    pub(crate) fn close_id(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let tab = self.tabs.remove(index);
+        // Questions from a closed tab's ssh are refused (dropping them does that).
+        self.pending.retain(|p| p.tab != tab.id);
+        if self.active == Some(id) {
+            // The next tab of the same panel, or the one before, or any.
+            let same: Vec<u64> = self.tabs.iter().filter(|t| t.panel == tab.panel).map(|t| t.id).collect();
+            let before =
+                self.tabs[..index.min(self.tabs.len())].iter().rev().find(|t| t.panel == tab.panel).map(|t| t.id);
+            let after = self.tabs[index.min(self.tabs.len())..].iter().find(|t| t.panel == tab.panel).map(|t| t.id);
+            self.active = after.or(before).or(same.first().copied()).or(self.tabs.first().map(|t| t.id));
+        }
+        self.persist_sessions(cx);
+        cx.notify();
+    }
+
+    fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        // With the setting off, Cmd+W closes the window, as on other Mac apps.
+        if !Prefs::global(cx).command_w_closes_tab() || self.active.is_none() {
+            return self.close_window(&CloseWindow, window, cx);
+        }
+        if let Some(id) = self.active {
+            self.close_id(id, cx);
+            if let Some(id) = self.active {
+                self.activate(id, window, cx);
+            }
+        }
+    }
+
+    fn step_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let i = self.tabs.iter().position(|t| Some(t.id) == self.active).unwrap_or(0);
+        let n = self.tabs.len();
+        let next = if forward { (i + 1) % n } else { (i + n - 1) % n };
+        let id = self.tabs[next].id;
+        self.activate(id, window, cx);
+    }
+
+    fn zoom(&mut self, by: f64, cx: &mut Context<Self>) {
+        Prefs::update(cx, |p| {
+            let size = if by == 0.0 { 13.0 } else { p.terminal_font_size() as f64 + by };
+            p.set("terminalFontSize", size.clamp(crate::prefs::MIN_FONT, crate::prefs::MAX_FONT));
+        });
+    }
+
+    fn on_ask(&mut self, ask: Ask, tab: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|t| t.id == tab) {
+            self.active = Some(tab);
+        }
+        self.remember_answer = false;
+        self.pending.push(Pending { ask, tab });
+        // Typing goes straight into the answer, not into the terminal behind it. A dialog
+        // that is open (the editor, say) keeps the keyboard until it closes.
+        if !window.has_active_dialog(cx) {
+            self.answer.update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// For the screenshot tool: a question as ssh would ask it, on the active tab. Prints
+    /// whether the answer box then has the keyboard.
+    #[allow(dead_code)]
+    pub fn simulate_ask(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active else { return };
+        let (reply, _) = std::sync::mpsc::channel();
+        self.on_ask(Ask { prompt: prompt.to_owned(), reply }, tab, window, cx);
+        let focused = self.answer.read(cx).focus_handle(cx).is_focused(window);
+        eprintln!("answer box focused: {focused}");
+    }
+
+    /// Answers the first question waiting, with what was typed, or refuses it. A key's
+    /// passphrase is remembered in the secret store when the box is ticked.
+    pub(crate) fn reply(&mut self, accept: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let p = self.pending.remove(0);
+        let value = self.answer.read(cx).value().to_string();
+        if accept && self.remember_answer {
+            if let Prompt::Passphrase { key } = classify(&p.ask.prompt) {
+                if !key.is_empty() {
+                    if let Err(e) = ony_platform::secrets::set_key_passphrase(Path::new(&key), &value) {
+                        self.save_error = Some(e.to_string());
+                    }
+                }
+            }
+        }
+        let _ = p.ask.reply.send(accept.then_some(value));
+        self.remember_answer = false;
+        self.answer.update(cx, |s, cx| s.set_value("", window, cx));
+        if !self.pending.is_empty() {
+            // Another question waits (the next hop's password, say): it gets the keyboard.
+            self.answer.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(Body::Terminal(view)) = self.active_tab().map(|t| &t.body) {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Answers the waiting question as if typed into the prompt bar. For the screenshot tool
+    /// and tests. Returns whether a question was waiting.
+    #[allow(dead_code)]
+    pub fn answer_pending(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.pending.is_empty() {
+            return false;
+        }
+        self.answer.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+        self.reply(true, window, cx);
+        true
+    }
+
+    /// Types into the active tab's terminal. For the screenshot tool and tests.
+    #[allow(dead_code)]
+    pub fn type_into_active(&self, text: &str, cx: &mut Context<Self>) {
+        if let Some(OpenTab { body: Body::Terminal(v), .. }) = self.active_tab() {
+            v.read(cx).type_text(text);
+        }
+    }
+
+    // MARK: drawing
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let editable = self.editable();
+        let has_selection = self.selected(cx).is_some();
+        let this = cx.entity().downgrade();
+        let new_types = {
+            let this = this.clone();
+            move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                for ty in NEW_CONNECTION_TYPES {
+                    let this = this.clone();
+                    menu = menu.item(PopupMenuItem::new(ty).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |w, cx| w.add_connection(ty, window, cx));
+                    }));
+                }
+                menu
+            }
+        };
+        let protocols = {
+            let this = this.clone();
+            let current = self.quick_protocol.clone();
+            move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                for p in PROTOCOLS {
+                    let this = this.clone();
+                    // Each protocol with its picture, as in mRemoteNXT's picker.
+                    let picture = Some(crate::sidebar::protocol_picture(p));
+                    let item = PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(match &picture {
+                                Some(pic) => {
+                                    crate::sidebar::picture(pic.clone()).small().flex_none().into_any_element()
+                                }
+                                None => div().size_4().flex_none().into_any_element(),
+                            })
+                            .child(p)
+                    });
+                    menu = menu.item(item.checked(p == current).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |w, cx| w.quick_choose_protocol(p, window, cx));
+                    }));
+                }
+                menu
+            }
+        };
+        let ssh_auth = {
+            let this = this.clone();
+            let (current, identity) = (self.quick_auth.clone(), self.quick_identity.clone());
+            move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                for mode in crate::editor::SSH_AUTH_MODES {
+                    let this = this.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(t(&format!("Ony.SSH.Auth.{mode}"))).checked(mode == current).on_click(
+                            move |_, _, cx| {
+                                let _ = this.update(cx, |w, cx| w.quick_set_auth(mode, None, cx));
+                            },
+                        ),
+                    );
+                }
+                menu = menu.separator();
+                if !identity.is_empty() {
+                    menu = menu.item(PopupMenuItem::new(tf("Ony.QuickConnect.Key", &[&identity])).disabled(true));
+                }
+                let (a, b, c) = (this.clone(), this.clone(), identity.clone());
+                menu = menu
+                    .item(PopupMenuItem::new(t("Ony.QuickConnect.ChooseKey")).on_click(move |_, _, cx| {
+                        let _ = a.update(cx, |w, cx| w.quick_choose_key(cx));
+                    }))
+                    .item(PopupMenuItem::new(t("Ony.Editor.GenerateKey")).on_click(move |_, window, cx| {
+                        let _ = b.update(cx, |w, cx| w.quick_generate_key(window, cx));
+                    }));
+                if !identity.is_empty() {
+                    menu = menu.item(PopupMenuItem::new(t("Ony.Editor.CopyPublicKey")).on_click(move |_, _, cx| {
+                        if let Ok(k) = crate::keygen::public_key(&crate::keygen::expand(&c)) {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(k));
+                        }
+                    }));
+                }
+                menu
+            }
+        };
+        let history = {
+            let this = this.clone();
+            let entries = self.quick_history.clone();
+            move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                for e in &entries {
+                    let (this, e) = (this.clone(), e.clone());
+                    menu = menu.item(PopupMenuItem::new(e.text()).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |w, cx| w.quick_choose_entry(e.clone(), window, cx));
+                    }));
+                }
+                if !entries.is_empty() {
+                    let this = this.clone();
+                    menu = menu.separator().item(PopupMenuItem::new(t("QuickConnect.ClearHistory")).on_click(
+                        move |_, _, cx| {
+                            let _ = this.update(cx, |w, cx| w.quick_clear_history(cx));
+                        },
+                    ));
+                }
+                menu
+            }
+        };
+        // The application's commands, for Windows and Linux, where there is no menu bar at
+        // the top of the screen; on a Mac they are in both places.
+        let app_menu = {
+            let this = this.clone();
+            let can_change = self.doc.is_some() && editable;
+            let can_protect = self.doc.as_ref().is_some_and(|d| d.read_only().is_some());
+            move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                let (a, b) = (this.clone(), this.clone());
+                menu.item(PopupMenuItem::new(t("Menu.NewWindow")).on_click(|_, _, cx| cx.dispatch_action(&NewWindow)))
+                    .item(PopupMenuItem::new(t("Menu.NewFile")).on_click(|_, _, cx| app::new_file(cx)))
+                    .item(PopupMenuItem::new(t("Menu.OpenFile")).on_click(|_, _, cx| app::open_file(cx)))
+                    .separator()
+                    .item(PopupMenuItem::new(t("Ony.Menu.ChangeMasterPassword")).disabled(!can_change).on_click(
+                        move |_, window, cx| {
+                            let _ = a.update(cx, |w, cx| w.ask_change_password(window, cx));
+                        },
+                    ))
+                    .item(PopupMenuItem::new(t("Ony.Protect.Action")).disabled(!can_protect).on_click(
+                        move |_, window, cx| {
+                            let _ = b.update(cx, |w, cx| w.ask_protect(window, cx));
+                        },
+                    ))
+                    .separator()
+                    .item(PopupMenuItem::new(t("Ony.Menu.Settings")).on_click(|_, _, cx| crate::settings::show(cx)))
+                    .item(PopupMenuItem::new(t("Ony.Menu.About")).on_click(|_, _, cx| cx.dispatch_action(&About)))
+                    .separator()
+                    .item(PopupMenuItem::new(t("Ony.Menu.Quit")).on_click(|_, _, cx| app::quit(cx)))
+            }
+        };
+
+        // mRemoteNXT's toolbar: icon buttons in rounded groups (the names are in the tooltips),
+        // Quick Connect in a group of its own, the file's name and folder on the right.
+        let group = |id: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_0p5()
+                .h(px(TOOLBAR_GROUP_HEIGHT))
+                .px_1()
+                .rounded_full()
+                .bg(cx.theme().secondary)
+        };
+        let tool = |id: &'static str, icon: Lucide, tip: &str| {
+            Button::new(id).ghost().rounded(px(TOOLBAR_GROUP_HEIGHT)).icon(icon).tooltip(tip.to_owned())
+        };
+        let protocol_picture = Some(crate::sidebar::protocol_picture(&self.quick_protocol));
+        let (file_name, folder) = match &self.path {
+            Some(p) => (
+                p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                p.parent().map(tilde).unwrap_or_default(),
+            ),
+            None => (String::new(), String::new()),
+        };
+
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py(px(10.))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().title_bar)
+            // Left: the logo, "Ony." in Norwester, in the theme's text colour (black on a
+            // light theme, white on a dark one).
+            .child(
+                div().flex_1().min_w_0().flex().items_center().child(
+                    div()
+                        .flex_none()
+                        .font_family(crate::fonts::LOGO)
+                        .text_size(px(26.))
+                        .line_height(px(TOOLBAR_GROUP_HEIGHT))
+                        .text_color(cx.theme().foreground)
+                        .child("Ony."),
+                ),
+            )
+            // Centre: the buttons and Quick Connect.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    // A click makes an RDP connection, as it always has; the arrow has the rest.
+                    .child(
+                        group("tb-new")
+                            .child(
+                                tool("new-connection", Lucide::SquarePlus, t("Toolbar.NewConnection"))
+                                    .disabled(!editable)
+                                    .on_click(cx.listener(|w, _, window, cx| w.add_connection("RDP", window, cx))),
+                            )
+                            .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
+                            .child(
+                                Button::new("new-connection-type")
+                                    .ghost()
+                                    .rounded(px(TOOLBAR_GROUP_HEIGHT))
+                                    .icon(IconName::ChevronDown)
+                                    .tooltip(t("Toolbar.NewConnection"))
+                                    .disabled(!editable)
+                                    .dropdown_menu(new_types),
+                            ),
+                    )
+                    .child(
+                        group("tb-tree")
+                            .child(
+                                tool("new-folder", Lucide::FolderPlus, t("Toolbar.NewFolder"))
+                                    .disabled(!editable)
+                                    .on_click(cx.listener(|w, _, _, cx| w.add_folder(cx))),
+                            )
+                            .child(tool("save", Lucide::Save, t("Toolbar.Save")).disabled(!self.dirty).on_click(
+                                cx.listener(|w, _, _, cx| {
+                                    w.save_now(cx);
+                                }),
+                            ))
+                            .child(
+                                tool("expand-all", Lucide::Maximize2, t("Toolbar.ExpandAll"))
+                                    .on_click(cx.listener(|w, _, _, cx| w.set_all_expanded(true, cx))),
+                            )
+                            .child(
+                                tool("collapse-all", Lucide::Minimize2, t("Toolbar.CollapseAll"))
+                                    .on_click(cx.listener(|w, _, _, cx| w.set_all_expanded(false, cx))),
+                            )
+                            .child(
+                                tool("sort", Lucide::ArrowUpDown, t("Toolbar.SortAlphabetical"))
+                                    .disabled(!editable)
+                                    .on_click(cx.listener(|w, _, _, cx| w.sort(cx))),
+                            )
+                            .child(
+                                tool("edit", Lucide::SlidersHorizontal, t("Toolbar.EditSelected"))
+                                    .disabled(!editable || !has_selection)
+                                    .on_click(cx.listener(|w, _, window, cx| {
+                                        if let Some(n) = w.selected(cx) {
+                                            w.open_editor(n, false, window, cx);
+                                        }
+                                    })),
+                            ),
+                    )
+                    // mRemoteNG's Quick Connect: a host, connected to without saving it, and the
+                    // protocol with its picture.
+                    .child(
+                        group("tb-quick")
+                            .pl_2()
+                            .gap_1()
+                            .child(
+                                div().w(px(260.)).child(
+                                    Input::new(&self.quick_field).suffix(
+                                        Button::new("quick-history")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::ChevronDown)
+                                            .tooltip(t("QuickConnect.Help"))
+                                            .dropdown_menu(history),
+                                    ),
+                                ),
+                            )
+                            .child(
+                                Button::new("quick-protocol")
+                                    .ghost()
+                                    .rounded(px(TOOLBAR_GROUP_HEIGHT))
+                                    .tooltip(t("QuickConnect.Protocol"))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .children(
+                                                protocol_picture
+                                                    .map(|p| crate::sidebar::picture(p).small().flex_none()),
+                                            )
+                                            .child(self.quick_protocol.clone())
+                                            .child(Icon::new(IconName::ChevronDown).xsmall()),
+                                    )
+                                    .dropdown_menu(protocols),
+                            )
+                            // How an SSH Quick Connect signs in, as the editor's SSH page offers.
+                            .when(self.quick_protocol.starts_with("SSH"), |g| {
+                                g.child(
+                                    Button::new("quick-auth")
+                                        .ghost()
+                                        .rounded(px(TOOLBAR_GROUP_HEIGHT))
+                                        .icon(Lucide::KeyRound)
+                                        .tooltip(tf(
+                                            "Ony.QuickConnect.SSHAuth",
+                                            &[t(&format!("Ony.SSH.Auth.{}", self.quick_auth))],
+                                        ))
+                                        .dropdown_menu(ssh_auth),
+                                )
+                            }),
+                    ),
+            )
+            // Right: the file, its name and the folder under it, then the application's buttons,
+            // which never shrink away; an error has its own bar below.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .pl_2()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .overflow_hidden()
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(file_name))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).truncate().child(folder)),
+                    )
+                    .child(
+                        group("tb-app")
+                            .child(
+                                tool("shell", Lucide::SquareTerminal, t("Ony.Toolbar.Shell"))
+                                    .on_click(cx.listener(|w, _, window, cx| w.open_shell(window, cx))),
+                            )
+                            .child(
+                                tool("settings", Lucide::Settings, t("Ony.Menu.Settings"))
+                                    .on_click(|_, _, cx| crate::settings::show(cx)),
+                            )
+                            .child(
+                                Button::new("app-menu")
+                                    .ghost()
+                                    .rounded(px(TOOLBAR_GROUP_HEIGHT))
+                                    .icon(Lucide::Menu)
+                                    .dropdown_menu(app_menu),
+                            ),
+                    ),
+            )
+    }
+
+    /// The last error (a save that failed, the secret store refusing), under the toolbar,
+    /// wrapped to the window's width, until it is closed or the next save succeeds.
+    fn render_error_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let error = self.save_error.clone()?;
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .items_start()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .bg(cx.theme().danger.opacity(0.12))
+                .border_b_1()
+                .border_color(cx.theme().danger)
+                .child(Icon::new(IconName::TriangleAlert).small().text_color(cx.theme().danger))
+                .child(div().flex_1().min_w_0().text_sm().whitespace_normal().child(error))
+                .child(Button::new("error-close").ghost().xsmall().flex_none().icon(IconName::Close).on_click(
+                    cx.listener(|w, _, _, cx| {
+                        w.save_error = None;
+                        cx.notify();
+                    }),
+                )),
+        )
+    }
+
+    fn render_prompt(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let p = self.pending.first()?;
+        let kind = classify(&p.ask.prompt);
+        let secret = !matches!(kind, Prompt::Confirm { .. });
+        let passphrase = matches!(kind, Prompt::Passphrase { ref key } if !key.is_empty());
+        let tab = self.tabs.iter().find(|t| t.id == p.tab).map(|t| t.name.clone()).unwrap_or_default();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().secondary)
+                .child(Label::new(tf("Ony.Prompt.Asks", &[&tab])).text_xs())
+                .child(Label::new(p.ask.prompt.trim().to_owned()))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(div().flex_1().child(
+                            // A password or passphrase in the monospaced face, as every password box.
+                            Input::new(&self.answer).when(self.answer_masked, |i| i.font_family(crate::fonts::MONO)),
+                        ))
+                        .child(
+                            Button::new("ask-ok")
+                                .primary()
+                                .label("OK")
+                                .on_click(cx.listener(|this, _, window, cx| this.reply(true, window, cx))),
+                        )
+                        .child(
+                            Button::new("ask-cancel")
+                                .label(t("Delete.Cancel"))
+                                .on_click(cx.listener(|this, _, window, cx| this.reply(false, window, cx))),
+                        ),
+                )
+                .when(passphrase && ony_platform::secrets::enabled(), |d| {
+                    d.child(
+                        Checkbox::new("remember-passphrase")
+                            .label(t("Ony.Prompt.RememberPassphrase"))
+                            .checked(self.remember_answer)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.remember_answer = *checked;
+                                cx.notify();
+                            })),
+                    )
+                })
+                .when(!secret, |d| d.child(Label::new(t("Ony.Prompt.Confirm")).text_xs())),
+        )
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.tabs.is_empty() || Prefs::global(cx).tab_bars_hidden() {
+            return None;
+        }
+        let active = self.active_tab();
+        let current_panel = active.map(|t| t.panel.clone()).unwrap_or_default();
+        let panels = self.panels();
+        let in_panel: Vec<(u64, SharedString)> =
+            self.tabs.iter().filter(|t| t.panel == current_panel).map(|t| (t.id, self.tab_label(t, cx))).collect();
+        let selected = in_panel.iter().position(|(id, _)| Some(*id) == self.active).unwrap_or(0);
+        let ids: Vec<u64> = in_panel.iter().map(|(id, _)| *id).collect();
+        let counts: Vec<usize> = panels.iter().map(|p| self.tabs.iter().filter(|t| &t.panel == p).count()).collect();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                // The panel switcher: shown once there is more than one panel.
+                .when(panels.len() > 1, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .bg(cx.theme().title_bar)
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .children(panels.iter().zip(counts).enumerate().map(|(i, (p, n))| {
+                                let name = p.clone();
+                                Button::new(("panel", i))
+                                    .small()
+                                    .ghost()
+                                    .selected(*p == current_panel)
+                                    .label(format!("{p}  {n}"))
+                                    .on_click(cx.listener(move |w, _, window, cx| w.select_panel(&name, window, cx)))
+                            })),
+                    )
+                })
+                .child(
+                    TabBar::new("tabs")
+                        .selected_index(selected)
+                        .on_click(cx.listener(move |this, ix: &usize, window, cx| {
+                            if let Some(id) = ids.get(*ix) {
+                                this.activate(*id, window, cx);
+                            }
+                        }))
+                        .children(in_panel.into_iter().map(|(id, label)| {
+                            Tab::new().label(label).suffix(
+                                Button::new(("close", id as usize)).ghost().xsmall().icon(IconName::Close).on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_id(id, cx);
+                                        if let Some(id) = this.active {
+                                            this.activate(id, window, cx);
+                                        }
+                                    }),
+                                ),
+                            )
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        let body = self.render_body(cx);
+        // A tab that could not start has its own Reconnect, which takes the new settings.
+        let Some(tab) = self.active_tab().filter(|t| t.stale && !matches!(t.body, Body::Message(_))) else {
+            return body;
+        };
+        let id = tab.id;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .bg(cx.theme().warning.opacity(0.15))
+                    .text_sm()
+                    .child(div().flex_1().child(t("Ony.Tab.SettingsChanged")))
+                    .child(
+                        Button::new("reconnect-changed")
+                            .small()
+                            .label(t("Ony.Tab.Reconnect"))
+                            .on_click(cx.listener(move |w, _, window, cx| w.reconnect(id, window, cx))),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+
+    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.active_tab() {
+            Some(OpenTab { body: Body::Terminal(view), id, .. }) => {
+                let id = *id;
+                let ended = view.read(cx).exited();
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().overflow_hidden().child(view.clone()))
+                    .when(ended, |d| {
+                        d.child(
+                            div().flex().justify_end().px_2().py_1().child(
+                                Button::new("reconnect")
+                                    .small()
+                                    .label(t("Ony.Tab.Reconnect"))
+                                    .on_click(cx.listener(move |w, _, window, cx| w.reconnect(id, window, cx))),
+                            ),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Some(OpenTab { body: Body::Rdp(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
+            Some(OpenTab { body: Body::Web(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
+            Some(OpenTab { body: Body::Message(m), id, .. }) => {
+                let id = *id;
+                div()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_3()
+                    .child(div().text_color(cx.theme().danger).child(m.clone()))
+                    .child(
+                        Button::new("reconnect-failed")
+                            .small()
+                            .label(t("Ony.Tab.Reconnect"))
+                            .on_click(cx.listener(move |w, _, window, cx| w.reconnect(id, window, cx))),
+                    )
+                    .into_any_element()
+            }
+            None if self.doc.is_none() && self.locked.is_none() && self.problem.is_none() => self.render_welcome(cx),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(cx.theme().muted_foreground)
+                .child(t("Ony.Tab.Empty"))
+                .into_any_element(),
+        }
+    }
+
+    /// A window with no file: New configuration and Open.
+    fn render_welcome(&self, _cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .items_center()
+            .justify_center()
+            .child(div().text_xl().child("Ony"))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(Button::new("welcome-new").label(t("Menu.NewFile")).on_click(|_, _, cx| app::new_file(cx)))
+                    .child(
+                        Button::new("welcome-open")
+                            .primary()
+                            .label(t("Menu.OpenFile"))
+                            .on_click(|_, _, cx| app::open_file(cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// The panel a connection's tab goes into.
+pub(crate) fn panel_of(c: &ConfCons, node: NodeId) -> String {
+    let p = c.panel(node).trim();
+    if p.is_empty() {
+        DEFAULT_PANEL.to_owned()
+    } else {
+        p.to_owned()
+    }
+}
+
+fn doc_id(doc: Option<&Document>, node: NodeId) -> Option<String> {
+    doc?.cons().get(node).map(|n| n.id().to_owned())
+}
+
+/// The person's login shell.
+/// Quick Connect's sign-in on a new SSH connection: `OnySSHAuth` and, for a key, the file,
+/// as the editor writes them. "auto" leaves both out, as a new connection has them.
+fn quick_connect_sign_in(node: &mut ony_core::model::Node, auth: &str, identity: &str) {
+    if auth != "auto" && crate::editor::SSH_AUTH_MODES.contains(&auth) {
+        node.set_attr("OnySSHAuth", auth);
+        node.set_attr("InheritOnySSHAuth", "false");
+    }
+    if auth == "key" && !identity.is_empty() {
+        node.set_attr("OnySSHIdentityFile", identity);
+        node.set_attr("InheritOnySSHIdentityFile", "false");
+    }
+}
+
+/// The height of a toolbar group, as mRemoteNXT's ovals (37 points) with room for the
+/// buttons' own padding.
+const TOOLBAR_GROUP_HEIGHT: f32 = 40.;
+
+/// A folder as the toolbar shows it: the home folder as `~`.
+fn tilde(dir: &Path) -> String {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    match home.as_deref().and_then(|h| dir.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => dir.display().to_string(),
+    }
+}
+
+fn shell_command() -> ony_term::Command {
+    let shell = if cfg!(windows) {
+        std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+    };
+    let args = if cfg!(windows) { Vec::new() } else { vec!["-l".into()] };
+    ony_term::Command { program: shell.into(), args, ..Default::default() }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Keep the masked state in step with the question shown.
+        if let Some(p) = self.pending.first() {
+            let secret = !matches!(classify(&p.ask.prompt), Prompt::Confirm { .. });
+            if self.answer_masked != secret {
+                self.answer_masked = secret;
+                self.answer.update(cx, |s, cx| s.set_masked(secret, window, cx));
+            }
+        }
+        let title = app::window_title(self.path.as_deref(), self.dirty);
+        if title != self.title_shown {
+            window.set_window_title(&title);
+            self.title_shown = title;
+        }
+        let prompt = self.render_prompt(cx);
+        let shown = self.render_shown_password(cx);
+        let tabs = self.render_tabs(cx);
+        let content = self.render_content(cx);
+
+        div()
+            .key_context("Workspace")
+            .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(Self::close_window))
+            .on_action(cx.listener(|w, _: &NextTab, window, cx| w.step_tab(true, window, cx)))
+            .on_action(cx.listener(|w, _: &PreviousTab, window, cx| w.step_tab(false, window, cx)))
+            .on_action(cx.listener(|w, _: &ZoomIn, _, cx| w.zoom(1.0, cx)))
+            .on_action(cx.listener(|w, _: &ZoomOut, _, cx| w.zoom(-1.0, cx)))
+            .on_action(cx.listener(|w, _: &ZoomReset, _, cx| w.zoom(0.0, cx)))
+            .on_action(cx.listener(|_, _: &ToggleTabBars, _, cx| {
+                Prefs::update(cx, |p| {
+                    let hidden = p.tab_bars_hidden();
+                    p.set("tabBarsHidden", !hidden);
+                })
+            }))
+            .on_action(cx.listener(|w, _: &ChangeMasterPassword, window, cx| w.ask_change_password(window, cx)))
+            .on_action(cx.listener(|w, _: &Find, window, cx| {
+                w.search.update(cx, |s, cx| s.focus(window, cx));
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.render_toolbar(cx))
+            .children(self.render_error_bar(cx))
+            .child(
+                div().flex_1().flex().overflow_hidden().child(self.render_sidebar(window, cx)).child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .children(tabs)
+                        .children(shown)
+                        .children(prompt)
+                        .child(div().flex_1().overflow_hidden().child(content)),
+                ),
+            )
+    }
+}
+
+/// What a connection is set to, as a number that changes when anything a session uses
+/// does: its attributes, those of the folders it inherits from, and those of its jump
+/// hosts (and their folders). Stored passwords count by what they decrypt to, so a new
+/// master password changes nothing; the name, description, icon and panel do not count.
+pub(crate) fn settings_fingerprint(doc: &Document, node: NodeId) -> u64 {
+    use std::hash::{Hash, Hasher};
+    const IGNORED: [&str; 8] =
+        ["Name", "Descr", "Icon", "Panel", "InheritDescription", "InheritIcon", "InheritPanel", "Expanded"];
+    let c = doc.cons();
+    let mut nodes = Vec::new();
+    for start in std::iter::once(node).chain(c.jump_chain(node)) {
+        let mut at = Some(start);
+        while let Some(n) = at {
+            if !nodes.contains(&n) {
+                nodes.push(n);
+            }
+            at = c.parent(n);
+        }
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for n in nodes {
+        let Some(x) = c.get(n) else { continue };
+        x.id().hash(&mut h);
+        for (k, v) in &x.attributes {
+            if IGNORED.contains(&k.as_str()) {
+                continue;
+            }
+            k.hash(&mut h);
+            if ony_core::secrets::ENCRYPTED_ATTRIBUTES.contains(&k.as_str()) {
+                doc.decrypt_secret(v).hash(&mut h);
+            } else {
+                v.hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+#[cfg(test)]
+mod quick_sign_in_tests {
+    use super::quick_connect_sign_in;
+    use ony_core::quick_connect::Address;
+
+    fn made(auth: &str, identity: &str) -> ony_core::model::Node {
+        let mut node = Address::parse("me@host").unwrap().make_connection("SSH2");
+        quick_connect_sign_in(&mut node, auth, identity);
+        node
+    }
+
+    #[test]
+    fn a_quick_ssh_connection_signs_in_as_chosen() {
+        let key = made("key", "~/.ssh/id_ed25519");
+        assert_eq!(key.attr("OnySSHAuth"), Some("key"));
+        assert_eq!(key.attr("InheritOnySSHAuth"), Some("false"));
+        assert_eq!(key.attr("OnySSHIdentityFile"), Some("~/.ssh/id_ed25519"));
+
+        let agent = made("agent", "~/.ssh/id_ed25519");
+        assert_eq!(agent.attr("OnySSHAuth"), Some("agent"));
+        assert_eq!(agent.attr("OnySSHIdentityFile"), None, "the key file only goes with key");
+
+        let auto = made("auto", "");
+        assert_eq!(auto.attr("OnySSHAuth"), None, "automatic is what a new connection has");
+        assert_eq!(made("nonsense", "").attr("OnySSHAuth"), None);
+    }
+}

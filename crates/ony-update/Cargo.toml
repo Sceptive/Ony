@@ -1,0 +1,15 @@
+[package]
+name = "ony-update"
+description = "Ony's update check: Sparkle on macOS, WinSparkle on Windows, loaded at runtime when the package ships them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSBundle"] }
+libloading = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"

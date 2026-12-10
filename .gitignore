@@ -1,0 +1,35 @@
+# Build output
+/target
+/dist
+*.dmg
+*.msi
+*.AppImage
+*.deb
+*.flatpak
+
+# Icon previews from scripts/make-icons.sh (ONY_ICON_PREVIEW)
+/packaging/icon/preview*
+
+# OculiX / Robot Framework run output
+/tests/gui/results/
+log.html
+report.html
+output.xml
+__pycache__/
+*.pyc
+.venv/
+
+# Secrets and local settings
+.env
+.env.*
+*.p12
+*.cer
+*.mobileprovision
+*.keychain*
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~

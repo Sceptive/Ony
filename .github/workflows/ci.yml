@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt clippy
+      # FreeRDP and OpenSSL for the RDP engine, from Homebrew (build/deps.env).
+      - if: runner.os == 'macOS'
+        run: scripts/install-deps.sh
+      - run: scripts/build.sh --test
+        shell: bash
+
+  compat:
+    name: Compatibility with mRemoteNXT
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: cremenescu/mRemoteNXT
+          ref: c0925ddbdd3f1bd85bf57d4381a67f323ce07ac7  # develop, 2026-12-09
+          path: mRemoteNXT
+          persist-credentials: false
+      - run: swift build --product mrngprobe
+        working-directory: mRemoteNXT
+      - run: scripts/build.sh --compat mRemoteNXT/.build/debug/mrngprobe

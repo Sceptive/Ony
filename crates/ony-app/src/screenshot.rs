@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Ony
+
+//! The `screenshot` feature: renders the window to a PNG and quits.
+//! - ONY_SCREENSHOT_OPEN: the names of connections to open first, separated by commas
+//!   ("Shell" for a local shell).
+//! - ONY_SCREENSHOT_SEARCH: typed into the sidebar's search field.
+//! - ONY_SCREENSHOT_LANGUAGE: the interface language (a code such as "ro").
+//! - ONY_SCREENSHOT_DIALOG: "change" (master password), "keygen" (with the editor open),
+//!   "protect", or "settings" (renders the settings window instead, on ONY_SCREENSHOT_PAGE).
+//! - ONY_SCREENSHOT_EDIT: the name of a connection or folder to open the editor on ("+"
+//!   for New connection); ONY_SCREENSHOT_PAGE picks its page (0 to 3).
+//! - ONY_SCREENSHOT_QUICK: typed into Quick Connect, then Return.
+//! - ONY_SCREENSHOT_SAVE: save the file before rendering.
+//! - ONY_SCREENSHOT_ANSWER: the answer to the first question ssh asks (a passphrase).
+//! - ONY_SCREENSHOT_INPUT: typed into the active terminal, with \n as Enter.
+//! - ONY_SCREENSHOT_UNLOCK: typed into the unlock dialog, then Unlock; ONY_SCREENSHOT_REMEMBER=0
+//!   unticks "Remember" first.
+//! - ONY_SCREENSHOT_CHANGE: `Name:Attribute=Value`, set on that connection after the tabs
+//!   open, as an edit in the editor would.
+//! - ONY_SCREENSHOT_DELAY_MS: how long to wait before rendering (default 2000).
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui_kit::*;
+
+use crate::workspace::Workspace;
+
+pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, path: PathBuf, cx: &mut App) {
+    let delay = std::env::var("ONY_SCREENSHOT_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
+    let open = std::env::var("ONY_SCREENSHOT_OPEN").ok();
+    let input = std::env::var("ONY_SCREENSHOT_INPUT").ok();
+    let answer = std::env::var("ONY_SCREENSHOT_ANSWER").ok();
+    let edit = std::env::var("ONY_SCREENSHOT_EDIT").ok();
+    let save = std::env::var_os("ONY_SCREENSHOT_SAVE").is_some();
+    let quick = std::env::var("ONY_SCREENSHOT_QUICK").ok();
+    let page = std::env::var("ONY_SCREENSHOT_PAGE").ok().and_then(|p| p.parse::<usize>().ok());
+    let search = std::env::var("ONY_SCREENSHOT_SEARCH").ok();
+    let dialog = std::env::var("ONY_SCREENSHOT_DIALOG").ok();
+    if let Ok(language) = std::env::var("ONY_SCREENSHOT_LANGUAGE") {
+        ony_i18n::set_language(&language);
+        crate::app::set_menus(cx);
+    }
+    cx.spawn(async move |cx| {
+        let result: anyhow::Result<()> = async {
+            let (window, view) = opened.await?;
+            if let Some(names) = open {
+                for name in names.split(',') {
+                    window
+                        .update(cx, |_, window, cx| view.update(cx, |w, cx| w.open_named(name.trim(), window, cx)))?;
+                }
+            }
+            if let Some((name, change)) = std::env::var("ONY_SCREENSHOT_CHANGE").ok().and_then(|c| {
+                let (name, rest) = c.split_once(':')?;
+                let (k, v) = rest.split_once('=')?;
+                Some((name.to_owned(), (k.to_owned(), v.to_owned())))
+            }) {
+                window.update(cx, |_, _, cx| {
+                    view.update(cx, |w, cx| {
+                        if let Some(n) = w.find_named(&name) {
+                            let (k, v) = change.clone();
+                            w.change(move |c| c.get_mut(n).unwrap().set_attr(k, v), cx);
+                        }
+                    })
+                })?;
+            }
+            if let Ok(password) = std::env::var("ONY_SCREENSHOT_UNLOCK") {
+                let remember = std::env::var("ONY_SCREENSHOT_REMEMBER").map_or(true, |v| v != "0");
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let found = window
+                    .update(cx, |_, window, cx| crate::master::unlock_for_test(&password, remember, window, cx))?;
+                eprintln!("screenshot: unlock dialog found: {found}");
+            }
+            if let Ok(error) = std::env::var("ONY_SCREENSHOT_ERROR") {
+                window.update(cx, |_, _, cx| {
+                    view.update(cx, |w, cx| {
+                        w.save_error = Some(error.clone());
+                        cx.notify();
+                    })
+                })?;
+            }
+            if let Ok(prompt) = std::env::var("ONY_SCREENSHOT_ASK") {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.simulate_ask(&prompt, window, cx)))?;
+            }
+            if let Some(text) = search {
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.set_search(&text, window, cx)))?;
+            }
+            if let Some(text) = quick {
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.quick_connect_text(&text, window, cx)))?;
+            }
+            if let Some(name) = edit {
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.edit_named(&name, window, cx)))?;
+                if let Some(page) = page {
+                    view.update(cx, |w, cx| w.editor_page(page, cx));
+                }
+            }
+            let mut window = window;
+            match dialog.as_deref() {
+                Some("change") => {
+                    window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_change_password(window, cx)))?;
+                }
+                Some("create") => {
+                    // Accepts the new-file dialog as it is, with its random password.
+                    window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.accept_create_for_test(window, cx)))?;
+                }
+                Some("protect") => {
+                    window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_protect(window, cx)))?;
+                }
+                Some("keygen") => {
+                    window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.editor_keygen(window, cx)))?;
+                }
+                Some("settings") => {
+                    cx.update(crate::settings::show);
+                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    if let Some(h) = cx.update(|cx| crate::settings::handle(cx)) {
+                        if let Some(page) = page {
+                            cx.update(|cx| crate::settings::set_page(page, cx));
+                        }
+                        window = h;
+                    }
+                }
+                _ => {}
+            }
+            cx.background_executor().timer(Duration::from_millis(700)).await;
+            if let Some(answer) = answer {
+                // Wait up to five seconds for the question.
+                for _ in 0..50 {
+                    let done = window
+                        .update(cx, |_, window, cx| view.update(cx, |w, cx| w.answer_pending(&answer, window, cx)))?;
+                    if done {
+                        break;
+                    }
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                }
+                cx.background_executor().timer(Duration::from_millis(1500)).await;
+            }
+            if let Some(text) = input {
+                view.update(cx, |w, cx| w.type_into_active(&text.replace("\\n", "\r"), cx));
+            }
+            cx.background_executor().timer(Duration::from_millis(delay)).await;
+            if save {
+                view.update(cx, |w, cx| w.save_now(cx));
+            }
+            window.update(cx, |_, window, _| window.refresh())?;
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+            let image = window.update(cx, |_, window, _| window.render_to_image())??;
+            image.save(&path)?;
+            eprintln!("screenshot: {} ({}x{})", path.display(), image.width(), image.height());
+            Ok(())
+        }
+        .await;
+        if let Err(e) = result {
+            eprintln!("screenshot failed: {e:#}");
+        }
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}
