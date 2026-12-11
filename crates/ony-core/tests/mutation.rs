@@ -15,47 +15,12 @@ mod common;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use common::{fixture, fixture_names};
+use common::{fixture, fixture_names, SplitMix64};
 use ony_core::crypto::DEFAULT_PASSWORD;
 use ony_core::{parser, serializer, ConfCons, Document, Opened, SaveError};
 
 const SLOWEST: Duration = Duration::from_secs(2);
 const FUZZ_PASSWORD: &str = "fuzz master password 1";
-
-fn seed() -> u64 {
-    let asked = std::env::var("ONY_FUZZ_SEED").unwrap_or_default();
-    let seed = if asked == "random" {
-        let mut b = [0u8; 8];
-        getrandom::getrandom(&mut b).unwrap();
-        u64::from_le_bytes(b) | 1
-    } else {
-        asked.parse().unwrap_or(20_261_206)
-    };
-    eprintln!("mutation: seed {seed}. ONY_FUZZ_SEED={seed} cargo test --test mutation repeats it.");
-    seed
-}
-
-/// SplitMix64: a small generator whose sequence depends only on its seed.
-struct SplitMix64(u64);
-
-impl SplitMix64 {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// Uniform in `0..n`, n > 0.
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.below(items.len())]
-    }
-}
 
 const VALUES: &[&str] = &[
     "",
@@ -232,7 +197,7 @@ fn check(input: &[u8]) -> Option<String> {
 
 #[test]
 fn damaged_connection_files() {
-    let seed = seed();
+    let seed = common::fuzz_seed("mutation", 20_261_206);
     let mut rng = SplitMix64(seed ^ 0x9E37_79B9_7F4A_7C15);
     let seeds: Vec<Vec<u8>> = fixture_names().iter().map(|n| fixture(n)).collect();
     let rounds: usize = std::env::var("ONY_FUZZ_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(3_000);

@@ -29,14 +29,16 @@ const BANNER: &str = "# Written by Ony. Comments and formatting are not preserve
 /// Writes a document. `password` encrypts the nodes when the document uses whole-file
 /// encryption, and is unused otherwise.
 pub fn serialize(doc: &ConfCons, password: &str) -> Result<String, SerializeError> {
-    let version = if doc.conf_version.is_empty() { "2.6" } else { doc.conf_version.as_str() };
-    let schema = schema::schema(version);
+    // No substituting 2.6 for an empty version, which is what the XML writer does: here the
+    // field is written as it stands, or a confCons.xml with no ConfVersion would come back from
+    // a save as 2.6. schema() falls back on its own for a version it does not know.
+    let schema = schema::schema(&doc.conf_version);
     let nodes = nodes_block(doc, &schema)?;
 
     let mut s = String::with_capacity(nodes.len() + 512);
     s.push_str(BANNER);
     s.push_str(&format!("ony: {REVISION}\n"));
-    s.push_str(&format!("confVersion: {}\n", scalar(version)));
+    s.push_str(&format!("confVersion: {}\n", scalar(&doc.conf_version)));
     s.push_str(&format!("encryptionEngine: {}\n", scalar(&doc.encryption_engine)));
     s.push_str(&format!("blockCipherMode: {}\n", scalar(&doc.block_cipher_mode)));
     s.push_str(&format!("kdfIterations: {}\n", doc.kdf_iterations));
