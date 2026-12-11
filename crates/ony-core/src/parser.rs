@@ -131,7 +131,7 @@ pub fn kdf_iteration_count(text: &str) -> Result<Option<i64>, ConfConsError> {
 }
 
 /// The file's text: UTF-8, or UTF-16 with a byte order mark, as XMLParser reads them.
-fn decode(data: &[u8]) -> Result<String, ConfConsError> {
+pub(crate) fn decode(data: &[u8]) -> Result<String, ConfConsError> {
     let utf16 = |bytes: &[u8], le: bool| {
         // An odd trailing byte is ignored, as before.
         let units =

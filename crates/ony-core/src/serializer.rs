@@ -24,6 +24,10 @@ pub enum SerializeError {
     /// Asked to encrypt the whole file under mRemoteNG's default password, which Ony never does.
     #[error("Ony does not encrypt a file with mRemoteNG's default password")]
     DefaultPasswordRefused,
+    /// The tree is nested deeper than a file can hold, so writing it would make a file that
+    /// cannot be read back. Only `.ony` reports this; see `ony_serializer::MOST_DEPTH`.
+    #[error("the folders are nested too deeply to save")]
+    TooDeep,
 }
 
 /// Writes a document. `password` encrypts the content when the document uses whole-file

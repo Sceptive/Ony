@@ -1,0 +1,18 @@
+# A mistyped `children`. Read as an attribute it would drop the whole subtree on the next save,
+# so the reader refuses the file instead. Master password: fixture password 1
+ony: 1
+confVersion: 2.6
+encryptionEngine: AES
+blockCipherMode: GCM
+kdfIterations: 1000
+fullFileEncryption: false
+protected: s5ySTA8K0HKQIhvo5CnWG027rTz6m/lmDxDu/sklSbt2+pmU8aoE2KdTcpsZhmBg0YGrO4oqX3velHI/S+vI
+nodes:
+  - attributes:
+      Id: 9f8e7d6c-0000-4000-8000-00000000b001
+      Name: Lab
+      Type: Container
+    childern:
+      - attributes:
+          Id: 9f8e7d6c-0000-4000-8000-00000000b002
+          Name: lost-if-this-were-accepted

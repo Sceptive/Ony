@@ -1,0 +1,57 @@
+# Written by hand, not by Ony: the formatting here is deliberately not what Ony emits, so the
+# reader is held to YAML rather than to the writer's habits. Master password: fixture password 1
+ony: 1
+confVersion: 2.6
+encryptionEngine: AES
+blockCipherMode: GCM
+kdfIterations: 1000
+protected: s5ySTA8K0HKQIhvo5CnWG027rTz6m/lmDxDu/sklSbt2+pmU8aoE2KdTcpsZhmBg0YGrO4oqX3velHI/S+vI
+fullFileEncryption: false
+nodes:
+  - attributes:
+      Id: 1a2b3c4d-0000-4000-8000-00000000a001
+      Name: Lab
+      Type: Container
+      Expanded: "true"
+      Descr: ""
+      Username: ""
+      InheritUsername: "False"
+      OnyIconColor: blue
+    pluginData: "<Plugin Name=\"example\" Setting=\"1\" />"
+    children:
+      # A connection with every awkward sort of value in it.
+      - attributes:
+          Id: 1a2b3c4d-0000-4000-8000-00000000a002
+          Name: "web-01"
+          Type: Connection
+          Protocol: SSH2
+          Hostname: 10.0.0.11
+          Port: 22
+          Descr: "a colon: and a hash # inside"
+          UserField: "  padded  "
+          MacAddress: "two\nlines"
+          PuttySession: "~"
+          OnySSHAuth: key
+          NXTJumpConnectionId: 1a2b3c4d-0000-4000-8000-00000000a003
+      # A connection that has a child of its own. confCons.xml loses this; .ony must not.
+      - attributes:
+          Id: 1a2b3c4d-0000-4000-8000-00000000a003
+          Name: jump-host
+          Type: Connection
+          Protocol: SSH2
+          Hostname: 192.0.2.7
+        children:
+          - attributes:
+              Id: 1a2b3c4d-0000-4000-8000-00000000a004
+              Name: behind-the-jump
+              Type: Connection
+              Hostname: 192.168.0.5
+  # A node with no attributes at all still has to open.
+  - attributes: {}
+  # An unknown protocol keeps its attribute untouched.
+  - attributes:
+      Id: 1a2b3c4d-0000-4000-8000-00000000a005
+      Name: odd-one
+      Type: Connection
+      Protocol: Rlogin
+      TerminalBackend: ghostty
