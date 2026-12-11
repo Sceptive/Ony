@@ -111,6 +111,18 @@ pub struct MacKey {
     pub characters_ignoring: String,
 }
 
+/// One key event from a toolkit that names the key rather than numbering it, which is what
+/// GPUI gives off macOS: the name, the modifiers held, and what the key types.
+#[derive(Clone, Debug, Default)]
+pub struct NamedKey {
+    /// GPUI's name for the key: "a", "5", "tab", "f7", ",". Lowercase.
+    pub name: String,
+    pub down: bool,
+    pub modifiers: Modifiers,
+    /// What the layout types with it (GPUI's `key_char`); empty for a key that types nothing.
+    pub text: String,
+}
+
 /// The modifiers as the server last heard them, and keys whose release must be swallowed.
 #[derive(Default, Debug)]
 pub struct KeyState {
@@ -223,6 +235,61 @@ impl KeyState {
         }
         out
     }
+
+    /// A key went down or up, named rather than numbered: [`key`](Self::key) where the
+    /// toolkit reports no virtual key code (GPUI, so Linux).
+    ///
+    /// The rules are the same. Typing goes out as characters, so every layout types what it
+    /// shows; the keys outside the typing block, and anything held with Ctrl or Alt, go out
+    /// as positions, which is how Windows reads an accelerator.
+    ///
+    /// The position a name stands for is the one it has on a US keyboard, because GPUI
+    /// carries no hardware key code (checked in gpui-pre 0.3.16; the development plan's
+    /// risk 3 is the patch that would add it). On another Latin layout a shortcut therefore
+    /// reaches the server as the key of the same character rather than of the same place:
+    /// Ctrl+A typed on AZERTY arrives as the server's Ctrl+A, not Ctrl+Q. Typing is exact
+    /// on every layout either way.
+    pub fn named_key(&mut self, e: &NamedKey, s: &KeySettings) -> Vec<Action> {
+        let mut out = Vec::new();
+        let m = e.modifiers;
+        let alt_held = m.option && s.option_sends_alt;
+        // Ctrl+Alt+Del, which a PC keyboard types as it stands.
+        if e.name == "delete" && m.control && m.option {
+            if e.down {
+                if !self.sent_alt {
+                    out.push(Action::Special(SpecialKey::Alt, true));
+                }
+                out.push(Action::Special(SpecialKey::Delete, true));
+                out.push(Action::Special(SpecialKey::Delete, false));
+                if !self.sent_alt {
+                    out.push(Action::Special(SpecialKey::Alt, false));
+                }
+            }
+            return out;
+        }
+        if let Some(special) = special_by_name(&e.name) {
+            out.push(Action::Special(special, e.down));
+            return out;
+        }
+        if let Some((code, extended)) = extra_by_name(&e.name) {
+            out.push(Action::Scancode { code, extended, down: e.down });
+            return out;
+        }
+        // A shortcut, an accelerator, or a layout the server was told about: by position.
+        if m.control || alt_held || s.layout_exact {
+            if let Some(code) = scancode_by_name(&e.name) {
+                out.push(Action::Scancode { code, extended: false, down: e.down });
+                return out;
+            }
+        }
+        // Otherwise the character the layout types.
+        let Some(ch) = e.text.chars().next() else { return out };
+        let mut units = [0u16; 2];
+        for unit in ch.encode_utf16(&mut units).iter() {
+            out.push(Action::Unicode(*unit, e.down));
+        }
+        out
+    }
 }
 
 /// macOS virtual key code to PC set-1 scancode for the main typing block, by position.
@@ -326,6 +393,106 @@ pub fn extra_key(code: u16) -> Option<(u8, bool)> {
         116 => (0x49, true),  // Page Up
         121 => (0x51, true),  // Page Down
         114 => (0x52, true),  // Help, where PC keyboards have Insert
+        _ => return None,
+    })
+}
+
+/// A key's name to the [`SpecialKey`] the engine sends it as. The names are GPUI's.
+/// Ony: added for the platforms that name their keys.
+pub fn special_by_name(name: &str) -> Option<SpecialKey> {
+    Some(match name {
+        "enter" => SpecialKey::Enter,
+        "backspace" => SpecialKey::Backspace,
+        "delete" => SpecialKey::Delete,
+        "tab" => SpecialKey::Tab,
+        "escape" => SpecialKey::Escape,
+        "space" => SpecialKey::Space,
+        "up" => SpecialKey::Up,
+        "down" => SpecialKey::Down,
+        "left" => SpecialKey::Left,
+        "right" => SpecialKey::Right,
+        _ => return None,
+    })
+}
+
+/// A key's name to the set-1 scancode of the function and navigation keys, extended where
+/// Windows marks them so, as [`extra_key`] has them. Ony: added.
+pub fn extra_by_name(name: &str) -> Option<(u8, bool)> {
+    let function = |n: u8| match n {
+        1..=10 => Some((0x3A + n, false)),
+        11 => Some((0x57, false)),
+        12 => Some((0x58, false)),
+        _ => None,
+    };
+    if let Some(number) = name.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
+        return function(number);
+    }
+    Some(match name {
+        "home" => (0x47, true),
+        "end" => (0x4F, true),
+        "pageup" => (0x49, true),
+        "pagedown" => (0x51, true),
+        "insert" => (0x52, true),
+        _ => return None,
+    })
+}
+
+/// A key's name to the set-1 scancode of the place that name has on a US keyboard, the same
+/// codes [`scancode`] gives for the Mac's key positions. Ony: added.
+pub fn scancode_by_name(name: &str) -> Option<u8> {
+    let mut characters = name.chars();
+    let single = match (characters.next(), characters.next()) {
+        (Some(c), None) => c,
+        _ => return None,
+    };
+    Some(match single {
+        'a' => 0x1E,
+        'b' => 0x30,
+        'c' => 0x2E,
+        'd' => 0x20,
+        'e' => 0x12,
+        'f' => 0x21,
+        'g' => 0x22,
+        'h' => 0x23,
+        'i' => 0x17,
+        'j' => 0x24,
+        'k' => 0x25,
+        'l' => 0x26,
+        'm' => 0x32,
+        'n' => 0x31,
+        'o' => 0x18,
+        'p' => 0x19,
+        'q' => 0x10,
+        'r' => 0x13,
+        's' => 0x1F,
+        't' => 0x14,
+        'u' => 0x16,
+        'v' => 0x2F,
+        'w' => 0x11,
+        'x' => 0x2D,
+        'y' => 0x15,
+        'z' => 0x2C,
+        '1' => 0x02,
+        '2' => 0x03,
+        '3' => 0x04,
+        '4' => 0x05,
+        '5' => 0x06,
+        '6' => 0x07,
+        '7' => 0x08,
+        '8' => 0x09,
+        '9' => 0x0A,
+        '0' => 0x0B,
+        '-' => 0x0C,
+        '=' => 0x0D,
+        '[' => 0x1A,
+        ']' => 0x1B,
+        '\\' => 0x2B,
+        ';' => 0x27,
+        '\'' => 0x28,
+        '`' => 0x29,
+        ',' => 0x33,
+        '.' => 0x34,
+        '/' => 0x35,
         _ => return None,
     })
 }
@@ -498,6 +665,78 @@ mod tests {
             vec![Special(Alt, true), Special(Delete, true), Special(Delete, false), Special(Alt, false)]
         );
         assert_eq!(k.key(&key(51, false, m, "", ""), &s), vec![]);
+    }
+
+    fn named(name: &str, down: bool, m: Modifiers, text: &str) -> NamedKey {
+        NamedKey { name: name.into(), down, modifiers: m, text: text.into() }
+    }
+
+    #[test]
+    fn a_named_key_sends_the_specials_and_the_navigation_block_by_position() {
+        let mut k = KeyState::default();
+        let s = settings();
+        assert_eq!(k.named_key(&named("enter", true, Modifiers::default(), "\r"), &s), vec![Special(Enter, true)]);
+        assert_eq!(k.named_key(&named("left", false, Modifiers::default(), ""), &s), vec![Special(Left, false)]);
+        assert_eq!(
+            k.named_key(&named("home", true, Modifiers::default(), ""), &s),
+            vec![Scancode { code: 0x47, extended: true, down: true }]
+        );
+        assert_eq!(
+            k.named_key(&named("f1", true, Modifiers::default(), ""), &s),
+            vec![Scancode { code: 0x3B, extended: false, down: true }]
+        );
+        assert_eq!(
+            k.named_key(&named("f11", true, Modifiers::default(), ""), &s),
+            vec![Scancode { code: 0x57, extended: false, down: true }]
+        );
+        // Not a key of the keyboard: nothing is sent and nothing panics.
+        assert_eq!(k.named_key(&named("f13", true, Modifiers::default(), ""), &s), vec![]);
+    }
+
+    #[test]
+    fn a_named_key_types_characters_and_shortcuts_go_by_position() {
+        let mut k = KeyState::default();
+        let s = settings();
+        // Typing: the character the layout produced, whatever key it sits on.
+        assert_eq!(k.named_key(&named("a", true, Modifiers::default(), "a"), &s), vec![Unicode(b'a' as u16, true)]);
+        let shift = Modifiers { shift: true, ..Default::default() };
+        assert_eq!(k.named_key(&named("a", true, shift, "A"), &s), vec![Unicode(b'A' as u16, true)]);
+        // A character of its own, from a layout Ony knows nothing about.
+        assert_eq!(k.named_key(&named("e", true, Modifiers::default(), "é"), &s), vec![Unicode('é' as u16, true)]);
+        // Ctrl and Alt are accelerators: Windows reads those as positions, so the place the
+        // name has on a US keyboard goes out instead of the character.
+        let ctrl = Modifiers { control: true, ..Default::default() };
+        assert_eq!(
+            k.named_key(&named("a", true, ctrl, "\u{1}"), &s),
+            vec![Scancode { code: 0x1E, extended: false, down: true }]
+        );
+        let alt = Modifiers { option: true, ..Default::default() };
+        assert_eq!(
+            k.named_key(&named("f", true, alt, ""), &s),
+            vec![Scancode { code: 0x21, extended: false, down: true }]
+        );
+        // Punctuation and digits have their places too.
+        assert_eq!(
+            k.named_key(&named("/", true, ctrl, ""), &s),
+            vec![Scancode { code: 0x35, extended: false, down: true }]
+        );
+        assert_eq!(
+            k.named_key(&named("7", true, ctrl, ""), &s),
+            vec![Scancode { code: 0x08, extended: false, down: true }]
+        );
+    }
+
+    #[test]
+    fn a_named_ctrl_alt_delete_is_the_three_keys_windows_waits_for() {
+        let mut k = KeyState::default();
+        let s = settings();
+        let both = Modifiers { control: true, option: true, ..Default::default() };
+        assert_eq!(
+            k.named_key(&named("delete", true, both, ""), &s),
+            vec![Special(Alt, true), Special(Delete, true), Special(Delete, false), Special(Alt, false)]
+        );
+        // The release of the same keys adds nothing.
+        assert_eq!(k.named_key(&named("delete", false, both, ""), &s), vec![]);
     }
 
     #[test]

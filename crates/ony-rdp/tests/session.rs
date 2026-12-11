@@ -5,7 +5,7 @@
 //! this process, on FreeRDP's server library, speaking TLS on 127.0.0.1. Ported from
 //! mRemoteNXT's `Tests/EngineTests/RDPSessionTests.m`.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex};

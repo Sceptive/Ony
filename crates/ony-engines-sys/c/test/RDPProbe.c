@@ -11,7 +11,10 @@
 // engine's own code, exactly as the app runs it.
 
 // CoreFoundation before WinPR, in the order RDPCore.c keeps (see the note there).
+// Ony: on Apple platforms only, as there.
+#ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #include <freerdp/freerdp.h>
 #include <freerdp/input.h>

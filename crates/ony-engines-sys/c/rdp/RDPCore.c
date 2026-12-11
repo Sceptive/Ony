@@ -10,7 +10,10 @@
 // CoreFoundation first: it defines TRUE/FALSE as 1/0 and winpr's wtypes.h only defines
 // its own (true/false) when nothing did — the other order leaves both in play and clang
 // flags every TRUE in the file as an ambiguous expansion.
+// Ony: only on Apple platforms. Elsewhere winpr's are the only TRUE and FALSE there are.
+#ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #include <freerdp/freerdp.h>
 #include <freerdp/client.h>
@@ -50,7 +53,9 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>                   // unlink
+#ifdef __APPLE__
 #include <dispatch/dispatch.h>        // the diagnostic log's compressor runs on a queue
+#endif
 #include <fcntl.h>                    // AT_FDCWD
 #include <time.h>                     // clock_gettime_nsec_np
 #include <zlib.h>                     // gzip for the rotated diagnostic log
@@ -188,7 +193,12 @@ static void mrng_log_compress(void *context) {
         fclose(in);
         if (ok) {
             // The date stays the one of the last line in it, not the one of the compression.
+#ifdef __APPLE__
             struct timespec times[2] = { st.st_atimespec, st.st_mtimespec };
+#else
+            // Ony: the same two fields, under the names POSIX gives them.
+            struct timespec times[2] = { st.st_atim, st.st_mtim };
+#endif
             utimensat(AT_FDCWD, part, times, 0);
             if (rename(part, gz) == 0) unlink(plain);
         } else {
@@ -202,13 +212,33 @@ static void mrng_log_compress(void *context) {
     pthread_mutex_unlock(&diagLogLock);
 }
 
+#ifndef __APPLE__
+// Ony: what dispatch_async_f does below, for a platform without libdispatch. It takes the
+// same context and frees it the same way; only the thread it runs on differs.
+static void *mrng_log_compress_thread(void *context) {
+    mrng_log_compress(context);
+    return NULL;
+}
+#endif
+
 // Starts the compressor unless it is already at work. Called with diagLogLock held.
 static void mrng_log_compress_async(void) {
     if (diagLogCompressing) return;
     char *stem = strdup(diagLogStem);
     if (!stem) return;
     diagLogCompressing = true;
+#ifdef __APPLE__
     dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), stem, mrng_log_compress);
+#else
+    // Ony: a detached thread, so compressing never holds up the thread that logged.
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, mrng_log_compress_thread, stem) == 0) {
+        pthread_detach(thread);
+    } else {
+        free(stem);
+        diagLogCompressing = false;
+    }
+#endif
 }
 
 // WLog calls this for every message, one at a time (it holds the appender's lock meanwhile).
@@ -274,15 +304,44 @@ int rdpcore_diagnostic_log_busy(void) {
     return busy;
 }
 
+// Ony: the clock the wait below counts on, and a condition wait of a length rather than
+// until a moment. Darwin has both as calls of its own; elsewhere POSIX gives a monotonic
+// clock and a wait that takes the deadline, which is reckoned on the condition's own clock.
+static uint64_t mrng_monotonic_nsec(void) {
+#ifdef __APPLE__
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+static int mrng_cond_wait_for(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *relative) {
+#ifdef __APPLE__
+    return pthread_cond_timedwait_relative_np(cond, mutex, relative);
+#else
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += relative->tv_sec;
+    deadline.tv_nsec += relative->tv_nsec;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec += 1;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    return pthread_cond_timedwait(cond, mutex, &deadline);
+#endif
+}
+
 int rdpcore_diagnostic_log_wait_idle(double seconds) {
-    uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)(seconds * 1e9);
+    uint64_t deadline = mrng_monotonic_nsec() + (uint64_t)(seconds * 1e9);
     pthread_mutex_lock(&diagLogLock);
     while (diagLogCompressing) {
-        uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        uint64_t now = mrng_monotonic_nsec();
         if (now >= deadline) break;
         uint64_t left = deadline - now;
         struct timespec wait = { .tv_sec = (time_t)(left / 1000000000u), .tv_nsec = (long)(left % 1000000000u) };
-        pthread_cond_timedwait_relative_np(&diagLogIdle, &diagLogLock, &wait);
+        mrng_cond_wait_for(&diagLogIdle, &diagLogLock, &wait);
     }
     int idle = !diagLogCompressing;
     pthread_mutex_unlock(&diagLogLock);
@@ -1502,7 +1561,14 @@ void rdpcore_set_sound(RDPCore *core, int mode) {
         // The static and the dynamic rdpsnd channel both, since the server picks one, each
         // told to use the AudioQueue backend in RDPSound.c. Added here, before connecting,
         // they are the ones FreeRDP keeps when it adds its own channels at connect time.
+        // Ony: the AudioQueue backend is macOS's way around AVAudioEngine under the Hardened
+        // Runtime (see RDPSound.h). Elsewhere there is nothing to work around, so the channel
+        // goes in without a subsystem and FreeRDP picks its own (PulseAudio, ALSA, OSS).
+#ifdef __APPLE__
         const char *const params[] = { RDPSND_CHANNEL_NAME, "sys:" RDPSOUND_SUBSYSTEM };
+#else
+        const char *const params[] = { RDPSND_CHANNEL_NAME };
+#endif
         freerdp_settings_set_bool(s, FreeRDP_AudioPlayback, TRUE);
         freerdp_settings_set_bool(s, FreeRDP_RemoteConsoleAudio, FALSE);
         if (!freerdp_client_add_static_channel(s, ARRAYSIZE(params), params) ||

@@ -28,6 +28,10 @@ build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
   build-args:
     - --share=network
+# The RDP engine links FreeRDP 3, which the freedesktop runtime does not carry: a FreeRDP
+# module (and its OpenSSL) has to be built here before the ony module, or the build fails
+# with "freerdp3 not found with pkg-config". Not written yet, so this manifest builds only
+# where that module is added; the .deb and the AppImage take FreeRDP from the system.
 modules:
   - name: ony
     buildsystem: simple
