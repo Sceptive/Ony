@@ -147,6 +147,21 @@ fn run(dir: &Path, target: &Endpoint, hops: &[Endpoint], handler: Handler) -> (b
     (out.status.success() && stdout.trim() == "ok", String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+/// Whether `file` holds a key for `host`, asked of ssh-keygen because the entry may be
+/// hashed: Debian and Ubuntu set `HashKnownHosts yes` in /etc/ssh/ssh_config, so the host
+/// name is not in the file to read.
+fn known_host(file: &Path, host: &str) -> bool {
+    Command::new(tool("ssh-keygen").unwrap())
+        .arg("-F")
+        .arg(host)
+        .arg("-f")
+        .arg(file)
+        .stdout(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
 fn ep(port: u16, auth: SshAuth) -> Endpoint {
     Endpoint { user: user(), host: "127.0.0.1".into(), port: port as i64, auth }
 }
@@ -170,8 +185,9 @@ fn key_with_passphrase_is_answered_through_askpass() {
     assert_eq!(classify(&prompts[0]), Prompt::Passphrase { key: key.display().to_string() });
 
     // The new host key went into the app's known_hosts, at the path with the space.
-    let known = std::fs::read_to_string(dir.join("App Support/known_hosts")).unwrap();
-    assert!(known.contains(&format!("[127.0.0.1]:{}", sshd.port)), "{known}");
+    let known = dir.join("App Support/known_hosts");
+    let host = format!("[127.0.0.1]:{}", sshd.port);
+    assert!(known_host(&known, &host), "{host} not in {}", std::fs::read_to_string(&known).unwrap());
     assert!(!dir.join("App").exists(), "the path was split at the space");
 }
 
