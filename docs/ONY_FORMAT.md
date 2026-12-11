@@ -1,0 +1,193 @@
+# The `.ony` file format
+
+Revision 1. Normative. Written on 2026-12-11.
+
+`.ony` is Ony's own connection file: the same key/value tree as mRemoteNG's `confCons.xml`,
+written as YAML. The plan that introduced it is [ONY_FORMAT_PLAN.md](ONY_FORMAT_PLAN.md); the
+project plan is [ONY_DEVPLAN.md](ONY_DEVPLAN.md).
+
+Ony reads `confCons.xml` and never writes it. Opening one converts it to `.ony` beside it and
+leaves the original byte-for-byte unchanged.
+
+## The document
+
+A `.ony` file is a single YAML document whose root is a mapping.
+
+```yaml
+# Written by Ony. Comments and formatting are not preserved when Ony saves.
+ony: 1
+confVersion: 2.8
+encryptionEngine: AES
+blockCipherMode: GCM
+kdfIterations: 1000
+fullFileEncryption: false
+protected: U2VhbGVkAAAA...
+nodes:
+  - attributes:
+      Id: 0c1c5a5b-62b1-4b2e-8f6a-1d2b3c4d5e6f
+      Name: Lab
+      Type: Container
+      Expanded: true
+      Username: ""
+      Descr: "Type: Container is what makes this a folder"
+      InheritUsername: false
+    pluginData: "<Plugin Name=\"x\" />"
+    children:
+      - attributes:
+          Id: 7f2e9a10-0000-4000-8000-000000000001
+          Name: web-01
+          Type: Connection
+          Hostname: 10.0.0.11
+          Protocol: SSH2
+          Port: 22
+          Password: nZq1k8sVJ0...==
+          OnySSHAuth: key
+```
+
+### Header keys
+
+| Key | Required | Meaning |
+|---|---|---|
+| `ony` | yes, and first | The format revision. `1` is this document. |
+| `confVersion` | yes | The confCons schema the tree follows: `2.5` to `2.9`. Governs attribute order on write and whether encryption is the legacy scheme (below `2.6`). |
+| `encryptionEngine` | yes | `AES`. Carried as written. |
+| `blockCipherMode` | yes | `GCM`. Carried as written. |
+| `kdfIterations` | yes | PBKDF2 iteration count, 1 to 50000 inclusive. Outside that range the file is refused. |
+| `fullFileEncryption` | yes | `true` or `false`, compared as lowercase. |
+| `protected` | yes | The sealed marker that the master password opens. Empty means the file is unprotected, which Ony opens read-only. |
+| `nodes` | unless `fullFileEncryption` | A sequence of nodes. The tree is a forest: several top-level nodes are allowed. `[]` is an empty file. |
+| `sealed` | when `fullFileEncryption` | The encrypted `nodes` sequence (see Encryption). |
+
+Header keys are lowerCamelCase, unlike the PascalCase of node attributes, so the reader and a
+person can tell Ony's own container keys from the connection data. `nodes` and `sealed` are
+mutually exclusive; both present is an error.
+
+An **unknown top-level key is an error**, not ignored. A typo such as `kdfIteration:` would
+otherwise silently restore a default, and for a KDF cost that is a security change. A file whose
+`ony` revision is greater than the reader understands is refused with a message naming the
+revision, not with a complaint about each key.
+
+`Name="Connections"` and `Export="false"`, which the XML root carries, are not written: the model
+has nowhere to hold them and mRemoteNG does not act on them.
+
+### Nodes
+
+A node is a mapping with **exactly three legal keys**, all optional but at least `attributes`:
+
+| Key | Meaning |
+|---|---|
+| `attributes` | A mapping of attribute name to value. Both are strings (see Scalars). |
+| `children` | A sequence of nodes. Omitted when there are none; never written as `[]`. |
+| `pluginData` | The text of the schema 2.8 `<PluginData>` child, carried so a save does not delete it. |
+
+Any other key is an error. This is why attributes are nested rather than inline: a mistyped
+`childern:` is then a named error with a line number, instead of an unknown attribute whose value
+happens to be a sequence — which would make the whole subtree vanish on the next save.
+
+Whether a node is a folder is decided **only** by its `Type` attribute being exactly `Container`,
+case-sensitively, as `confCons.xml` decides it. `children` does not make a folder, and a node with
+children is written with them whatever its `Type`.
+
+Every attribute is kept, including ones Ony does not use and ones no schema knows. Attributes Ony
+itself adds begin with `Ony` (`AGENTS.md`); that rule is about attribute names, not about the
+header keys above.
+
+### Attribute order
+
+Attributes are written in the order of the `confVersion` schema's table, then the attributes no
+schema knows, sorted. Order carries no meaning — the tree is a map — but a fixed order keeps a
+saved file stable and its diffs readable.
+
+Unlike the XML writer, `.ony` writes **every** attribute it holds, including `Inherit*` flags whose
+value is not `true`. Dropping those is a confCons schema 2.7 compatibility rule with no purpose
+here, and keeping them is what makes a `.ony` save read back as exactly the same document.
+
+## Scalars
+
+**Every value is a string.** The reader does not interpret types, so `Port: 22` reads as `"22"`
+and `Expanded: true` reads as `"true"`, exactly as the same attributes read from XML. This is what
+keeps the tree identical across the two formats, and it is why a plain, unquoted scalar is safe.
+
+The writer emits a plain scalar when it reads back unchanged, and a double-quoted one otherwise.
+A string is written plain only when all of the following hold:
+
+- it is not empty;
+- it holds no control character, tab, carriage return, line feed or U+FEFF;
+- it does not begin with whitespace or with any of ``- ? : , [ ] { } # & * ! | > ' " % @ ` =``;
+- it does not end with whitespace or `:`;
+- it holds neither `": "` nor `" #"`;
+- it is not `~`, `null`, `Null` or `NULL`.
+
+Otherwise it is double-quoted, with `\\`, `\"`, `\t`, `\r`, `\n` and `\uXXXX` escapes. The same
+rule applies to attribute **names**, because an imported name may hold characters that XML allows
+and a plain YAML key does not.
+
+Numbers and `true`/`false` are left plain: the reader never coerces them, and quoting every port
+number would make the file unpleasant to read. The null-ish forms are quoted even though this
+reader would not coerce them either, so that another YAML tool reading a `.ony` file cannot turn an
+attribute into a null and appear to lose it.
+
+## What the reader rejects
+
+All of these are errors rather than something quietly repaired, because each one would otherwise
+lose data without saying so:
+
+- a duplicate mapping key — the later value does not win; an edit must not disappear;
+- an anchor or an alias — they can give two nodes one `Id`, or expand without bound, and the writer
+  cannot reproduce them, so a file using them would not survive a save;
+- an explicit tag — `.ony` has no type system to tag;
+- an attribute value that is not a scalar, or a node entry that is not a mapping;
+- nesting deeper than 512.
+
+Comments are read and **dropped**. Every file Ony writes says so on its first line.
+
+## What the reader repairs
+
+| Repair | Why |
+|---|---|
+| A duplicate `Id` is replaced with a fresh one, the first use keeping it, and the count is reported. | `Id` uniqueness is relied on throughout Ony. Copying a node by hand is the easiest way to break it. |
+| A missing `Id` gets a fresh one; a missing `Name` shows as `(no name)`. | A hand-written file must open. |
+| An `Inherit*` value of exactly `True` or `False` is lowercased. | These are read as `true` or not-`true`. `InheritUsername: True` read as off would cut a connection off from its folder's credentials. The domain is boolean, so nothing is lost. |
+
+Each repair is idempotent: the repaired document saves, and reading that save repairs nothing.
+
+Three things the XML reader does are deliberately **not** done here:
+
+- **values are not whitespace-folded.** XML turns a tab or line break inside an attribute into a
+  space; YAML carries them exactly, so a multi-line description typed into a `.ony` file survives.
+- **U+FEFF is not stripped from values.** The XML reader strips it only because the XML writer
+  discards it, so a value holding one would change on save. This writer keeps it, quoted.
+- **`True`/`False` are not lowercased outside `Inherit*`.** A `Descr: True` is text the person
+  wrote, and rewriting it would mean a saved file no longer matches what was read.
+
+A byte-order mark at the very start of the file is skipped. Ony never writes one.
+
+## Encryption
+
+Two independent layers, both unchanged from `confCons.xml`.
+
+**Stored passwords.** `Password`, `RDGatewayPassword`, `VNCProxyPassword` and
+`RDGatewayAccessToken` hold base64 of `[salt 16][nonce 16][ciphertext][tag 16]`, AES-GCM with a
+PBKDF2-HMAC-SHA1 key. They are ordinary attribute values, so they cross between the formats
+untouched and nothing about them is specific to YAML.
+
+**Whole-file encryption.** When `fullFileEncryption` is `true`, the `nodes` sequence is not
+written. Instead `sealed` holds one single-line base64 scalar: the same encryption applied to the
+serialised `nodes` text. Reading it decrypts and parses that text.
+
+The plaintext inside a `.ony` `sealed` value is **YAML**, so it is not interchangeable with the
+blob in a whole-file-encrypted `confCons.xml`, whose plaintext is XML. Converting between the
+formats decrypts and re-encrypts.
+
+Ony never writes a file that would open with mRemoteNG's built-in password.
+
+## Telling the formats apart
+
+By content, never by file name, because files get renamed:
+
+1. text that is only base64 and whitespace is a legacy whole-file-encrypted `confCons.xml`;
+2. otherwise, if the first byte that is not a byte-order mark or whitespace is `<`, it is XML;
+3. otherwise it is `.ony`.
+
+A `.ony` file always begins with `ony:`, which holds a colon and so can never be read as base64,
+and a sealed `.ony` still has its header in clear.
