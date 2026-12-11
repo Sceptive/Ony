@@ -12,7 +12,9 @@
 //!
 //! The ranges are [`Range`]; what a scan says as it goes is [`Event`].
 
+mod name;
 mod range;
+pub use name::reverse;
 pub use range::{split_port, Range, TooWide, MOST_ADDRESSES};
 
 use std::io::ErrorKind;
@@ -30,10 +32,12 @@ pub const WORKERS: usize = 64;
 pub const TIMEOUT: Duration = Duration::from_millis(500);
 
 /// What a scan has to say, in the order it says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// Something is listening on this address.
-    Found(Ipv4Addr),
+    /// Something is listening on this address, and what the resolver calls it: a reverse
+    /// lookup made on the worker's thread, because only an address that answered is looked
+    /// up. None when it has no name (see [`reverse`]).
+    Found { address: Ipv4Addr, name: Option<String> },
     /// `done` of `total` addresses have been tried. The workers count and report at the
     /// same time, so two of these can arrive the other way round: show the largest `done`
     /// seen rather than the last one.
@@ -73,7 +77,11 @@ impl Scan {
                     }
                     let Some(address) = addresses.lock().ok().and_then(|mut it| it.next()) else { break };
                     if answers(address, port) && !stop.load(Ordering::Relaxed) {
-                        say(Event::Found(address));
+                        // The resolver is asked here, on this worker, and only for an
+                        // address that answered: a scan makes a handful of lookups, not one
+                        // per address, and a slow resolver holds up no other worker.
+                        let name = crate::reverse(address);
+                        say(Event::Found { address, name });
                     }
                     say(Event::Progress { done: done.fetch_add(1, Ordering::SeqCst) + 1, total });
                 }

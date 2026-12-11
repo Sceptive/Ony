@@ -14,6 +14,7 @@
 pub mod clipboard;
 pub mod idle;
 pub mod keys;
+pub mod probe;
 pub mod trust;
 
 mod types;

@@ -5427,6 +5427,10 @@ dependencies = [
 [[package]]
 name = "ony-scan"
 version = "0.1.0-dev"
+dependencies = [
+ "libc",
+ "windows-sys 0.59.0",
+]
 
 [[package]]
 name = "ony-ssh"

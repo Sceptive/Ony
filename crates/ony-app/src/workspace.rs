@@ -106,6 +106,10 @@ pub(crate) struct Pending {
     pub tab: u64,
 }
 
+/// How long an RDP server is given to offer its certificate, which is a TCP connection and
+/// a TLS handshake to a machine that has already answered once.
+const CERTIFICATE_WAIT: Duration = Duration::from_secs(10);
+
 /// A scan under way, from Quick Connect. Dropping it cancels the scan, so letting go of
 /// this is all that stopping takes.
 struct Scanning {
@@ -184,6 +188,8 @@ pub struct Workspace {
     quick_doc: Option<Document>,
     /// A network typed into Quick Connect, being scanned for the protocol's port.
     scan: Option<Scanning>,
+    /// Certificates being asked for the names of what a scan found; dropped with the window.
+    certificate_names: Vec<Task<()>>,
 
     title_shown: String,
     _subscriptions: Vec<Subscription>,
@@ -335,6 +341,7 @@ impl Workspace {
             to_create,
             quick_field,
             scan: None,
+            certificate_names: Vec::new(),
             quick_protocol,
             quick_auth,
             quick_identity,
@@ -996,17 +1003,21 @@ impl Workspace {
                 scanning.done = scanning.done.max(done);
                 scanning.total = total;
             }
-            ScanEvent::Found(address) => {
+            ScanEvent::Found { address, name } => {
                 let (protocol, port) = (scanning.protocol.clone(), scanning.port);
-                let name = address.to_string();
+                let host = address.to_string();
                 let folder = scanning.folder;
                 let title = format!("{} ({})", scanning.scan.range(), protocol);
                 let standard = default_port(&protocol);
-                let mut made = make_connection(&name, &protocol, &name);
+                // The label is the name the resolver gave, and the address it answered on
+                // is what the connection connects to: a name can go stale, this one just
+                // answered.
+                let mut made = make_connection(name.as_deref().unwrap_or(&host), &protocol, &host);
                 if i64::from(port) != standard {
                     made.set_attr("Port", port.to_string());
                 }
                 let mut placed = None;
+                let mut added = None;
                 self.change(
                     |cons| {
                         let folder = folder.unwrap_or_else(|| {
@@ -1017,12 +1028,22 @@ impl Workspace {
                         });
                         let node = cons.insert(made);
                         cons.place(node, Some(folder), None);
+                        added = Some(node);
                     },
                     cx,
                 );
                 if let Some(scanning) = &mut self.scan {
                     scanning.folder = scanning.folder.or(placed);
                     scanning.found += 1;
+                }
+                // No name from the resolver, and an RDP server has one of its own: the
+                // certificate it offers before anything is logged on carries the computer's
+                // name, which plenty of networks have nowhere else. Off this thread: it is
+                // a connection to a machine that may answer slowly or not at all.
+                if name.is_none() && protocol == "RDP" {
+                    if let Some(node) = added {
+                        self.name_from_certificate(node, host, port, cx);
+                    }
                 }
             }
             ScanEvent::Ended { cancelled } => {
@@ -1043,6 +1064,35 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    /// Asks an RDP server what it calls itself and labels `node` with the answer. The
+    /// certificate is read on a background thread and refused there, so nothing is logged
+    /// on and the interface waits for nothing; see `ony_rdp::probe`.
+    pub(crate) fn name_from_certificate(&mut self, node: NodeId, host: String, port: u16, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { ony_rdp::probe::certificate_name(&host, port, CERTIFICATE_WAIT) })
+                .await;
+            let Some(name) = found else { return };
+            let _ = this.update(cx, |w, cx| {
+                // The node may be gone by now: the file can be closed, or the scan's folder
+                // deleted, while the certificate was being asked for.
+                let there = w.doc.as_ref().is_some_and(|d| d.cons().get(node).is_some());
+                if there {
+                    w.change(
+                        |cons| {
+                            if let Some(n) = cons.get_mut(node) {
+                                n.set_attr("Name", name);
+                            }
+                        },
+                        cx,
+                    );
+                }
+            });
+        });
+        self.certificate_names.push(task);
     }
 
     /// Choosing a protocol beside the field connects nothing: it sets the protocol and

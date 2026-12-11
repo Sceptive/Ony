@@ -430,6 +430,38 @@ mod rdp {
     /// "Keep remote desktops awake": with nobody using the tab, the pointer is moved in the
     /// session every so often, which is what stops the remote computer locking itself. Only
     /// the pointer: a click or a key could land on something there.
+    /// A host a scan found with no name of its own: the RDP server's certificate is asked
+    /// what the computer is called, and the label becomes that. The scan reaches this only
+    /// when the resolver had nothing, which it cannot be made to do for the loopback, so
+    /// the step itself is driven here.
+    #[gpui_kit::test]
+    async fn a_name_from_the_certificate_labels_what_the_scan_found(cx: &mut TestAppContext) {
+        setup(cx);
+        // SAFETY: the test server's own constructor.
+        let server =
+            Server(unsafe { ts::rdptest_start(ts::RDPTestServerOptions { modern: true, ..Default::default() }) });
+        assert!(!server.0.is_null());
+        let port = unsafe { ts::rdptest_port(server.0) } as u16;
+        let (path, id) = file_with_connection("certificate-name.xml");
+        let (window, ws) = open(cx, &path);
+        cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+        let node = cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+        });
+
+        cx.update_window(window, |_, _, cx| {
+            ws.update(cx, |w, cx| w.name_from_certificate(node, "127.0.0.1".to_owned(), port, cx))
+        })
+        .unwrap();
+        // The test server makes itself a certificate for "localhost".
+        let named = wait_real(cx, window, 30, |cx| {
+            ws.read(cx).doc.as_ref().and_then(|d| d.cons().get(node)).is_some_and(|n| n.name() == "localhost")
+        });
+        assert!(named, "the label did not become the name on the certificate");
+        assert!(cx.update(|cx| ws.read(cx).dirty), "the rename is a change to the file");
+    }
+
     #[gpui_kit::test]
     async fn an_idle_session_has_its_pointer_moved_so_the_remote_does_not_lock(cx: &mut TestAppContext) {
         setup(cx);
@@ -681,7 +713,13 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
                 .filter_map(|n| {
                     let node = cons.get(n)?;
                     let parent = cons.parent(n).and_then(|p| cons.get(p)).map(|p| p.name().to_owned());
-                    Some((node.name().to_owned(), cons.protocol_type(n).to_owned(), cons.port(n), parent))
+                    Some((
+                        node.name().to_owned(),
+                        cons.protocol_type(n).to_owned(),
+                        cons.port(n),
+                        cons.hostname(n).to_owned(),
+                        parent,
+                    ))
                 })
                 .collect::<Vec<_>>()
         })
@@ -689,12 +727,17 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     cx.wait_for(window, Duration::from_secs(20), |_, cx| {
         let w = ws.read(cx);
         let cons = w.doc.as_ref().unwrap().cons();
-        cons.all_nodes().iter().any(|&n| cons.get(n).is_some_and(|x| x.name() == "127.0.0.1"))
+        cons.all_nodes().iter().any(|&n| cons.hostname(n) == "127.0.0.1")
     })
     .await;
     let nodes = found(cx);
-    let (_, protocol, scanned_port, parent) =
-        nodes.iter().find(|(name, ..)| name == "127.0.0.1").expect("the address that answered").clone();
+    let (label, protocol, scanned_port, _host, parent) =
+        nodes.iter().find(|(.., host, _)| host == "127.0.0.1").expect("the address that answered").clone();
+    // The label is the name the resolver gives the address, whatever that is on this
+    // machine, and the address when it has none; the connection itself always connects to
+    // the address that answered.
+    let resolved = ony_scan::reverse(std::net::Ipv4Addr::LOCALHOST).unwrap_or_else(|| "127.0.0.1".to_owned());
+    assert_eq!(label, resolved, "the label is the resolver's name for the address");
     assert_eq!(protocol, "RDP", "the protocol beside the field");
     assert_eq!(scanned_port, i64::from(port), "the port typed after the range");
     assert_eq!(parent.as_deref(), Some("127.0.0.1/32 (RDP)"), "in a folder named after the range");
