@@ -29,6 +29,14 @@ esac
 say() { printf '  %-10s %s\n' "$1" "$2"; }
 die() { echo "error: $*" >&2; exit 1; }
 
+# Installing needs root. Already root -- a container, a CI image with no sudo in it --
+# there is nothing to ask for, and sudo may not even be installed.
+sudo=sudo
+if [ "$(id -u)" = 0 ]; then
+    sudo=
+fi
+
+
 target=$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 [ -n "$target" ] || die "rustc not found; install rustup from https://rustup.rs"
 missing=0
@@ -66,19 +74,37 @@ case "$target" in
         # how to install, and the two lists from build/deps.env.
         if command -v apt-get >/dev/null; then
             installed() { dpkg -s "$1" >/dev/null 2>&1; }
-            install_them() { sudo apt-get update -qq && sudo apt-get install -y -qq "$@"; }
+            # A name apt does not know ends the whole install with "Unable to locate
+            # package", which says nothing about which list the name came from. Ask the
+            # index first, so a package that a release calls something else is reported as
+            # that rather than as a failed install.
+            install_them() {
+                # An index that could not be fetched leaves every name looking unknown
+                # below, which is a different fault and worth saying so. Error-Mode=any
+                # makes apt fail on a fetch it only warns about (apt 2.0 and newer; older
+                # apt ignores the option and the check below still catches a bad name).
+                $sudo apt-get update -qq -o APT::Update::Error-Mode=any \
+                    || die "apt could not read its package lists: no network, or a mirror that is not answering. Nothing was installed."
+                unknown=()
+                for p in "$@"; do apt-cache show "$p" >/dev/null 2>&1 || unknown+=("$p"); done
+                if [ ${#unknown[@]} -gt 0 ]; then
+                    release=$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-}")
+                    die "apt does not know: ${unknown[*]}. The names in build/deps.env are Debian's and Ubuntu's; ${release:-this release} may call them something else."
+                fi
+                $sudo apt-get install -y -qq "$@"
+            }
             needed=$LINUX_APT_PACKAGES later=$LINUX_APT_LATER_PACKAGES
         elif command -v dnf >/dev/null; then
             installed() { rpm -q "$1" >/dev/null 2>&1; }
-            install_them() { sudo dnf install -y -q "$@"; }
+            install_them() { $sudo dnf install -y -q "$@"; }
             needed=$LINUX_DNF_PACKAGES later=$LINUX_DNF_LATER_PACKAGES
         elif command -v pacman >/dev/null; then
             installed() { pacman -Qq "$1" >/dev/null 2>&1; }
-            install_them() { sudo pacman -S --needed --noconfirm "$@"; }
+            install_them() { $sudo pacman -S --needed --noconfirm "$@"; }
             needed=$LINUX_PACMAN_PACKAGES later=$LINUX_PACMAN_LATER_PACKAGES
         elif command -v zypper >/dev/null; then
             installed() { rpm -q "$1" >/dev/null 2>&1; }
-            install_them() { sudo zypper --non-interactive install "$@"; }
+            install_them() { $sudo zypper --non-interactive install "$@"; }
             needed=$LINUX_ZYPPER_PACKAGES later=$LINUX_ZYPPER_LATER_PACKAGES
         else
             # Not fatal: the packages may well be there under names this script cannot check.
