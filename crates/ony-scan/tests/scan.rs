@@ -31,7 +31,12 @@ fn gather(rx: &Receiver<Event>, seconds: u64) -> (Vec<Ipv4Addr>, bool) {
     let mut furthest = (0, 0);
     while let Ok(event) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         match event {
-            Event::Found(address) => found.push(address),
+            Event::Found { address, name } => {
+                // A name is the resolver's business and may be absent, but never empty or
+                // the address over again.
+                assert!(name.as_deref().is_none_or(|n| !n.is_empty() && n != address.to_string()), "{name:?}");
+                found.push(address);
+            }
             Event::Progress { done, total } => {
                 assert!(done > 0 && done <= total, "{done} of {total}");
                 furthest = furthest.max((done, total));

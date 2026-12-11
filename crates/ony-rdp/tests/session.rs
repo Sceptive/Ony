@@ -637,3 +637,32 @@ fn a_server_that_never_answers_can_still_be_closed() {
     drop(s);
     assert!(dropped.elapsed() < Duration::from_millis(500));
 }
+
+/// The certificate probe: the name a server puts on its certificate, read without logging
+/// on. The test server makes itself a self-signed certificate for "localhost" when the test
+/// run starts, so that name comes off the live handshake, not out of a fixture.
+#[test]
+fn the_certificate_says_what_the_computer_is_called() {
+    let _g = serial();
+    let server = Server::modern();
+    let name = ony_rdp::probe::certificate_name("127.0.0.1", server.port(), Duration::from_secs(20));
+    assert_eq!(name.as_deref(), Some("localhost"));
+    // Refused as soon as it was read, so the session never reached an account: the server
+    // was asked for no logon at all.
+    let mut logon: ts::RDPTestLogon = unsafe { std::mem::zeroed() };
+    assert!(!unsafe { ts::rdptest_logon(server.0, &mut logon) }, "a logon was sent to get a certificate");
+}
+
+/// Nothing listening, or something that is not an RDP server: no name, and no waiting
+/// around for one.
+#[test]
+fn a_port_with_no_rdp_server_on_it_has_no_certificate() {
+    let _g = serial();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let port = listener.local_addr().unwrap().port();
+    // A listener that answers the connection and then says nothing at all.
+    let name = ony_rdp::probe::certificate_name("127.0.0.1", port, Duration::from_secs(3));
+    assert_eq!(name, None);
+    drop(listener);
+    assert_eq!(ony_rdp::probe::certificate_name("127.0.0.1", port, Duration::from_secs(3)), None);
+}
