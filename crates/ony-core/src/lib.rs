@@ -13,6 +13,7 @@ pub mod master_password;
 pub mod model;
 pub mod parser;
 pub mod quick_connect;
+mod schema;
 pub mod secrets;
 pub mod serializer;
 
