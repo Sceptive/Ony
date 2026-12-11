@@ -93,9 +93,17 @@ Versions are pinned: Rust in `rust-toolchain.toml` (1.100.1, the release Zed bui
 | `objc2-web-kit` | 0.3 | the HTTP/HTTPS tab on macOS: WKWebView |
 
 The system prerequisites are in [build/deps.env](build/deps.env): full Xcode with its Metal
-toolchain on macOS; MSVC and the WebView2 Runtime on Windows; the X11, Wayland, Vulkan and
-WebKitGTK development packages on Linux. `scripts/install-deps.sh --check` reports what is
-missing, and `scripts/build.sh --install-deps` installs the Linux packages (apt or dnf, with sudo).
+toolchain on macOS; MSVC and the WebView2 Runtime on Windows; on Linux what GPUI links
+(xkbcommon, Wayland, X11/xcb, the Vulkan loader, fontconfig, freetype), with the WebKitGTK
+packages listed separately for the HTTP/HTTPS tab that is still to come.
+`scripts/install-deps.sh --check` reports what is missing, and `scripts/build.sh
+--install-deps` installs the Linux packages (apt, dnf, pacman or zypper, with sudo). A
+missing prerequisite stops the build; `ONY_SKIP_DEPS_CHECK=1` builds anyway.
+
+To run Ony on Linux, two things the package lists cannot name for every machine: a Vulkan
+driver for the card (GPUI draws through Vulkan) and an XDG desktop portal with a backend for
+the desktop (the Open and Save dialogs are the portal's file chooser). `install-deps.sh`
+says whether it finds them.
 
 The fuzz test (`tests/mutation.rs`) uses a fixed seed. `ONY_FUZZ_SEED=random` tries a new
 one and `ONY_FUZZ_ROUNDS` sets the number of inputs; a failure prints the seed and the input.

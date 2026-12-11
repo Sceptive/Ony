@@ -7,7 +7,9 @@
 #   scripts/build.sh [options]
 #
 #   --install-deps       first install the missing system prerequisites in build/deps.env
-#                        (scripts/install-deps.sh; on Linux with apt or dnf and sudo)
+#                        (scripts/install-deps.sh; on Linux with apt, dnf, pacman or zypper
+#                        and sudo). Without it, a missing prerequisite stops the build,
+#                        unless ONY_SKIP_DEPS_CHECK=1.
 #   --debug              debug build (default: release)
 #   --test               also run fmt check, clippy and the test suites
 #   --compat <mrngprobe> also run scripts/compat-check.sh against mRemoteNXT's mrngprobe
@@ -36,7 +38,7 @@ clean=0
 install_deps=0
 package=0
 
-usage() { sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -84,11 +86,16 @@ fi
 if [ "$install_deps" = 1 ]; then
     step "Installing prerequisites"
     scripts/install-deps.sh
+elif [ -n "${ONY_SKIP_DEPS_CHECK:-}" ]; then
+    step "Prerequisites"
+    echo "(skipped: ONY_SKIP_DEPS_CHECK is set)"
 else
     step "Prerequisites"
-    # Nothing built yet uses GPUI or wry, so a missing prerequisite is reported, not fatal.
-    # The app crate will make this an error.
-    scripts/install-deps.sh --check || echo "(not needed by what is built so far)"
+    # The app is built with GPUI now, so a missing prerequisite is a failed build later.
+    # install-deps.sh only reports what is not needed yet (the web view's packages, and the
+    # run-time Vulkan driver and desktop portal), so a non-zero exit stops the build here.
+    scripts/install-deps.sh --check \
+        || die "missing prerequisites (above); run scripts/build.sh --install-deps, or set ONY_SKIP_DEPS_CHECK=1 to build anyway"
 fi
 
 cargo_flags=()

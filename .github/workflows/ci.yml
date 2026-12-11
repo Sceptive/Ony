@@ -21,9 +21,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup component add rustfmt clippy
-      # FreeRDP and OpenSSL for the RDP engine, from Homebrew (build/deps.env).
-      - if: runner.os == 'macOS'
+      # build/deps.env: FreeRDP and OpenSSL for the RDP engine from Homebrew on macOS, and
+      # what GPUI links (xkbcommon, Wayland, X11/xcb, Vulkan, fontconfig, freetype) with apt
+      # on Linux. Windows' prerequisites are in the runner image, and build.sh checks them.
+      - if: runner.os != 'Windows'
         run: scripts/install-deps.sh
+        shell: bash
       - run: scripts/build.sh --test
         shell: bash
 
