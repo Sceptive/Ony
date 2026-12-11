@@ -1,0 +1,10 @@
+[package]
+name = "ony-scan"
+description = "Ony's network scan: the address ranges Quick Connect takes, and the TCP connects that find what answers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Nothing but std: a connect scan is a thread and a socket.
+[dependencies]

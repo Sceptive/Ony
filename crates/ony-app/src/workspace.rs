@@ -27,9 +27,10 @@ use gpui_kit::component::tree::{TreeEvent, TreeState};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ony_core::model::{make_connection, make_container};
+use ony_core::model::{default_port, make_connection, make_container};
 use ony_core::quick_connect::{self, Address, HistoryEntry, HISTORY_LIMIT, PROTOCOLS};
 use ony_core::{ConfCons, Document, NodeId};
+use ony_scan::{Event as ScanEvent, Range, Scan, TooWide};
 use ony_ssh::askpass::classify;
 use ony_ssh::Prompt;
 
@@ -105,6 +106,21 @@ pub(crate) struct Pending {
     pub tab: u64,
 }
 
+/// A scan under way, from Quick Connect. Dropping it cancels the scan, so letting go of
+/// this is all that stopping takes.
+struct Scanning {
+    scan: Scan,
+    /// The protocol the connections are made with, and the port that was tried.
+    protocol: String,
+    port: u16,
+    found: u32,
+    done: u32,
+    total: u32,
+    /// The folder the connections go in, made when the first address answers.
+    folder: Option<NodeId>,
+    _events: Task<()>,
+}
+
 pub struct Workspace {
     pub(crate) path: Option<PathBuf>,
     pub(crate) doc: Option<Document>,
@@ -166,6 +182,8 @@ pub struct Workspace {
     quick_history: Vec<HistoryEntry>,
     /// Holds Quick Connect's connections, which are in no file.
     quick_doc: Option<Document>,
+    /// A network typed into Quick Connect, being scanned for the protocol's port.
+    scan: Option<Scanning>,
 
     title_shown: String,
     _subscriptions: Vec<Subscription>,
@@ -316,6 +334,7 @@ impl Workspace {
             shown_password: created,
             to_create,
             quick_field,
+            scan: None,
             quick_protocol,
             quick_auth,
             quick_identity,
@@ -855,8 +874,13 @@ impl Workspace {
     // MARK: Quick Connect
 
     /// Return: connect, with the protocol the address, the history or the button decides on.
+    /// A network or a range of addresses is scanned instead; see [`Self::scan_now`].
     fn quick_connect_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.quick_field.read(cx).value().to_string();
+        if let Some(range) = Range::parse(&text) {
+            self.scan_now(range, &text, window, cx);
+            return;
+        }
         let Some(protocol) = quick_connect::protocol_to_connect(&text, &self.quick_history, &self.quick_protocol)
         else {
             return;
@@ -893,6 +917,132 @@ impl Workspace {
     pub fn quick_connect_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.quick_field.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
         self.quick_connect_now(window, cx);
+    }
+
+    /// A network typed into Quick Connect: every address is tried on one port, and what
+    /// answers becomes a connection in a folder of the open file.
+    ///
+    /// The port is the one typed after the range, or the standard port of the protocol
+    /// beside the field -- 3389 for RDP, 22 for SSH, and so on. Return while a scan runs
+    /// stops it, so the same key both starts and stops.
+    fn scan_now(&mut self, range: Result<Range, TooWide>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scan.take().is_some() {
+            // Dropping the scan cancels it; the folder keeps what was found by then.
+            return;
+        }
+        let range = match range {
+            Ok(range) => range,
+            Err(TooWide::Addresses(count)) => {
+                let most = ony_scan::MOST_ADDRESSES;
+                dialogs::ask(
+                    window,
+                    cx,
+                    t("Ony.Scan.TooWide.Title"),
+                    tf("Ony.Scan.TooWide.Body", &[&count.to_string(), &most.to_string()]),
+                    vec![Choice::new(t("Gateway.OK"), Style::Primary, |_, _| {})],
+                );
+                return;
+            }
+        };
+        if self.doc.is_none() {
+            // The connections a scan makes go into the open file; there is none to put
+            // them in.
+            dialogs::ask(
+                window,
+                cx,
+                t("Ony.Scan.NoFile.Title"),
+                t("Ony.Scan.NoFile.Body"),
+                vec![Choice::new(t("Gateway.OK"), Style::Primary, |_, _| {})],
+            );
+            return;
+        }
+        let protocol = self.quick_protocol.clone();
+        // A port typed after the range wins over the protocol's own. Read through
+        // ony_scan, because Address::parse drops everything from the "/" of a network on.
+        let port =
+            ony_scan::split_port(text).1.or_else(|| u16::try_from(default_port(&protocol)).ok().filter(|p| *p != 0));
+        let Some(port) = port else { return };
+        let (tx, mut rx) = mpsc::unbounded::<ScanEvent>();
+        let scan = Scan::start(range, port, move |event| {
+            let _ = tx.unbounded_send(event);
+        });
+        let events = cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = rx.next().await {
+                if this.update_in(cx, |w, window, cx| w.scan_said(event, window, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.scan = Some(Scanning {
+            scan,
+            protocol,
+            port,
+            found: 0,
+            done: 0,
+            total: range.count(),
+            folder: None,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// What the scan has to say: an address that answered becomes a connection at once, so
+    /// a long scan is of use before it ends.
+    fn scan_said(&mut self, event: ScanEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scanning) = &mut self.scan else { return };
+        match event {
+            ScanEvent::Progress { done, total } => {
+                // The workers report as they count, so two can arrive the other way round.
+                scanning.done = scanning.done.max(done);
+                scanning.total = total;
+            }
+            ScanEvent::Found(address) => {
+                let (protocol, port) = (scanning.protocol.clone(), scanning.port);
+                let name = address.to_string();
+                let folder = scanning.folder;
+                let title = format!("{} ({})", scanning.scan.range(), protocol);
+                let standard = default_port(&protocol);
+                let mut made = make_connection(&name, &protocol, &name);
+                if i64::from(port) != standard {
+                    made.set_attr("Port", port.to_string());
+                }
+                let mut placed = None;
+                self.change(
+                    |cons| {
+                        let folder = folder.unwrap_or_else(|| {
+                            let f = cons.insert(make_container(&title));
+                            cons.place(f, None, None);
+                            placed = Some(f);
+                            f
+                        });
+                        let node = cons.insert(made);
+                        cons.place(node, Some(folder), None);
+                    },
+                    cx,
+                );
+                if let Some(scanning) = &mut self.scan {
+                    scanning.folder = scanning.folder.or(placed);
+                    scanning.found += 1;
+                }
+            }
+            ScanEvent::Ended { cancelled } => {
+                let Some(scanning) = self.scan.take() else { return };
+                cx.notify();
+                if scanning.found == 0 && !cancelled {
+                    dialogs::ask(
+                        window,
+                        cx,
+                        t("Ony.Scan.NoneFound.Title"),
+                        tf(
+                            "Ony.Scan.NoneFound.Body",
+                            &[&scanning.scan.range().to_string(), &scanning.port.to_string()],
+                        ),
+                        vec![Choice::new(t("Gateway.OK"), Style::Primary, |_, _| {})],
+                    );
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Choosing a protocol beside the field connects nothing: it sets the protocol and
@@ -1464,6 +1614,34 @@ impl Workspace {
                     )
                     // mRemoteNG's Quick Connect: a host, connected to without saving it, and the
                     // protocol with its picture.
+                    .children(self.scan.as_ref().map(|scanning| {
+                        // A scan under way, beside the field it was typed into: what it is
+                        // doing, and the way to stop it.
+                        group("tb-scan").pl_2().gap_1().child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tf(
+                                    "Ony.Scan.Running",
+                                    &[
+                                        &scanning.scan.range().to_string(),
+                                        &scanning.protocol,
+                                        &scanning.port.to_string(),
+                                        &scanning.done.to_string(),
+                                        &scanning.total.to_string(),
+                                        &scanning.found.to_string(),
+                                    ],
+                                )))
+                                .child(Button::new("scan-stop").ghost().xsmall().label(t("Ony.Scan.Stop")).on_click(
+                                    cx.listener(|w, _, _, cx| {
+                                        // Dropping it cancels the scan; what it found stays.
+                                        w.scan = None;
+                                        cx.notify();
+                                    }),
+                                )),
+                        )
+                    }))
                     .child(
                         group("tb-quick")
                             .pl_2()

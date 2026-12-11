@@ -83,6 +83,15 @@
 "Ony.Settings.CopyOnSelect" = "Copy selected text at once";
 "Ony.Settings.CloseTabOnDisconnect" = "Close the tab when the connection ends";
 "Ony.Settings.CtrlShiftWClosesTab" = "Ctrl+Shift+W closes the tab";
+/* Quick Connect: a network typed in instead of a host is scanned for the protocol's port */
+"Ony.Scan.Running" = "Scanning %@ for %@ on port %@: %@ of %@, %@ found";
+"Ony.Scan.Stop" = "Stop";
+"Ony.Scan.TooWide.Title" = "That is a lot of addresses";
+"Ony.Scan.TooWide.Body" = "%@ addresses is more than Ony scans at once (%@). Type a smaller network, such as a /24, or a range of addresses like 10.0.0.5-40.";
+"Ony.Scan.NoFile.Title" = "No file is open";
+"Ony.Scan.NoFile.Body" = "The connections a scan finds go into the open connection file, and there is none open. Open or create one, then scan.";
+"Ony.Scan.NoneFound.Title" = "Nothing answered";
+"Ony.Scan.NoneFound.Body" = "No address in %@ answered on port %@. Nothing was added.";
 "Ony.Settings.KeepRemoteAwake" = "Keep remote desktops awake";
 "Ony.Editor.Field.KeepAwake" = "Keep the desktop awake";
 "Ony.Editor.KeepAwake.FromSettings" = "From Settings";

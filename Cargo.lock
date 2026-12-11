@@ -5354,6 +5354,7 @@ dependencies = [
  "ony-i18n",
  "ony-platform",
  "ony-rdp",
+ "ony-scan",
  "ony-ssh",
  "ony-term",
  "ony-update",
@@ -5422,6 +5423,10 @@ dependencies = [
  "sha2 0.10.9",
  "x509-cert",
 ]
+
+[[package]]
+name = "ony-scan"
+version = "0.1.0-dev"
 
 [[package]]
 name = "ony-ssh"

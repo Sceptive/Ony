@@ -17,6 +17,7 @@ ony-core.workspace = true
 ony-i18n.workspace = true
 ony-update.workspace = true
 ony-platform.workspace = true
+ony-scan.workspace = true
 ony-ssh.workspace = true
 ony-term.workspace = true
 ony-rdp.workspace = true

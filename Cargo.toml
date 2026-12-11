@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ony-app", "crates/ony-core", "crates/ony-engines-sys", "crates/ony-rdp", "crates/ony-i18n", "crates/ony-platform", "crates/ony-ssh", "crates/ony-term", "crates/ony-update", "crates/ony-web", "crates/onyprobe"]
+members = ["crates/ony-app", "crates/ony-core", "crates/ony-engines-sys", "crates/ony-rdp", "crates/ony-i18n", "crates/ony-platform", "crates/ony-scan", "crates/ony-ssh", "crates/ony-term", "crates/ony-update", "crates/ony-web", "crates/onyprobe"]
 
 [workspace.package]
 version = "0.1.0-dev"
@@ -15,6 +15,7 @@ ony-rdp = { path = "crates/ony-rdp" }
 ony-i18n = { path = "crates/ony-i18n" }
 ony-update = { path = "crates/ony-update" }
 ony-platform = { path = "crates/ony-platform" }
+ony-scan = { path = "crates/ony-scan" }
 ony-ssh = { path = "crates/ony-ssh" }
 ony-term = { path = "crates/ony-term" }
 ony-web = { path = "crates/ony-web" }
