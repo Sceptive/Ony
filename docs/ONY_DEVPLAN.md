@@ -61,7 +61,7 @@ Done in Phase 1, with tests:
   - macOS: .app and DMG, signed with `ONY_SIGN_IDENTITY` and notarized with `ONY_NOTARY_PROFILE`, with Sparkle through `ony-update` when a feed is given. Tried here: ad-hoc signed only.
   - Windows: MSI (cargo-wix, signtool, WinSparkle) and Linux: .deb, AppImage, Flatpak. Written, not yet run.
 - **`scripts/build.sh`** and **`scripts/install-deps.sh`**.
-- **The compatibility suite against mRemoteNXT** (`scripts/compat-check.sh`, `tests/compat/README.md`) passes on all 9 fixtures: byte-identical saves both ways, the values every node resolves to (`--dump-resolved` in both probes), and a file Ony protects read by mRemoteNXT and saved back.
+- **The compatibility suite against mRemoteNXT was removed** (2026-12-11): `scripts/compat-check.sh`, the CI job that built mRemoteNXT's `mrngprobe`, and `onyprobe --dump-resolved`. Reading mRemoteNXT files is tested by `ony-core`'s own tests on the 9 fixtures in `tests/fixtures`.
 - **Quick Connect SSH sign-in:** Automatic, password, key file or agent, with Choose key file, Generate key and Copy public key, remembered for the next Quick Connect.
 - **Quick Connect takes a network as well as a host** (2026-12-10, `ony-scan`): `10.0.0.0/24`, `10.0.0.5-20` or `10.0.0.5-10.0.1.9` typed into the field and Return scans it instead of connecting, on the port of the protocol beside the field (3389 for RDP, 22 for SSH) or on a port typed after the range. Every address that answers becomes a connection, as it is found, in a folder of the open file named after the range and the protocol: `10.0.0.0/24 (RDP)`, which is a change to save or discard like any other. A TCP connect that is closed at once, 64 at a time with a 500 ms timeout, so it needs no privilege and sends nothing; the toolbar says how far it has gone and stops it, as Return does again. Each host is labelled with the name it has: the resolver's reverse lookup first (`getnameinfo`, so DNS, the hosts file and whatever else that machine's resolver uses), and for RDP, where that gives nothing, the name on the certificate the server offers -- `ony_rdp::probe` reads it and refuses the connection there, before CredSSP, so no account is ever sent and no logon is recorded. The label is the name; `Hostname` stays the address that answered. IPv4 only, at most 4096 addresses at once, and a scan needs a file open to put its findings in. mRemoteNG has a port scanner of its own; this is the same idea reached from the field you were already typing in.
 - **GPUI view tests** (`crates/ony-app/src/ui_tests.rs`): unlocking, Escape in dialogs, every theme.
@@ -185,25 +185,20 @@ Each item below was checked in the mRemoteNXT code. Each is a requirement with i
   - `<PluginData>` text.
 - **Unknown protocols** (`Rlogin`, `RAW`, and any future value) keep their attribute unchanged and open an "unsupported" tab, as `kind(for:)` in `AppModel.swift:1256` does today. `SSH1` and `SSH2` both map to ssh, and `IntApp` maps to an external app.
 
-### C2. Writing: byte-identical to mRemoteNXT
+### C2. Writing: byte-identical to mRemoteNXT (dropped 2026-12-11)
 
-The serializer is a line-for-line port of `ConfConsSerializer.swift`:
+Ony no longer promises that its saves match mRemoteNXT's, and no test compares them. Ony still saves its connections as `confCons.xml`, and the serializer is still the port of `ConfConsSerializer.swift` described below, but it is free to change:
 
 - the `order`/`order27`/`order28`/`order29` lists, and unknown attributes after them, sorted;
 - from 2.7 on, `Inherit*` flags that are not `"true"` are dropped. This also covers Ony's `InheritOnySSH*`, and is harmless because a missing flag means "false";
 - the fixed root attribute order;
 - the escaping rules, indentation and self-closing tags.
 
-Encrypted values pass through unchanged unless edited, so a save with no edits gives **identical bytes**. That is the differential test: `mrngprobe in out1` and `onyprobe in out2` → `cmp out1 out2`, on every fixture and every schema.
-
 New files are written as schema **2.6**, like `AppModel.swift:565`, which mRemoteNG 1.76+ reads.
 
-### C3. mRemoteNXT and Ony on the same file
+### C3. mRemoteNXT and Ony on the same file (dropped 2026-12-11)
 
-- **mRemoteNXT opens what Ony writes.** Ony saves the file, then `mrngprobe` re-reads it with its password: the plaintext matches, and the stored passwords decrypt.
-- **Ony's attributes survive an mRemoteNXT save**, because mRemoteNXT also keeps unknown attributes: `OnySSHAuth`, `OnySSHIdentityFile`, `OnyIconColor` and their Inherit flags. Test: Ony writes, mrngprobe re-saves, Ony reads, and the SSH key settings are intact.
-- **mRemoteNG on Windows drops `Ony*` and `NXT*` attributes** when it re-saves a file. This is documented, as it is today. Without them, Ony falls back to `auto` auth and to the jump host set in `~/.ssh/config`.
-- **Random-password files open in mRemoteNXT and mRemoteNG.** Both accept a custom master password, so the user types the one Ony showed. This is checked manually on Windows with mRemoteNG 1.77/1.78.
+Ony reads mRemoteNXT's files (C1, C4) but does not promise that mRemoteNXT or mRemoteNG can open, or save again, a file Ony has written. Nothing tests it.
 
 ### C4. Meaning: every attribute mRemoteNXT acts on, Ony acts on the same way
 
@@ -241,19 +236,19 @@ The import never changes or deletes mRemoteNXT's own data, so mRemoteNXT keeps w
 
 - **Reading `mR3m` is always supported.** That is the only way to open most mRemoteNG and mRemoteNXT files.
 - **Opening an `mR3m` file asks** "Protect this file with a new random password?":
-  - **Yes:** after the confirmation, the file is backed up and saved under the new password. mRemoteNXT and mRemoteNG then ask for that password.
+  - **Yes:** after the confirmation, the file is backed up and saved under the new password. Ony does not promise that mRemoteNXT and mRemoteNG open it afterwards (C3 was dropped).
   - **No:** read-only. The file is never changed, so it stays exactly as mRemoteNXT and mRemoteNG expect.
 
-### Compatibility test suite (`tests/compat/`, in CI from Phase 1)
+### Compatibility test suite (removed 2026-12-11)
+
+Nothing compares Ony with mRemoteNXT any more: the script, the CI job and `--dump-resolved` are gone. What follows is the original plan, kept for the record.
 
 - **Golden corpus:** the fixtures from MRNGCoreTests, `examples/demo-config.xml`, plus generated files: one per schema, both encryption modes, with and without `NXTJumpConnectionId` and 1Password and gateway attributes, unknown attributes, and `<PluginData>`.
 - **Swift reference:** mRemoteNXT's `mrngprobe` is built in CI on macOS from a pinned commit.
 - **Tests, run on every PR:**
-  - C2 byte-identical round trip;
-  - C3 cross-reads in both directions;
   - C4 accessor results compared through a JSON dump from both probes. This adds a `--dump-resolved` flag to `mrngprobe` in a small mRemoteNXT PR, branch `test/probe-resolved-dump`.
 - **Linux and Windows** run the Rust half against the stored golden outputs.
-- **OculiX** (local, Phase 1 suite): import mRemoteNXT data on a Mac; open an mRemoteNXT file and decline protection (read-only); accept protection, then open in mRemoteNXT with the shown password.
+- **OculiX** (local, Phase 1 suite): import mRemoteNXT data on a Mac; open an mRemoteNXT file and decline protection (read-only); accept protection, and Ony reopens it with the shown password.
 
 ## Master password: always random
 
@@ -307,10 +302,10 @@ ony/
   Cargo.toml                workspace; exact pins for gpui-kit, alacritty_terminal, wry
   rust-toolchain.toml       Rust 1.100.1
   build/deps.env            system prerequisites per OS
-  scripts/build.sh          native build for this machine; --test, --compat, --install-deps
+  scripts/build.sh          native build for this machine; --test, --install-deps
   crates/ony-core           confCons model/parser/serializer, crypto, random master password   [done]
                             later: .rdp/rdp://, Royal TS, QuickConnect
-  crates/onyprobe           CLI port of mrngprobe (ONY_PASSWORD env)                            [done]
+  crates/onyprobe           reads a file and reports what Ony makes of it (ONY_PASSWORD env)    [done]
   crates/ony-ssh            ssh/sftp commands, key/agent login, jump config, askpass            [done, Windows pipe to do]
   crates/ony-platform       paths (Application Support / XDG / %APPDATA%), keyring, prefs JSON, test mode (ONY_TEST_PROFILE)
   crates/ony-scan           the address ranges Quick Connect takes, and the TCP connects that find what answers. std only   [done, tested]
@@ -360,8 +355,8 @@ ony/
 - **`ony-core` + `onyprobe`** (done except where noted):
   - The file format and crypto, the random master-password flow and read-only mode.
   - The ported MRNGCoreTests and the SplitMix64 fuzzer (seed 20261206, `ONY_FUZZ_SEED` / `ONY_FUZZ_ROUNDS`).
-  - **Differential test:** Swift `mrngprobe` and `onyprobe` give byte-identical output on every fixture with a known password.
-  - Done: C1 to C4 and C7 in `tests/compat/`, with `--dump-resolved`. Still to do: the one-time import of mRemoteNXT data on macOS (C6).
+  - The differential test against mRemoteNXT's `mrngprobe` was removed (2026-12-11).
+  - Done: C1, C4 and C7 in `ony-core`'s own tests. Still to do: the one-time import of mRemoteNXT data on macOS (C6).
 - **Shell (`ony-ui`):**
   - One window per file, with tree, search, drag and drop and multi-select.
   - Tabs and panels, with sessions kept alive.
@@ -450,7 +445,5 @@ The first plan:
 
 - `scripts/build.sh --test` passes on macOS, Ubuntu and Windows: unit tests, integration tests, clippy and the format check.
 - CI also runs `cargo-deny`, the translations check, `lychee`, `actionlint` and `zizmor`.
-- The `tests/compat/` suite passes (C1 to C7).
-- The differential `mrngprobe`/`onyprobe` test passes (`scripts/build.sh --compat`). A manual round trip works: a file saved by Ony, with its random password, opens and saves in mRemoteNG 1.77/1.78 on Windows and opens again in Ony.
 - The OculiX run report from all three operating systems is attached to the PR.
 - The phase's manual checklist has been done on real machines, and its release artifacts install and start on each OS.

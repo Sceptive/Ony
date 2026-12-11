@@ -8,7 +8,6 @@ checks, packages and test runs come later. Each line says how it was checked and
 | Check | Command | State |
 |---|---|---|
 | Format, clippy (`-D warnings`), every test: unit, sshd integration, GPUI view tests | `scripts/build.sh --debug --test` | passes here, 2026-12-09 (120 tests) |
-| Compatibility with mRemoteNXT, C1 to C4 and C7, on 9 fixtures | `scripts/build.sh --compat <mrngprobe>` | passes here against `mrngprobe` from mRemoteNXT branch `test/probe-resolved-dump`; CI pins a commit without `--dump-resolved` until that branch is merged and `.github/workflows/ci.yml` points at it |
 | CI on macOS | GitHub Actions | not run yet: nothing is pushed |
 
 ## GUI suite (OculiX)

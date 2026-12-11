@@ -1,6 +1,6 @@
 [package]
 name = "onyprobe"
-description = "Reads a confCons.xml and writes it back, to show what Ony would change by saving it"
+description = "Reads a confCons.xml and reports what Ony makes of it"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,4 +9,3 @@ publish = false
 
 [dependencies]
 ony-core.workspace = true
-sha2 = "0.10"

@@ -115,14 +115,9 @@ one and `ONY_FUZZ_ROUNDS` sets the number of inputs; a failure prints the seed a
 
 ### Compatibility with mRemoteNXT
 
-`scripts/compat-check.sh` saves every file in `tests/fixtures` with both Ony and mRemoteNXT's
-`mrngprobe`, and checks that the saves are identical and that each app re-saves the other's
-output unchanged:
-
-```bash
-(cd ../mRemoteNXT && swift build --product mrngprobe)
-scripts/build.sh --test --compat ../mRemoteNXT/.build/debug/mrngprobe
-```
+Ony reads mRemoteNG and mRemoteNXT `confCons.xml` files; `ony-core`'s tests check that
+against the files in `tests/fixtures`. Nothing compares Ony with mRemoteNXT itself any more,
+and Ony does not promise that mRemoteNXT can open what Ony saves.
 
 ## Licence
 

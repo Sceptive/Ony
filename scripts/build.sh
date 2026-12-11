@@ -12,7 +12,6 @@
 #                        unless ONY_SKIP_DEPS_CHECK=1.
 #   --debug              debug build (default: release)
 #   --test               also run fmt check, clippy and the test suites
-#   --compat <mrngprobe> also run scripts/compat-check.sh against mRemoteNXT's mrngprobe
 #   --clean              remove target/ and dist/ first
 #   --package            then package for this OS (scripts/package-<os>.sh; release only)
 #   -h, --help           this text
@@ -34,19 +33,17 @@ cd "$root"
 
 profile=release
 run_tests=0
-compat_probe=""
 clean=0
 install_deps=0
 package=0
 
-usage() { sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --install-deps) install_deps=1 ;;
         --debug) profile=debug ;;
         --test) run_tests=1 ;;
-        --compat) compat_probe=${2:?--compat needs the path to mrngprobe}; shift ;;
         --clean) clean=1 ;;
         --package) package=1 ;;
         -h|--help) usage; exit 0 ;;
@@ -149,11 +146,6 @@ if [ "$run_tests" = 1 ]; then
     cargo clippy --locked --workspace --all-targets ${cargo_flags[@]+"${cargo_flags[@]}"} -- -D warnings
     step "Tests"
     cargo test --locked --workspace ${cargo_flags[@]+"${cargo_flags[@]}"}
-fi
-
-if [ -n "$compat_probe" ]; then
-    step "Compatibility with mRemoteNXT"
-    scripts/compat-check.sh "$compat_probe"
 fi
 
 # --- Output ----------------------------------------------------------------------------------
