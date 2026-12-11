@@ -5,7 +5,8 @@
 #   - dist/ony_<version>_<arch>.deb    with cargo-deb (cargo install cargo-deb)
 #   - dist/Ony-<version>-<arch>.AppImage  with linuxdeploy (on PATH, or LINUXDEPLOY=<path>)
 #   - the Flatpak with flatpak-builder, when ONY_FLATPAK=1 (packaging/linux/app.ony.Ony.yml)
-# A tool that is missing is reported and its package skipped.
+# A tool that is missing is reported and its package skipped. Builds first when dist/ has no
+# release build of the code as it is now (scripts/ensure-build.sh).
 #
 # Updates come from the package manager, Flatpak, or AppImageUpdate; Ony has no updater here.
 
@@ -20,12 +21,17 @@ step() { printf '\n==> %s\n' "$*"; }
 [ "$(uname -s)" = Linux ] || die "package-linux.sh runs on Linux"
 target=$(rustc -vV | sed -n 's/^host: //p')
 dist="dist/$target"
-[ -x "$dist/ony" ] || die "$dist/ony not found; run scripts/build.sh first"
+# Never a package of older code: builds first unless dist/ holds a release build of the
+# source as it is now (see scripts/ensure-build.sh).
+scripts/ensure-build.sh
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
 
 step ".deb"
 if cargo deb --version >/dev/null 2>&1; then
+    # cargo-deb takes target/release/ony, which `cargo test` (build.sh --test) rebuilds with
+    # the RDP test server in it; the binary checked above goes in its place.
+    install -m755 "$dist/ony" target/release/ony
     cargo deb --no-build -p ony-app --output dist/
 else
     echo "cargo-deb not installed (cargo install cargo-deb): skipped"

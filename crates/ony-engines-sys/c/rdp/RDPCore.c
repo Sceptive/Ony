@@ -66,10 +66,27 @@ static UINT32 deviceScaleFor(int scalePercent) {
     return 100;
 }
 
+// Ony: the folder for the first caller's setup, which pthread_once cannot pass along.
+static char gModulesDir[4096];
+
+static void init_crypto_once(void);
+
 void rdpcore_init_crypto(const char *modules_dir) {
-    static int done = 0;
-    if (done) return;
-    done = 1;
+    // Ony: once, and a second caller waits until it is done. A flag set on the way in let a
+    // second thread return at once and use OpenSSL while the first was still loading the
+    // providers, before the default one was there, and RSA was "unsupported" for it.
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_mutex_lock(&lock);
+    if (!gModulesDir[0] && modules_dir && modules_dir[0]) {
+        snprintf(gModulesDir, sizeof gModulesDir, "%s", modules_dir);
+    }
+    pthread_mutex_unlock(&lock);
+    pthread_once(&once, init_crypto_once);
+}
+
+static void init_crypto_once(void) {
+    const char *modules_dir = gModulesDir;
     // OpenSSL 3 moved MD4 into the "legacy" provider, and OpenSSL 4 keeps it
     // there — a separate loadable module (legacy.dylib) that is neither built
     // into libcrypto nor activated by default. NLA/CredSSP against a
@@ -86,11 +103,15 @@ void rdpcore_init_crypto(const char *modules_dir) {
     // dev builds modules_dir is NULL and OpenSSL keeps its built-in search path.
     // Activating any provider suppresses the implicit default, so load both —
     // TLS still needs SHA-2 etc. from the default provider.
+    // Ony: "default" first. Loaded second, there was a moment between the two when the
+    // implicit default was already gone and the explicit one not there yet, and any other
+    // thread using OpenSSL then found no RSA ("unsupported ... rsaEncryption"): a second
+    // session starting, a scan reading a server's certificate, the tests' RDP server.
     if (modules_dir && modules_dir[0]) {
         OSSL_PROVIDER_set_default_search_path(NULL, modules_dir);
     }
-    OSSL_PROVIDER_load(NULL, "legacy");
     OSSL_PROVIDER_load(NULL, "default");
+    OSSL_PROVIDER_load(NULL, "legacy");
 }
 
 // MARK: - Diagnostic log
@@ -265,21 +286,30 @@ static BOOL mrng_log_message(const wLogMessage *msg) {
     return written >= 0;
 }
 
+// Ony: whether the root logger writes through mrng_log_message; set by swap_appender_once.
+static bool gHasCallback = false;
+
+static void swap_appender_once(void) {
+    wLog *root = WLog_GetRoot();
+    if (!root) return;
+    wLogCallbacks callbacks = { .message = mrng_log_message };
+    gHasCallback = WLog_SetLogAppenderType(root, WLOG_APPENDER_CALLBACK) &&
+                   WLog_ConfigureAppender(WLog_GetLogAppender(root), "callbacks", &callbacks) &&
+                   WLog_OpenAppender(root);
+}
+
 void rdpcore_set_diagnostic_logging(int enabled, const char *dir) {
     wLog *root = WLog_GetRoot();
     if (!root) return;
     // The appender is swapped once, on the first call, which the app makes at launch before
     // any session: WLog_SetLogAppenderType frees the old appender under whichever thread is
     // writing through it at that moment.
-    static bool swapped = false, hasCallback = false;
-    if (!swapped) {
-        swapped = true;
-        wLogCallbacks callbacks = { .message = mrng_log_message };
-        hasCallback = WLog_SetLogAppenderType(root, WLOG_APPENDER_CALLBACK) &&
-                      WLog_ConfigureAppender(WLog_GetLogAppender(root), "callbacks", &callbacks) &&
-                      WLog_OpenAppender(root);
-    }
-    bool on = enabled && dir && dir[0] && hasCallback;
+    // Ony: through pthread_once, so a second first call waits rather than swapping too. A
+    // flag set on the way in let two threads both swap, and the old appender was freed twice
+    // ("pointer being freed was not allocated"), which the tests' parallel windows did.
+    static pthread_once_t swapped = PTHREAD_ONCE_INIT;
+    pthread_once(&swapped, swap_appender_once);
+    bool on = enabled && dir && dir[0] && gHasCallback;
     pthread_mutex_lock(&diagLogLock);
     if (diagLogFile) {
         fclose(diagLogFile);

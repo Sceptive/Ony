@@ -7,8 +7,9 @@
 //! The scan opens a TCP connection to each address and closes it again, which is what any
 //! client does and needs no privilege of any kind. Nothing is sent and nothing is read: a
 //! connection that completes means something is listening, and that is all this says. The
-//! work runs on [`WORKERS`] threads at a time so that a /24 takes seconds rather than
-//! minutes, and [`Scan::cancel`] stops it.
+//! work runs on several threads at a time so that a /24 takes seconds rather than minutes
+//! ([`Pace`] says how many, and how long each address is given), and [`Scan::cancel`] stops
+//! it.
 //!
 //! The ranges are [`Range`]; what a scan says as it goes is [`Event`].
 
@@ -17,19 +18,48 @@ mod range;
 pub use name::reverse;
 pub use range::{split_port, Range, TooWide, MOST_ADDRESSES};
 
-use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// How many connections are tried at once. Enough to be quick on a local network, few
-/// enough that no firewall or switch reads it as a flood.
-pub const WORKERS: usize = 64;
+/// How fast a scan goes: how long each address is given to answer, and how many are tried
+/// at once. Both are settings, because what suits a network depends on what is between it
+/// and this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pace {
+    pub timeout: Duration,
+    pub at_once: usize,
+}
 
-/// How long one address is given to answer. A machine on the same network answers in
-/// milliseconds; one that is not there never answers at all.
-pub const TIMEOUT: Duration = Duration::from_millis(500);
+impl Pace {
+    /// The shortest time an address is given, and the longest.
+    pub const LEAST_TIMEOUT: Duration = Duration::from_millis(100);
+    pub const MOST_TIMEOUT: Duration = Duration::from_secs(30);
+    /// The fewest connections at once, and the most.
+    pub const LEAST_AT_ONCE: usize = 1;
+    pub const MOST_AT_ONCE: usize = 256;
+
+    /// A pace within the limits above, whatever was asked for.
+    pub fn new(timeout: Duration, at_once: usize) -> Pace {
+        Pace {
+            timeout: timeout.clamp(Pace::LEAST_TIMEOUT, Pace::MOST_TIMEOUT),
+            at_once: at_once.clamp(Pace::LEAST_AT_ONCE, Pace::MOST_AT_ONCE),
+        }
+    }
+}
+
+impl Default for Pace {
+    /// Three seconds and 16 at once, from scans of a network behind a VPN: there a machine
+    /// that has been idle often lets the first connection attempt go unanswered while the
+    /// far side looks it up, and answers the system's retry a second later, or the next one
+    /// at two seconds. Half a second found 6 of its 11 RDP servers; three seconds and 16 at
+    /// once found all 11, twice. 64 at once made the VPN drop part of the scan, and a scan
+    /// straight after one of those found nothing at all.
+    fn default() -> Pace {
+        Pace::new(Duration::from_secs(3), 16)
+    }
+}
 
 /// What a scan has to say, in the order it says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,14 +88,14 @@ impl Scan {
     /// Starts scanning `range` on `port`, calling `say` with every [`Event`] from the
     /// threads doing the work, so the caller must send them where they are wanted rather
     /// than touch its own state here.
-    pub fn start(range: Range, port: u16, say: impl Fn(Event) + Send + Sync + 'static) -> Scan {
+    pub fn start(range: Range, port: u16, pace: Pace, say: impl Fn(Event) + Send + Sync + 'static) -> Scan {
         let stop = Arc::new(AtomicBool::new(false));
         let total = range.count();
         let addresses = Arc::new(Mutex::new(range.addresses()));
         let done = Arc::new(AtomicU32::new(0));
         let say = Arc::new(say);
         let running = Arc::new(AtomicU32::new(0));
-        for _ in 0..WORKERS.min(total as usize) {
+        for _ in 0..pace.at_once.min(total as usize) {
             let (stop, addresses, done, say, running) =
                 (stop.clone(), addresses.clone(), done.clone(), say.clone(), running.clone());
             running.fetch_add(1, Ordering::SeqCst);
@@ -76,7 +106,7 @@ impl Scan {
                         break;
                     }
                     let Some(address) = addresses.lock().ok().and_then(|mut it| it.next()) else { break };
-                    if answers(address, port) && !stop.load(Ordering::Relaxed) {
+                    if answers(address, port, pace.timeout) && !stop.load(Ordering::Relaxed) {
                         // The resolver is asked here, on this worker, and only for an
                         // address that answered: a scan makes a handful of lookups, not one
                         // per address, and a slow resolver holds up no other worker.
@@ -118,29 +148,17 @@ impl Drop for Scan {
 /// Whether anything is listening: a connection that completes, or is refused by something
 /// that is there. A refusal says the address is a machine, not that the port is open, so it
 /// does not count; only a connection does.
-fn answers(address: Ipv4Addr, port: u16) -> bool {
-    match TcpStream::connect_timeout(&SocketAddr::from((address, port)), TIMEOUT) {
+fn answers(address: Ipv4Addr, port: u16, timeout: Duration) -> bool {
+    match TcpStream::connect_timeout(&SocketAddr::from((address, port)), timeout) {
         Ok(stream) => {
             // Closed at once: nothing is sent and nothing is read, so no program on the
             // other side sees more than a connection that opened and went away.
             let _ = stream.shutdown(std::net::Shutdown::Both);
             true
         }
-        Err(e) => {
-            debug_assert!(
-                matches!(
-                    e.kind(),
-                    ErrorKind::ConnectionRefused
-                        | ErrorKind::TimedOut
-                        | ErrorKind::HostUnreachable
-                        | ErrorKind::NetworkUnreachable
-                        | ErrorKind::PermissionDenied
-                        | ErrorKind::WouldBlock
-                        | ErrorKind::Other
-                ),
-                "unexpected error from a connect: {e:?}"
-            );
-            false
-        }
+        // Refused, timed out, unreachable, or anything else the system says: no answer.
+        // Every error is one, so no kind of error can stop a worker and leave the scan
+        // without its end.
+        Err(_) => false,
     }
 }

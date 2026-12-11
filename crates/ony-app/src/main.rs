@@ -8,6 +8,7 @@ mod dialogs;
 mod editor;
 mod fonts;
 mod keygen;
+mod look;
 mod master;
 mod prefs;
 mod rdp_view;

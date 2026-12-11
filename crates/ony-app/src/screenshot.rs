@@ -5,9 +5,12 @@
 //! - ONY_SCREENSHOT_OPEN: the names of connections to open first, separated by commas
 //!   ("Shell" for a local shell).
 //! - ONY_SCREENSHOT_SEARCH: typed into the sidebar's search field.
+//! - ONY_SCREENSHOT_SELECT: names of rows to select together, separated by commas, as
+//!   Cmd-clicks would (folders open so the rows show).
 //! - ONY_SCREENSHOT_LANGUAGE: the interface language (a code such as "ro").
 //! - ONY_SCREENSHOT_DIALOG: "change" (master password), "keygen" (with the editor open),
-//!   "protect", or "settings" (renders the settings window instead, on ONY_SCREENSHOT_PAGE).
+//!   "protect", "look" (Icon and colour, for the rows of ONY_SCREENSHOT_SELECT), or
+//!   "settings" (renders the settings window instead, on ONY_SCREENSHOT_PAGE).
 //! - ONY_SCREENSHOT_EDIT: the name of a connection or folder to open the editor on ("+"
 //!   for New connection); ONY_SCREENSHOT_PAGE picks its page (0 to 3).
 //! - ONY_SCREENSHOT_QUICK: typed into Quick Connect, then Return.
@@ -37,6 +40,7 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
     let quick = std::env::var("ONY_SCREENSHOT_QUICK").ok();
     let page = std::env::var("ONY_SCREENSHOT_PAGE").ok().and_then(|p| p.parse::<usize>().ok());
     let search = std::env::var("ONY_SCREENSHOT_SEARCH").ok();
+    let select = std::env::var("ONY_SCREENSHOT_SELECT").ok();
     let dialog = std::env::var("ONY_SCREENSHOT_DIALOG").ok();
     if let Ok(language) = std::env::var("ONY_SCREENSHOT_LANGUAGE") {
         ony_i18n::set_language(&language);
@@ -84,6 +88,17 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                 cx.background_executor().timer(Duration::from_millis(300)).await;
                 window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.simulate_ask(&prompt, window, cx)))?;
             }
+            if let Some(names) = select {
+                view.update(cx, |w, cx| {
+                    w.set_all_expanded(true, cx);
+                    let nodes: Vec<_> = names.split(',').filter_map(|n| w.find_named(n.trim())).collect();
+                    if let Some(first) = nodes.first() {
+                        w.select(*first, cx);
+                    }
+                    w.marked = nodes;
+                    cx.notify();
+                });
+            }
             if let Some(text) = search {
                 window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.set_search(&text, window, cx)))?;
             }
@@ -107,6 +122,12 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                 }
                 Some("protect") => {
                     window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_protect(window, cx)))?;
+                }
+                Some("look") => {
+                    window.update(cx, |_, window, cx| {
+                        let nodes = view.read(cx).marked.clone();
+                        crate::look::open(view.downgrade(), nodes, window, cx);
+                    })?;
                 }
                 Some("keygen") => {
                     window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.editor_keygen(window, cx)))?;

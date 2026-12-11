@@ -8,13 +8,13 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
-use ony_scan::{Event, Range, Scan};
+use ony_scan::{Event, Pace, Range, Scan};
 
 /// Scans `text` on `port` and gathers what the scan says, up to `seconds`.
 fn run(text: &str, port: u16, seconds: u64) -> (Vec<Ipv4Addr>, bool, Scan) {
     let range = Range::parse(text).expect("a range").expect("not too wide");
     let (tx, rx) = channel();
-    let scan = Scan::start(range, port, move |event| {
+    let scan = Scan::start(range, port, Pace::default(), move |event| {
         let _ = tx.send(event);
     });
     let (found, cancelled) = gather(&rx, seconds);
@@ -84,7 +84,7 @@ fn a_cancelled_scan_ends_and_says_it_was_cancelled() {
     // A whole /24 of loopback on a port nothing is on: long enough to cancel in the middle.
     let range = Range::parse("127.0.0.0/24").expect("a range").expect("not too wide");
     let (tx, rx) = channel();
-    let scan = Scan::start(range, 1, move |event| {
+    let scan = Scan::start(range, 1, Pace::default(), move |event| {
         let _ = tx.send(event);
     });
     scan.cancel();
@@ -96,9 +96,33 @@ fn a_cancelled_scan_ends_and_says_it_was_cancelled() {
 fn dropping_the_scan_cancels_it() {
     let range = Range::parse("127.0.0.0/24").expect("a range").expect("not too wide");
     let (tx, rx) = channel();
-    drop(Scan::start(range, 1, move |event| {
+    drop(Scan::start(range, 1, Pace::default(), move |event| {
         let _ = tx.send(event);
     }));
     let (_found, cancelled) = gather(&rx, 30);
     assert!(cancelled, "a dropped scan went on scanning");
+}
+
+#[test]
+fn the_pace_stays_within_its_limits() {
+    let fast = Pace::new(Duration::from_millis(1), 0);
+    assert_eq!((fast.timeout, fast.at_once), (Pace::LEAST_TIMEOUT, Pace::LEAST_AT_ONCE));
+    let slow = Pace::new(Duration::from_secs(3600), 100_000);
+    assert_eq!((slow.timeout, slow.at_once), (Pace::MOST_TIMEOUT, Pace::MOST_AT_ONCE));
+    let d = Pace::default();
+    assert!(d.timeout > Duration::from_millis(2000), "long enough for the second retry, at two seconds");
+}
+
+#[test]
+fn one_at_a_time_still_finds_every_listener() {
+    let a = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = a.local_addr().unwrap().port();
+    let range = Range::parse("127.0.0.1-3").expect("a range").expect("not too wide");
+    let (tx, rx) = channel();
+    let _scan = Scan::start(range, port, Pace::new(Duration::from_millis(300), 1), move |event| {
+        let _ = tx.send(event);
+    });
+    let (found, cancelled) = gather(&rx, 30);
+    assert!(!cancelled);
+    assert!(found.contains(&Ipv4Addr::LOCALHOST), "{found:?}");
 }

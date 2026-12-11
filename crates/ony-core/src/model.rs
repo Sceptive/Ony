@@ -93,6 +93,46 @@ pub fn normalize_color(value: &str) -> Option<String> {
     Some(format!("#{}", full.to_ascii_uppercase()))
 }
 
+/// Ony: how [`ConfCons::sort_folder`] orders a folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortBy {
+    /// A–Z by name, folders and connections mixed, case ignored: the toolbar's Sort, for
+    /// one folder.
+    Name,
+    /// By the address a connection connects to: IPv4 addresses first, in numeric order
+    /// (10.0.0.9 before 10.0.0.10), then IPv6, then host names A–Z, then connections with
+    /// no host. Folders have no address and come last, by name.
+    Address,
+}
+
+/// Ony: which way [`ConfCons::sort_folder`] sorted. Descending is the whole order turned
+/// round: by IP, the highest address first and the folders at the top.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortOrder {
+    Ascending,
+    Descending,
+}
+
+/// Where a row sorts; see [`SortBy`]. The name breaks ties, so equal addresses read A–Z.
+fn sort_key(cons: &ConfCons, n: NodeId, by: SortBy) -> (u8, u128, String, String) {
+    let name = cons.get(n).map(|x| x.name().to_lowercase()).unwrap_or_default();
+    if by == SortBy::Name {
+        return (0, 0, String::new(), name);
+    }
+    if cons.get(n).is_some_and(|x| x.is_container) {
+        return (4, 0, String::new(), name);
+    }
+    let host = cons.hostname(n);
+    // An address may be written in brackets, as IPv6 is in a URL.
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(a)) => (0, u128::from(u32::from(a)), String::new(), name),
+        Ok(std::net::IpAddr::V6(a)) => (1, u128::from(a), String::new(), name),
+        Err(_) if !host.is_empty() => (2, 0, host.to_lowercase(), name),
+        Err(_) => (3, 0, String::new(), name),
+    }
+}
+
 /// A `confCons.xml` document: the root's encryption settings and the tree of nodes.
 #[derive(Clone, Debug)]
 pub struct ConfCons {
@@ -269,6 +309,45 @@ impl ConfCons {
         let mut roots = std::mem::take(&mut self.roots);
         roots.sort_by_cached_key(|n| key(self, *n));
         self.roots = roots;
+    }
+
+    /// Ony: sorts what is in one folder, and in every folder below it, as [`SortBy`] says.
+    /// The rest of the tree keeps its order.
+    ///
+    /// Ascending, unless all of it is in ascending order already: then descending, so the
+    /// same choice made twice turns the order round, and a third time back again. Returns
+    /// the order it sorted in, or None for a node that is not a folder.
+    pub fn sort_folder(&mut self, folder: NodeId, by: SortBy) -> Option<SortOrder> {
+        if !self.get(folder).is_some_and(|x| x.is_container) {
+            return None;
+        }
+        let mut folders = vec![folder];
+        let mut i = 0;
+        while i < folders.len() {
+            let below: Vec<NodeId> = self
+                .children(folders[i])
+                .iter()
+                .copied()
+                .filter(|n| self.get(*n).is_some_and(|x| x.is_container))
+                .collect();
+            folders.extend(below);
+            i += 1;
+        }
+        let ascending_already = folders.iter().all(|f| {
+            let keys: Vec<_> = self.children(*f).iter().map(|n| sort_key(self, *n, by)).collect();
+            keys.windows(2).all(|pair| pair[0] <= pair[1])
+        });
+        let order = if ascending_already { SortOrder::Descending } else { SortOrder::Ascending };
+        for f in folders {
+            let mut kids = std::mem::take(&mut self.slot_mut(f).children);
+            // Stable, so rows that compare equal keep the order they had.
+            match order {
+                SortOrder::Ascending => kids.sort_by_cached_key(|n| sort_key(self, *n, by)),
+                SortOrder::Descending => kids.sort_by_cached_key(|n| std::cmp::Reverse(sort_key(self, *n, by))),
+            }
+            self.slot_mut(f).children = kids;
+        }
+        Some(order)
     }
 
     // MARK: attributes, with inheritance

@@ -17,7 +17,8 @@
 #   --package            then package for this OS (scripts/package-<os>.sh; release only)
 #   -h, --help           this text
 #
-# Result: dist/<target>/ with the binaries and BUILDINFO (version, commit, toolchain).
+# Result: dist/<target>/ with the binaries and BUILDINFO (version, commit, toolchain, and the
+# source fingerprint the package scripts check, so they never bundle a build of older code).
 # Packaging settings (signing, update feed) are read from the environment by the package scripts.
 #
 # On macOS, ONY_SIGN_IDENTITY (a certificate in the keychain, e.g. "Developer ID Application:
@@ -111,6 +112,10 @@ fi
 
 # --- Build -----------------------------------------------------------------------------------
 
+# What the build is made from, taken before it starts: a file changed while it compiles then
+# fails the package scripts' check (scripts/ensure-build.sh) rather than slipping through.
+source_fingerprint=$(scripts/source-fingerprint.sh)
+
 step "Building the Rust workspace"
 cargo build --locked --workspace ${cargo_flags[@]+"${cargo_flags[@]}"}
 
@@ -176,6 +181,7 @@ dirty=""
     echo "target:    $target"
     echo "profile:   $profile"
     echo "toolchain: $(rustc --version)"
+    echo "source:    $source_fingerprint"
     echo "built:     $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$out/BUILDINFO"
 

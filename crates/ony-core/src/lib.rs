@@ -17,5 +17,5 @@ pub mod secrets;
 pub mod serializer;
 
 pub use document::{Document, Opened, ReadOnlyReason, SaveError};
-pub use model::{ConfCons, Node, NodeId};
+pub use model::{ConfCons, Node, NodeId, SortBy, SortOrder};
 pub use parser::{ConfConsError, PasswordCheck};

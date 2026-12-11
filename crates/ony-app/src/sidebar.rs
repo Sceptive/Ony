@@ -16,7 +16,7 @@ use gpui_kit::component::tree::{tree, TreeItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ony_core::{ConfCons, NodeId};
+use ony_core::{ConfCons, NodeId, SortBy};
 
 use crate::app::{DeleteSelected, EditSelected};
 use crate::prefs::Prefs;
@@ -147,7 +147,7 @@ impl Workspace {
     }
 
     /// The rows the commands act on: those selected together, or the one clicked.
-    fn acting_on(&self, node: NodeId) -> Vec<NodeId> {
+    pub(crate) fn acting_on(&self, node: NodeId) -> Vec<NodeId> {
         if self.marked.contains(&node) && self.marked.len() > 1 {
             // A row inside another selected folder goes with that folder.
             let Some(d) = &self.doc else { return vec![node] };
@@ -314,6 +314,21 @@ impl Workspace {
         self.change(ConfCons::sort_alphabetical, cx);
     }
 
+    /// Sorts one folder, and the folders inside it, from its menu: Sort › By name or By IP.
+    /// Ascending, or descending when it is in ascending order already, so choosing it again
+    /// turns the order round.
+    pub(crate) fn sort_folder(&mut self, folder: NodeId, by: SortBy, cx: &mut Context<Self>) {
+        if !self.editable() {
+            return;
+        }
+        self.change(
+            |cons| {
+                cons.sort_folder(folder, by);
+            },
+            cx,
+        );
+    }
+
     pub(crate) fn set_all_expanded(&mut self, open: bool, cx: &mut Context<Self>) {
         self.expanded = match (&self.doc, open) {
             (Some(d), true) => {
@@ -438,6 +453,7 @@ impl Workspace {
         let show_protocol = Prefs::global(cx).show_protocol();
         let marked: HashSet<NodeId> = self.marked.iter().copied().collect();
         let marked_list = self.marked.clone();
+        let menu_marked = self.marked.clone();
         let info: HashMap<NodeId, RowInfo> = self
             .doc
             .as_ref()
@@ -491,7 +507,7 @@ impl Workspace {
                     }
                 }
             }))
-            .w(px(260.))
+            .w(self.sidebar_width)
             .h_full()
             .flex()
             .flex_col()
@@ -573,14 +589,25 @@ impl Workspace {
                             .id(("row", ix))
                             .flex()
                             .flex_1()
+                            .min_w(px(0.))
                             .items_center()
                             .gap_2()
-                            .child(picture)
-                            .child(item.label.clone())
+                            .child(div().flex_none().child(picture))
+                            // A name too long for the list ends in "…", so the protocol
+                            // beside it stays whole.
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(item.label.clone()),
+                            )
                             .when(show_protocol && row.as_ref().is_some_and(|r| !r.folder), |d| {
                                 d.child(
                                     div()
-                                        .ml_auto()
+                                        .flex_none()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(row.as_ref().map(|r| r.protocol.clone()).unwrap_or_default()),
@@ -598,7 +625,17 @@ impl Workspace {
                                 })
                             });
                         ListItem::new(ix)
-                            .selected(selected || is_marked)
+                            .selected(selected)
+                            // The tree sets `selected` itself after this, from its one
+                            // selected row, so the other rows picked with Cmd or Shift get the
+                            // look of a selected row here, as their own style.
+                            .when(is_marked && !selected, |item| {
+                                if cx.theme().list.active_highlight {
+                                    item.bg(cx.theme().list_active)
+                                } else {
+                                    item.bg(cx.theme().accent).text_color(cx.theme().accent_foreground)
+                                }
+                            })
                             .pl(px(8.) + px(14.) * entry.depth() as f32)
                             .child(content)
                             .on_click(move |event: &ClickEvent, window, cx| {
@@ -621,6 +658,10 @@ impl Workspace {
                         let row = menu_info.get(&node).cloned();
                         let (folder, ssh) = row.map(|r| (r.folder, r.ssh)).unwrap_or_default();
                         let w = menu_this.clone();
+                        // Several rows selected, and this one among them: the menu is what
+                        // can be done to all of them at once -- Move to, Copy to, Delete.
+                        let many = menu_marked.contains(&node) && menu_marked.len() > 1;
+                        let moving: Vec<NodeId> = if many { menu_marked.clone() } else { vec![node] };
                         let item = |label: &str, f: MenuAction| {
                             let w = w.clone();
                             PopupMenuItem::new(label.to_owned()).on_click(move |_, window, cx| {
@@ -632,34 +673,81 @@ impl Workspace {
                                 });
                             })
                         };
-                        menu = menu.item(
-                            item(
-                                t("Context.Edit"),
-                                Box::new(move |ws, window, cx| ws.open_editor(node, false, window, cx)),
-                            )
-                            .disabled(!editable),
-                        );
-                        if !folder {
-                            menu = menu.separator().item(item(
-                                t("Context.Connect"),
-                                Box::new(move |ws, window, cx| ws.open(node, false, window, cx)),
-                            ));
-                            if ssh {
-                                menu = menu.item(item(
-                                    t("Context.SFTP"),
-                                    Box::new(move |ws, window, cx| ws.open(node, true, window, cx)),
+                        if !many {
+                            menu = menu.item(
+                                item(
+                                    t("Context.Edit"),
+                                    Box::new(move |ws, window, cx| ws.open_editor(node, false, window, cx)),
+                                )
+                                .disabled(!editable),
+                            );
+                            if !folder {
+                                menu = menu.separator().item(item(
+                                    t("Context.Connect"),
+                                    Box::new(move |ws, window, cx| ws.open(node, false, window, cx)),
                                 ));
+                                if ssh {
+                                    menu = menu.item(item(
+                                        t("Context.SFTP"),
+                                        Box::new(move |ws, window, cx| ws.open(node, true, window, cx)),
+                                    ));
+                                }
+                                if !tools.is_empty() {
+                                    let tools = tools.clone();
+                                    let w = w.clone();
+                                    menu = menu.submenu(t("Menu.ExternalTools"), window, cx, move |mut m, _, _| {
+                                        for tool in &tools {
+                                            let (w, tool) = (w.clone(), tool.clone());
+                                            m = m.item(PopupMenuItem::new(tool.name.clone()).on_click(
+                                                move |_, window, cx| {
+                                                    let _ = w.update(cx, |ws, cx| {
+                                                        ws.run_tool(&tool, node, None, window, cx)
+                                                    });
+                                                },
+                                            ));
+                                        }
+                                        m
+                                    });
+                                }
                             }
-                            if !tools.is_empty() {
-                                let tools = tools.clone();
+                            menu = menu.separator();
+                            {
                                 let w = w.clone();
-                                menu = menu.submenu(t("Menu.ExternalTools"), window, cx, move |mut m, _, _| {
-                                    for tool in &tools {
-                                        let (w, tool) = (w.clone(), tool.clone());
-                                        m = m.item(PopupMenuItem::new(tool.name.clone()).on_click(
+                                menu = menu.submenu(t("Context.NewConnectionHere"), window, cx, move |mut m, _, _| {
+                                    for ty in NEW_CONNECTION_TYPES {
+                                        let w = w.clone();
+                                        m = m.item(PopupMenuItem::new(ty).disabled(!editable).on_click(
                                             move |_, window, cx| {
-                                                let _ =
-                                                    w.update(cx, |ws, cx| ws.run_tool(&tool, node, None, window, cx));
+                                                let _ = w.update(cx, |ws, cx| {
+                                                    ws.select(node, cx);
+                                                    ws.add_connection(ty, window, cx)
+                                                });
+                                            },
+                                        ));
+                                    }
+                                    m
+                                });
+                            }
+                            menu = menu
+                                .item(
+                                    item(t("Context.NewFolderHere"), Box::new(|ws, _, cx| ws.add_folder(cx)))
+                                        .disabled(!editable),
+                                )
+                                .item(
+                                    item(t("Context.Duplicate"), Box::new(move |ws, _, cx| ws.duplicate(node, cx)))
+                                        .disabled(!editable),
+                                );
+                            if folder {
+                                let w = w.clone();
+                                menu = menu.submenu(t("Ony.Context.Sort"), window, cx, move |mut m, _, _| {
+                                    for (by, label) in [
+                                        (SortBy::Name, t("Ony.Context.SortByName")),
+                                        (SortBy::Address, t("Ony.Context.SortByAddress")),
+                                    ] {
+                                        let w = w.clone();
+                                        m = m.item(PopupMenuItem::new(label).disabled(!editable).on_click(
+                                            move |_, _, cx| {
+                                                let _ = w.update(cx, |ws, cx| ws.sort_folder(node, by, cx));
                                             },
                                         ));
                                     }
@@ -667,35 +755,23 @@ impl Workspace {
                                 });
                             }
                         }
-                        menu = menu.separator();
-                        {
+                        if many {
+                            menu = menu.label(tf("Ony.Sidebar.Selected", &[&moving.len().to_string()]));
+                            // Every row picked, folders and what is in them alike: an icon is
+                            // each row's own, unlike a move, where a row goes with its folder.
+                            let picked = moving.clone();
                             let w = w.clone();
-                            menu = menu.submenu(t("Context.NewConnectionHere"), window, cx, move |mut m, _, _| {
-                                for ty in NEW_CONNECTION_TYPES {
-                                    let w = w.clone();
-                                    m = m.item(PopupMenuItem::new(ty).disabled(!editable).on_click(
-                                        move |_, window, cx| {
-                                            let _ = w.update(cx, |ws, cx| {
-                                                ws.select(node, cx);
-                                                ws.add_connection(ty, window, cx)
-                                            });
-                                        },
-                                    ));
-                                }
-                                m
-                            });
+                            menu = menu
+                                .item(PopupMenuItem::new(t("Ony.Context.SetLook")).disabled(!editable).on_click(
+                                    move |_, window, cx| {
+                                        crate::look::open(w.clone(), picked.clone(), window, cx);
+                                    },
+                                ))
+                                .separator();
                         }
-                        menu = menu
-                            .item(
-                                item(t("Context.NewFolderHere"), Box::new(|ws, _, cx| ws.add_folder(cx)))
-                                    .disabled(!editable),
-                            )
-                            .item(
-                                item(t("Context.Duplicate"), Box::new(move |ws, _, cx| ws.duplicate(node, cx)))
-                                    .disabled(!editable),
-                            );
                         for (copy, label) in [(false, t("Ony.Context.MoveTo")), (true, t("Ony.Context.CopyTo"))] {
                             let folders = folders.clone();
+                            let moving = moving.clone();
                             let w = w.clone();
                             menu = menu.submenu(label, window, cx, move |m, _, _| {
                                 let act = |target: Option<NodeId>| {
@@ -719,7 +795,7 @@ impl Workspace {
                                 for (f, path) in &folders {
                                     m = m.item(
                                         PopupMenuItem::new(path.clone())
-                                            .disabled(!editable || (!copy && *f == node))
+                                            .disabled(!editable || (!copy && moving.contains(f)))
                                             .on_click(act(Some(*f))),
                                     );
                                 }
@@ -728,7 +804,11 @@ impl Workspace {
                         }
                         menu.separator().item(
                             item(
-                                t("Context.Delete"),
+                                &if many {
+                                    tf("Ony.Context.DeleteMany", &[&moving.len().to_string()])
+                                } else {
+                                    t("Context.Delete").to_owned()
+                                },
                                 Box::new(move |ws, window, cx| ws.confirm_delete(node, window, cx)),
                             )
                             .danger()

@@ -86,7 +86,7 @@ fn is_default_icon(value: &str) -> bool {
 }
 
 /// `#RRGGBB`, as `OnyIconColor` stores it; the picker's transparency is not kept.
-fn hex(color: Hsla) -> String {
+pub(crate) fn hex(color: Hsla) -> String {
     let c = Rgba::from(color);
     let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
     format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))

@@ -119,7 +119,14 @@ mod imp {
     const UTF8: u32 = 0x0800_0100;
     const KEYBOARD_ISO: u32 = 1;
 
+    /// Held around every Text Input Sources call. macOS aborts the process when two threads
+    /// are in that API at once ("TIS/TSM API is being called in two threads concurrently").
+    /// The app calls it from its main thread only, but the tests run windows side by side on
+    /// threads of their own, and two RDP tabs starting together brought the run down.
+    static TIS: Mutex<()> = Mutex::new(());
+
     pub fn input_source_id() -> Option<String> {
+        let _one_at_a_time = TIS.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: the Copy call returns an owned reference, released below; the property is
         // borrowed from it (Get rule) and read before the release.
         unsafe {
@@ -136,6 +143,7 @@ mod imp {
     }
 
     pub fn keyboard_is_iso() -> bool {
+        let _one_at_a_time = TIS.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: plain functions with no pointers.
         unsafe { KBGetLayoutType(LMGetKbdType() as i16) == KEYBOARD_ISO }
     }

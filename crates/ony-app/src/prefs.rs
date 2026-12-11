@@ -164,6 +164,23 @@ impl Prefs {
     pub fn copy_on_select(&self) -> bool {
         self.bool("copyOnSelect", false)
     }
+    /// How a Quick Connect scan goes: how long each address is given to answer, and how
+    /// many are tried at once (Settings › General).
+    pub fn scan_pace(&self) -> ony_scan::Pace {
+        let d = ony_scan::Pace::default();
+        let ms = self.number("scanTimeoutMs", d.timeout.as_millis() as f64).max(0.) as u64;
+        let at_once = self.number("scanConnectionsAtOnce", d.at_once as f64).max(0.) as usize;
+        ony_scan::Pace::new(std::time::Duration::from_millis(ms), at_once)
+    }
+
+    /// The width of the connections list beside the tabs, as it was last dragged to.
+    pub fn sidebar_width(&self) -> f32 {
+        self.number("sidebarWidth", f64::from(SIDEBAR_WIDTH)).clamp(f64::from(MIN_SIDEBAR), f64::from(MAX_SIDEBAR))
+            as f32
+    }
+    pub fn set_sidebar_width(&mut self, width: f32) {
+        self.set("sidebarWidth", f64::from(width.round()));
+    }
     pub fn show_protocol(&self) -> bool {
         self.bool("showProtocol", false)
     }
@@ -423,6 +440,11 @@ impl Prefs {
     }
 }
 
+/// The connections list: as wide as it always was until it is dragged, and never so narrow
+/// that a name is only "…" nor so wide that the tabs have no room.
+pub const SIDEBAR_WIDTH: f32 = 260.0;
+pub const MIN_SIDEBAR: f32 = 160.0;
+pub const MAX_SIDEBAR: f32 = 720.0;
 pub const MIN_FONT: f64 = 8.0;
 pub const MAX_FONT: f64 = 36.0;
 
@@ -447,6 +469,21 @@ fn default_tools() -> Vec<ExternalTool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scan_pace_comes_from_settings_within_its_limits() {
+        let mut p = Prefs::load_from(None);
+        assert_eq!(p.scan_pace(), ony_scan::Pace::default(), "nothing set: the defaults");
+        p.set("scanTimeoutMs", 3000);
+        p.set("scanConnectionsAtOnce", 8);
+        let pace = p.scan_pace();
+        assert_eq!((pace.timeout, pace.at_once), (std::time::Duration::from_secs(3), 8));
+        // A value edited by hand past the limits is brought back inside them.
+        p.set("scanTimeoutMs", -5);
+        p.set("scanConnectionsAtOnce", 100_000);
+        let pace = p.scan_pace();
+        assert_eq!((pace.timeout, pace.at_once), (ony_scan::Pace::LEAST_TIMEOUT, ony_scan::Pace::MOST_AT_ONCE));
+    }
 
     #[test]
     fn keeps_unknown_keys_and_reads_mremotenxt_values() {

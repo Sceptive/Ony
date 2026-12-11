@@ -110,6 +110,9 @@ pub(crate) struct Pending {
 /// a TLS handshake to a machine that has already answered once.
 const CERTIFICATE_WAIT: Duration = Duration::from_secs(10);
 
+/// How much room the tabs keep however wide the connections list is dragged.
+const MIN_TABS_WIDTH: f32 = 320.;
+
 /// A scan under way, from Quick Connect. Dropping it cancels the scan, so letting go of
 /// this is all that stopping takes.
 struct Scanning {
@@ -176,7 +179,7 @@ pub struct Workspace {
     /// A new file waiting for its master password; nothing is written yet.
     pub(crate) to_create: bool,
 
-    quick_field: Entity<InputState>,
+    pub(crate) quick_field: Entity<InputState>,
     quick_protocol: String,
     /// How a Quick Connect over SSH signs in, and its key file (see `Prefs`).
     quick_auth: String,
@@ -195,7 +198,15 @@ pub struct Workspace {
     _subscriptions: Vec<Subscription>,
     /// Writes where the window is once it has stopped moving; replaced by each move.
     frame_save: Option<Task<()>>,
+    /// How wide the connections list is: dragged by its edge, and kept for the next window.
+    pub(crate) sidebar_width: Pixels,
+    /// Writes the width once the edge has stopped moving; replaced by each move.
+    sidebar_save: Option<Task<()>>,
 }
+
+/// What is dragged when the connections list's edge is: nothing but the drag itself.
+#[derive(Clone, Copy)]
+pub(crate) struct SidebarEdge;
 
 impl Workspace {
     pub fn new(started: startup::Startup, window: &mut Window, cx: &mut Context<Self>) -> Workspace {
@@ -351,6 +362,8 @@ impl Workspace {
             title_shown: String::new(),
             _subscriptions: subs,
             frame_save: None,
+            sidebar_width: px(Prefs::global(cx).sidebar_width()),
+            sidebar_save: None,
         };
         w.refresh_tree(cx);
         // What needs the window's dialogs waits until the window is up.
@@ -970,7 +983,8 @@ impl Workspace {
             ony_scan::split_port(text).1.or_else(|| u16::try_from(default_port(&protocol)).ok().filter(|p| *p != 0));
         let Some(port) = port else { return };
         let (tx, mut rx) = mpsc::unbounded::<ScanEvent>();
-        let scan = Scan::start(range, port, move |event| {
+        let pace = Prefs::global(cx).scan_pace();
+        let scan = Scan::start(range, port, pace, move |event| {
             let _ = tx.unbounded_send(event);
         });
         let events = cx.spawn_in(window, async move |this, cx| {
@@ -1097,12 +1111,27 @@ impl Workspace {
 
     /// Choosing a protocol beside the field connects nothing: it sets the protocol and
     /// writes its standard port into the field, so the address shows where Return will go.
-    fn quick_choose_protocol(&mut self, protocol: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn quick_choose_protocol(&mut self, protocol: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.quick_protocol = protocol.to_owned();
         let p = protocol.to_owned();
         Prefs::update(cx, |prefs| prefs.set_quick_connect_protocol(&p));
         let text = self.quick_field.read(cx).value().to_string();
-        if let Some(new) = quick_connect::text_choosing(&text, protocol, self.quick_filled_port) {
+        // A network keeps its "/": Address::parse stops at it, so 10.0.0.0/24 used to become
+        // 10.0.0.0:3389 and Return connected to one host instead of scanning. The port is
+        // swapped by the same rule as for a host, read through ony_scan as the scan reads it.
+        if Range::parse(&text).is_some() {
+            let (body, typed) = ony_scan::split_port(&text);
+            let port = match typed {
+                Some(p) if Some(p) != self.quick_filled_port => Some(p),
+                _ => u16::try_from(default_port(protocol)).ok().filter(|p| *p != 0),
+            };
+            self.quick_filled_port = port;
+            let new = match port {
+                Some(port) => format!("{body}:{port}"),
+                None => body.to_owned(),
+            };
+            self.quick_field.update(cx, |s, cx| s.set_value(new, window, cx));
+        } else if let Some(new) = quick_connect::text_choosing(&text, protocol, self.quick_filled_port) {
             self.quick_filled_port = Address::parse(&new).and_then(|a| a.port);
             self.quick_field.update(cx, |s, cx| s.set_value(new, window, cx));
         }
@@ -1168,6 +1197,46 @@ impl Workspace {
         self.quick_history.clear();
         Prefs::update(cx, |p| p.set_quick_connect_history(&[]));
         cx.notify();
+    }
+
+    // MARK: the connections list's width
+
+    /// The connections list made `width` wide, within its limits and leaving the tabs room
+    /// in a window `room` wide; written down once the edge stops moving.
+    pub(crate) fn set_sidebar_width(&mut self, width: Pixels, room: Pixels, cx: &mut Context<Self>) {
+        let most = px(crate::prefs::MAX_SIDEBAR).min(room - px(MIN_TABS_WIDTH)).max(px(crate::prefs::MIN_SIDEBAR));
+        let width = width.clamp(px(crate::prefs::MIN_SIDEBAR), most);
+        if width == self.sidebar_width {
+            return;
+        }
+        self.sidebar_width = width;
+        let stored = f32::from(width);
+        self.sidebar_save = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            cx.update(|cx| Prefs::update_quietly(cx, |p| p.set_sidebar_width(stored)));
+        }));
+        cx.notify();
+    }
+
+    /// The edge of the connections list: drag it to resize, double-click it for the width
+    /// it started with.
+    fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("sidebar-edge")
+            .absolute()
+            .top_0()
+            .right(px(-3.))
+            .w(px(6.))
+            .h_full()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .hover(|d| d.bg(cx.theme().drag_border))
+            .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| EmptyView))
+            .on_click(cx.listener(|w, e: &ClickEvent, window, cx| {
+                if e.click_count() == 2 {
+                    let room = window.viewport_size().width;
+                    w.set_sidebar_width(px(crate::prefs::SIDEBAR_WIDTH), room, cx);
+                }
+            }))
     }
 
     // MARK: tabs and panels
@@ -2138,17 +2207,37 @@ impl Render for Workspace {
             .child(self.render_toolbar(cx))
             .children(self.render_error_bar(cx))
             .child(
-                div().flex_1().flex().overflow_hidden().child(self.render_sidebar(window, cx)).child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .flex()
-                        .flex_col()
-                        .children(tabs)
-                        .children(shown)
-                        .children(prompt)
-                        .child(div().flex_1().overflow_hidden().child(content)),
-                ),
+                div()
+                    .flex_1()
+                    .flex()
+                    .overflow_hidden()
+                    .on_drag_move(cx.listener(|w, e: &DragMoveEvent<SidebarEdge>, _, cx| {
+                        let width = e.event.position.x - e.bounds.left();
+                        w.set_sidebar_width(width, e.bounds.size.width, cx);
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .h_full()
+                            .child(self.render_sidebar(window, cx))
+                            .child(self.render_sidebar_edge(cx)),
+                    )
+                    .child(
+                        // min_w_0: otherwise the column is at least as wide as the widest
+                        // line in it, and one long unbroken one -- a web page's address --
+                        // pushed the tabs past the window's edge.
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .children(tabs)
+                            .children(shown)
+                            .children(prompt)
+                            .child(div().flex_1().overflow_hidden().child(content)),
+                    ),
             )
     }
 }

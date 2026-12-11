@@ -81,6 +81,8 @@ The package scripts read their signing and update settings from the environment.
 
 Without signing settings the macOS app is signed ad hoc and runs only on the Mac that built it.
 
+Each package script can be run on its own: it first checks that `dist/` holds a release build of the code as it is now, and builds one when it does not (`scripts/ensure-build.sh`). `scripts/build.sh` records a fingerprint of the sources the build was made from (`crates/`, `resources/`, `Cargo.toml`, `Cargo.lock`, the toolchain) in `dist/<target>/BUILDINFO`, and the check compares it with the tree.
+
 The app icons for all three (`.icns`, `.ico` and the Linux PNGs) are made from `packaging/icon/source.jpg` by `scripts/make-icons.sh`; see `packaging/icon/README.md`.
 
 Versions are pinned: Rust in `rust-toolchain.toml` (1.100.1, the release Zed builds GPUI with), and the libraries in the root

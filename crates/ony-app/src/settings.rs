@@ -125,6 +125,17 @@ fn toggle(id: &'static str, label: &str, key: &'static str, default: bool, cx: &
 
 /// A menu button listing values; `apply` runs on the one chosen. An empty value is a
 /// separator.
+/// A time in milliseconds as Settings shows it: "250 ms", "1.5 s", "2 s".
+fn seconds(ms: u64) -> String {
+    if ms < 1000 {
+        tf("Ony.Settings.Milliseconds", &[&ms.to_string()])
+    } else if ms.is_multiple_of(1000) {
+        tf("Ony.Settings.Seconds", &[&(ms / 1000).to_string()])
+    } else {
+        tf("Ony.Settings.Seconds", &[&format!("{:.1}", ms as f64 / 1000.)])
+    }
+}
+
 fn choice(
     id: &'static str,
     shown: String,
@@ -343,6 +354,47 @@ impl SettingsView {
                 "",
                 toggle("rdp-keep-awake", t("Ony.Settings.KeepRemoteAwake"), "rdpKeepAwake", false, cx),
                 Some(t("Ony.Settings.KeepRemoteAwakeNote")),
+                cx,
+            ))
+            .child(self.render_scan_pace(cx))
+    }
+
+    /// How a network typed into Quick Connect is scanned: how long each address is given,
+    /// and how many are tried at once. Slow or guarded networks -- a VPN, a firewall that
+    /// drops a burst -- need a longer time and fewer at once.
+    fn render_scan_pace(&self, cx: &mut Context<Self>) -> Div {
+        let pace = Prefs::global(cx).scan_pace();
+        let ms = pace.timeout.as_millis() as u64;
+        let mut timeouts: Vec<(String, String)> =
+            [250u64, 500, 1000, 1500, 2000, 3000, 5000, 10000].iter().map(|m| (m.to_string(), seconds(*m))).collect();
+        if !timeouts.iter().any(|(v, _)| *v == ms.to_string()) {
+            timeouts.push((ms.to_string(), seconds(ms)));
+        }
+        let mut counts: Vec<(String, String)> =
+            [1usize, 4, 8, 16, 32, 64, 128].iter().map(|n| (n.to_string(), n.to_string())).collect();
+        if !counts.iter().any(|(v, _)| *v == pace.at_once.to_string()) {
+            counts.push((pace.at_once.to_string(), pace.at_once.to_string()));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(row(
+                t("Ony.Settings.ScanTimeout"),
+                choice("scan-timeout", seconds(ms), timeouts, ms.to_string(), |v, _, cx| {
+                    let m: u64 = v.parse().unwrap_or(3000);
+                    Prefs::update(cx, |p| p.set("scanTimeoutMs", m));
+                }),
+                Some(t("Ony.Settings.ScanTimeoutNote")),
+                cx,
+            ))
+            .child(row(
+                t("Ony.Settings.ScanAtOnce"),
+                choice("scan-at-once", pace.at_once.to_string(), counts, pace.at_once.to_string(), |v, _, cx| {
+                    let n: u64 = v.parse().unwrap_or(16);
+                    Prefs::update(cx, |p| p.set("scanConnectionsAtOnce", n));
+                }),
+                Some(t("Ony.Settings.ScanAtOnceNote")),
                 cx,
             ))
     }

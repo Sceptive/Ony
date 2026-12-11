@@ -309,13 +309,15 @@ impl Render for WebTab {
             native.set_background(cx.theme().background, cx);
         }
         let page = match &self.native {
-            Some(native) => div().flex_1().min_h_0().child(native.clone()).into_any_element(),
-            None => div().flex_1().min_h_0().track_focus(&self.focus).into_any_element(),
+            Some(native) => div().flex_1().min_h_0().min_w_0().child(native.clone()).into_any_element(),
+            None => div().flex_1().min_h_0().min_w_0().track_focus(&self.focus).into_any_element(),
         };
         div()
             .id("web-tab")
             .test_support()
             .size_full()
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .child(self.bar(cx))

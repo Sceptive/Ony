@@ -52,6 +52,13 @@
 "Ony.Context.MoveTo" = "Move to";
 "Ony.Context.CopyTo" = "Copy to";
 "Ony.Context.TopLevel" = "Top level";
+"Ony.Context.Sort" = "Sort";
+"Ony.Context.SortByName" = "By name";
+"Ony.Context.SortByAddress" = "By IP";
+"Ony.Context.DeleteMany" = "Delete %@ items";
+"Ony.Context.SetLook" = "Icon and colour…";
+"Ony.Look.Title" = "Icon and colour for %@ items";
+"Ony.Look.Done" = "Done";
 "Ony.Delete.TitleMany" = "Delete %@ items?";
 "Ony.Sidebar.Selected" = "%@ selected";
 "Ony.Sidebar.Empty" = "No connections yet: New connection adds one.";
@@ -148,3 +155,9 @@
 "Ony.Editor.IconColorTheme" = "Theme colour";
 "Ony.Editor.IconColorReset" = "Use theme colour";
 "Ony.Editor.IconColorHint" = "Pick a colour, or type a hex code such as #2E7D32. Without one the icon follows the theme. Saved as OnyIconColor, which mRemoteNG does not keep.";
+"Ony.Settings.ScanTimeout" = "Scan: time per address";
+"Ony.Settings.ScanTimeoutNote" = "How long a network scan in Quick Connect waits for each address to answer. Over a VPN, or when a machine has been idle, the first answer can take a second or more; a time that is too short misses those machines.";
+"Ony.Settings.ScanAtOnce" = "Scan: addresses at once";
+"Ony.Settings.ScanAtOnceNote" = "How many addresses a network scan tries at the same time. Fewer is slower but gentler: some VPNs and firewalls drop part of a scan that tries many at once, and the machines behind them go unfound.";
+"Ony.Settings.Milliseconds" = "%@ ms";
+"Ony.Settings.Seconds" = "%@ s";

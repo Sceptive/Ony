@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Packages the build in dist/<target>/ as Ony.app and a DMG, on a Mac, for that Mac's
-# architecture (native builds only). Run scripts/build.sh first, or scripts/build.sh --package.
+# architecture (native builds only). Builds first when dist/ has no release build of the code
+# as it is now, so what is bundled is always this source (scripts/ensure-build.sh).
 #
 #   scripts/package-macos.sh
 #
@@ -31,7 +32,9 @@ step() { printf '\n==> %s\n' "$*"; }
 [ "$(uname -s)" = Darwin ] || die "package-macos.sh runs on macOS"
 target=$(rustc -vV | sed -n 's/^host: //p')
 dist="dist/$target"
-[ -x "$dist/ony" ] || die "$dist/ony not found; run scripts/build.sh first"
+# Never a package of older code: builds first unless dist/ holds a release build of the
+# source as it is now (see scripts/ensure-build.sh).
+scripts/ensure-build.sh
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 short=${version%%-*}                  # CFBundleShortVersionString takes numbers only

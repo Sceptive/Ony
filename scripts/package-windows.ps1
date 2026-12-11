@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Packages the build in dist\<target>\ as an MSI, on Windows, for that machine's architecture.
+# Builds first when dist\ has no release build of the code as it is now (scripts/ensure-build.sh).
 # Needs cargo-wix (cargo install cargo-wix) and the WiX Toolset 3 on PATH.
 #
 #   powershell -File scripts\package-windows.ps1
@@ -20,7 +21,26 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $target = (rustc -vV | Select-String '^host: ').ToString().Substring(6).Trim()
 $dist = "dist\$target"
-if (-not (Test-Path "$dist\ony.exe")) { throw "$dist\ony.exe not found; run scripts/build.sh first" }
+# Never a package of older code: scripts/ensure-build.sh builds first unless dist\ holds a
+# release build of the source as it is now. It is a bash script, like build.sh, so it runs in
+# Git for Windows' bash (or MSYS2's) -- not WSL's, which System32\bash.exe would start.
+$bash = $env:ONY_BASH
+if (-not $bash) {
+    $onPath = Get-Command bash -ErrorAction SilentlyContinue |
+        Where-Object { $_.Source -notlike "$env:SystemRoot\*" } | Select-Object -First 1
+    if ($onPath) { $bash = $onPath.Source }
+}
+if (-not $bash) {
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if ($git) {
+        # Git\cmd\git.exe -> Git\bin\bash.exe
+        $candidate = Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe'
+        if (Test-Path $candidate) { $bash = $candidate }
+    }
+}
+if (-not $bash) { throw "bash not found: install Git for Windows, or set ONY_BASH to its bash.exe" }
+& $bash scripts/ensure-build.sh
+if ($LASTEXITCODE -ne 0) { throw 'scripts/ensure-build.sh failed' }
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 $msiVersion = $version.Split('-')[0]     # MSI versions are numbers only
 $arch = if ($target -like 'aarch64*') { 'arm64' } else { 'x64' }

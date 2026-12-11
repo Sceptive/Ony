@@ -19,6 +19,9 @@
 #include <winpr/string.h>
 #include <winpr/synch.h>
 
+#include <stdio.h>
+
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
@@ -140,6 +143,10 @@ static void make_certificate(void) {
         PEM_write_bio_PrivateKey(keyBio, key, NULL, NULL, 0, NULL, NULL)) {
         gCertificatePem = bio_text(certBio);
         gKeyPem = bio_text(keyBio);
+    } else {
+        // Every server of this run fails without it; say why, for the test that reports it.
+        fprintf(stderr, "rdptest: could not make the certificate (key %p, cert %p):\n", (void *)key, (void *)cert);
+        ERR_print_errors_fp(stderr);
     }
     BIO_free(certBio);
     BIO_free(keyBio);

@@ -31,12 +31,24 @@ fn profile() -> &'static PathBuf {
         let dir = std::env::temp_dir().join(format!("ony-ui-tests-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a profile folder");
         std::env::set_var("ONY_TEST_PROFILE", &dir);
+        // The secret store is on from the first moment. app::init sets the process-wide
+        // switch from the preferences, which leave it off on macOS, so a test starting while
+        // another ran would turn it off under that one, whose file then opened locked.
+        let places = ony_platform::paths::Places::detect().expect("the test profile's places");
+        std::fs::create_dir_all(&places.config).expect("a config folder");
+        std::fs::write(places.config.join("preferences.json"), r#"{"useKeychain": true}"#).expect("preferences");
         dir
     })
 }
 
 fn setup(cx: &mut TestAppContext) {
     profile();
+    // Ony does real work on threads of its own -- the terminal's PTY reader, the RDP engine,
+    // a scan's connects -- and they wake the interface from there. GPUI's test scheduler
+    // takes any wake from another thread for a mistake unless it is told the test does I/O,
+    // and a wake that comes after the test has ended then aborts the whole run. This is it
+    // being told.
+    cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::fonts::install(cx);
@@ -202,6 +214,11 @@ async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(c
         assert!(view.read(cx).focus_handle().is_focused(w), "Tab moved the keyboard out of the terminal");
     })
     .unwrap();
+    // Closed here, so `cat` and the thread reading it end with this test rather than in the
+    // middle of another one.
+    drop(view);
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]
@@ -306,6 +323,42 @@ async fn an_https_connection_opens_a_web_tab_with_its_address_and_logon(cx: &mut
         assert_eq!(p.trusted_certificate("other.lan"), None);
         assert_eq!(p.string("trustedCertificates", "?"), "?", "a map, not a string");
     });
+}
+
+/// A page's address can be one unbroken string thousands of characters long. The address
+/// bar shortens it; it must not make the tab wider than the window, or the page is laid out
+/// at that width and its right side cut off.
+#[gpui_kit::test]
+async fn a_long_web_address_keeps_the_tab_inside_the_window(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("web-long.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let w = ws.read(cx);
+        let c = w.doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+    });
+    let long = format!("old.example.test/dm/explore/?queryTermList={}", "%5B%7B%22term%22%3A".repeat(150));
+    ws.update(cx, |w, cx| {
+        w.change(
+            |c| {
+                let n = c.get_mut(node).unwrap();
+                n.set_attr("Protocol", "HTTPS");
+                n.set_attr("Hostname", &long);
+            },
+            cx,
+        )
+    });
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    let (tab, room) = cx
+        .update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            let tab = w.find_all("web-tab").into_iter().next().expect("the web tab").bounds();
+            (tab, w.viewport_size().width)
+        })
+        .unwrap();
+    assert!(tab.right() <= room, "the tab ends at {:?}, past the window's {:?}", tab.right(), room);
 }
 
 #[gpui_kit::test]
@@ -758,6 +811,42 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     assert_eq!(found(cx).len(), before, "a scan that found nothing added nothing");
 }
 
+/// Choosing a protocol with a network in Quick Connect swaps the port and keeps the network:
+/// it used to go through Address::parse, which stops at the "/", so 10.0.0.0/24 became
+/// 10.0.0.0:3389 and Return connected to one host instead of scanning.
+#[gpui_kit::test]
+async fn choosing_a_protocol_keeps_a_typed_network(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _id) = file_with_connection("scan-protocol.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let field = |cx: &mut TestAppContext| cx.update(|cx| ws.read(cx).quick_field.read(cx).value().to_string());
+    let choose = |protocol: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.quick_choose_protocol(protocol, window, cx)))
+            .unwrap();
+    };
+    let type_in = |text: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |w, cx| {
+                let f = w.quick_field.clone();
+                f.update(cx, |s, cx| s.set_value(text, window, cx))
+            })
+        })
+        .unwrap();
+    };
+
+    type_in("10.0.0.0/24", cx);
+    choose("RDP", cx);
+    assert_eq!(field(cx), "10.0.0.0/24:3389");
+    // The port the last choice wrote is replaced by the next one's.
+    choose("SSH2", cx);
+    assert_eq!(field(cx), "10.0.0.0/24:22");
+    // A dash range, and a port typed by hand, which a choice leaves alone.
+    type_in("10.0.0.5-20:8443", cx);
+    choose("RDP", cx);
+    assert_eq!(field(cx), "10.0.0.5-20:8443");
+}
+
 #[gpui_kit::test]
 async fn a_moved_window_is_remembered_for_the_next_one(cx: &mut TestAppContext) {
     setup(cx);
@@ -780,4 +869,277 @@ async fn a_moved_window_is_remembered_for_the_next_one(cx: &mut TestAppContext) 
         .unwrap();
     assert_eq!(saved.display, display);
     assert_eq!((saved.width, saved.height), (f32::from(content.width), f32::from(content.height)));
+}
+
+/// The connections list is resized by dragging its edge with the mouse, the width is kept
+/// once the edge stops, and the next window opens with it. Past its limits it stops.
+#[gpui_kit::test]
+async fn the_connections_list_is_dragged_wider_and_remembered(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px, Modifiers, MouseButton, VisualTestContext};
+
+    setup(cx);
+    cx.update(|cx| Prefs::update(cx, |p| p.remove("sidebarWidth")));
+    let (path, _) = file_with_connection("sidebar-width.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let width = |cx: &mut TestAppContext| cx.update(|cx| f32::from(ws.read(cx).sidebar_width));
+    assert_eq!(width(cx), crate::prefs::SIDEBAR_WIDTH, "as wide as always until dragged");
+
+    // Down on the edge, across, and up: the drag GPUI sees from a real mouse.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (none, left) = (Modifiers::default(), MouseButton::Left);
+    let y = px(300.);
+    vcx.simulate_mouse_down(point(px(260.), y), left, none);
+    for x in [270., 300., 350., 380.] {
+        vcx.simulate_mouse_move(point(px(x), y), left, none);
+    }
+    vcx.simulate_mouse_up(point(px(380.), y), left, none);
+    assert_eq!(width(cx), 380., "the edge follows the mouse");
+
+    // Kept once the edge has stopped, not on every move.
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| Prefs::global(cx).number("sidebarWidth", 0.)), 0.);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| Prefs::global(cx).sidebar_width()), 380.);
+
+    // The limits: never narrower than the least, never leaving the tabs without room.
+    let room = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
+    ws.update(cx, |w, cx| w.set_sidebar_width(px(20.), room, cx));
+    assert_eq!(width(cx), crate::prefs::MIN_SIDEBAR);
+    ws.update(cx, |w, cx| w.set_sidebar_width(px(5000.), room, cx));
+    assert!(width(cx) <= f32::from(room) - 320., "the tabs keep their room");
+    ws.update(cx, |w, cx| w.set_sidebar_width(px(380.), room, cx));
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+
+    // The next window opens as wide as the last one was left.
+    let (_second, ws2) = open(cx, &path);
+    assert_eq!(cx.update(|cx| f32::from(ws2.read(cx).sidebar_width)), 380.);
+}
+
+/// A file with a folder "Office" of connections at these addresses, and an empty folder
+/// "Archive" to move and copy into.
+fn file_with_office(name: &str) -> PathBuf {
+    use ony_core::model::{make_connection, make_container};
+    let path = profile().join(name);
+    let mut doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
+    {
+        let cons = doc.cons_mut().expect("editable");
+        let office = cons.insert(make_container("Office"));
+        cons.place(office, None, None);
+        for (name, host) in [("web", "10.0.0.10"), ("db", "10.0.0.9"), ("apps", "192.168.1.5"), ("mail", "10.0.0.200")]
+        {
+            let c = cons.insert(make_connection(name, "RDP", host));
+            cons.place(c, Some(office), None);
+        }
+        let archive = cons.insert(make_container("Archive"));
+        cons.place(archive, None, None);
+    }
+    std::fs::write(&path, doc.save().expect("saved")).expect("written");
+    ony_platform::secrets::set_master_password(&path, PASSWORD).expect("kept");
+    path
+}
+
+/// Rows picked with the mouse -- Cmd (Ctrl) to add one, Shift for a run -- are moved,
+/// copied and deleted together, which is what the row menu offers when several are
+/// selected; and a folder sorts by name or by IP.
+#[gpui_kit::test]
+async fn several_rows_move_copy_and_delete_together_and_a_folder_sorts(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use ony_core::SortBy;
+
+    setup(cx);
+    let path = file_with_office("several.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    ws.update(cx, |w, cx| w.set_all_expanded(true, cx));
+    let named = |cx: &mut TestAppContext, name: &str| {
+        cx.update(|cx| ws.read(cx).find_named(name).unwrap_or_else(|| panic!("{name} is in the file")))
+    };
+    let row_of = |cx: &mut TestAppContext, name: &str| {
+        let n = named(cx, name);
+        cx.update(|cx| ws.read(cx).order.iter().position(|o| *o == n).expect("shown"))
+    };
+    let names_in = |cx: &mut TestAppContext, folder: &str| {
+        let f = named(cx, folder);
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            c.children(f).iter().map(|n| c.get(*n).unwrap().name().to_owned()).collect::<Vec<_>>()
+        })
+    };
+    // A mouse click in the middle of the row: down and up, with the keys held.
+    let click = |cx: &mut TestAppContext, name: &str, modifiers: Modifiers| {
+        let ix = row_of(cx, name);
+        let row = cx
+            .update_window(window, |_, w, cx| {
+                w.render_frame(cx);
+                w.find_all(ix)
+                    .into_iter()
+                    .find(|s| s.path().iter().any(|p| format!("{p:?}").contains("list_item::ListItem")))
+                    .expect("the row's list item")
+                    .bounds()
+            })
+            .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        vcx.simulate_mouse_down(row.center(), gpui_kit::MouseButton::Left, modifiers);
+        vcx.simulate_mouse_up(row.center(), gpui_kit::MouseButton::Left, modifiers);
+    };
+    let marked = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            let c = w.doc.as_ref().unwrap().cons();
+            let mut v: Vec<String> = w.marked.iter().map(|n| c.get(*n).unwrap().name().to_owned()).collect();
+            v.sort();
+            v
+        })
+    };
+    let add = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+
+    // Sorting first, so the rows below are in a known order.
+    ws.update(cx, |w, cx| {
+        let office = w.find_named("Office").unwrap();
+        w.sort_folder(office, SortBy::Address, cx)
+    });
+    assert_eq!(names_in(cx, "Office"), ["db", "web", "mail", "apps"], "by IP, as numbers");
+    ws.update(cx, |w, cx| {
+        let office = w.find_named("Office").unwrap();
+        w.sort_folder(office, SortBy::Name, cx)
+    });
+    assert_eq!(names_in(cx, "Office"), ["apps", "db", "mail", "web"], "by name");
+    // The same choice on a folder in that order already turns it round, and back.
+    for expected in [["web", "mail", "db", "apps"], ["apps", "db", "mail", "web"]] {
+        ws.update(cx, |w, cx| {
+            let office = w.find_named("Office").unwrap();
+            w.sort_folder(office, SortBy::Name, cx)
+        });
+        assert_eq!(names_in(cx, "Office"), expected);
+    }
+    assert!(cx.update(|cx| ws.read(cx).dirty), "a sort is an edit, to save or discard");
+
+    // A click, then Cmd-click: two rows, not one.
+    click(cx, "apps", Modifiers::default());
+    click(cx, "mail", add);
+    assert_eq!(marked(cx), ["apps", "mail"]);
+    // Cmd-click again takes one away.
+    click(cx, "mail", add);
+    assert_eq!(marked(cx), ["apps"]);
+    // Shift-click takes the run from the last row clicked, as the Finder does.
+    click(cx, "apps", Modifiers::default());
+    click(cx, "mail", Modifiers::shift());
+    assert_eq!(marked(cx), ["apps", "db", "mail"]);
+
+    // Move to: all three go, and the one left behind stays.
+    ws.update(cx, |w, cx| {
+        let (apps, archive) = (w.find_named("apps").unwrap(), w.find_named("Archive").unwrap());
+        let nodes = w.acting_on(apps);
+        w.move_into(&nodes, Some(archive), cx)
+    });
+    assert_eq!(names_in(cx, "Archive"), ["apps", "db", "mail"]);
+    assert_eq!(names_in(cx, "Office"), ["web"]);
+
+    // Copy to: copies of all three, the originals where they were.
+    ws.update(cx, |w, cx| {
+        let (apps, office) = (w.find_named("apps").unwrap(), w.find_named("Office").unwrap());
+        let nodes = w.acting_on(apps);
+        w.copy_into(&nodes, Some(office), cx)
+    });
+    assert_eq!(names_in(cx, "Office"), ["web", "apps", "db", "mail"]);
+    assert_eq!(names_in(cx, "Archive"), ["apps", "db", "mail"]);
+
+    // Delete: one question for all three, and all three gone once it is answered.
+    let archive_rows = names_in(cx, "Archive");
+    assert_eq!(marked(cx), ["apps", "db", "mail"], "still the three in Archive");
+    cx.update_window(window, |_, w, cx| {
+        ws.update(cx, |ws, cx| {
+            let apps = ws.marked[0];
+            ws.confirm_delete(apps, w, cx)
+        })
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, w, cx| w.press("enter", cx)).unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| !w.has_active_dialog(cx)).await;
+    assert_eq!(archive_rows.len(), 3);
+    assert!(names_in(cx, "Archive").is_empty(), "all three deleted");
+    assert_eq!(names_in(cx, "Office"), ["web", "apps", "db", "mail"], "the copies stay");
+}
+
+/// Icon and colour for several rows: what is chosen in the dialog goes to every row picked,
+/// folders included, as each row's own value, and to no other row.
+#[gpui_kit::test]
+async fn several_rows_get_one_icon_and_colour_from_the_dialog(cx: &mut TestAppContext) {
+    use gpui_kit::component::color_picker::ColorPickerEvent;
+    use gpui_kit::test::TestWindowExt as _;
+    use ony_core::model::{ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE};
+
+    setup(cx);
+    let path = file_with_office("look.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    ws.update(cx, |w, cx| w.set_all_expanded(true, cx));
+    let picked = cx.update(|cx| {
+        let w = ws.read(cx);
+        ["web", "db", "Office"].map(|n| w.find_named(n).unwrap()).to_vec()
+    });
+    let others = cx.update(|cx| {
+        let w = ws.read(cx);
+        ["apps", "mail", "Archive"].map(|n| w.find_named(n).unwrap()).to_vec()
+    });
+    let attrs = |cx: &mut TestAppContext, nodes: &[ony_core::NodeId], key: &str| {
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            nodes.iter().map(|n| c.get(*n).unwrap().attr(key).map(str::to_owned)).collect::<Vec<_>>()
+        })
+    };
+    let form = cx
+        .update_window(window, |_, window, cx| crate::look::open(ws.downgrade(), picked.clone(), window, cx))
+        .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+
+    // A colour, picked or typed: every row picked has it as its own.
+    let picker = cx.update(|cx| form.read(cx).color_picker());
+    let green: gpui_kit::Hsla = gpui_kit::rgb(0x2e7d32).into();
+    picker.update(cx, |_, cx| cx.emit(ColorPickerEvent::Change(Some(green))));
+    assert_eq!(attrs(cx, &picked, ICON_COLOR_ATTRIBUTE), vec![Some("#2E7D32".to_owned()); 3]);
+    assert_eq!(attrs(cx, &picked, INHERIT_ICON_COLOR_ATTRIBUTE), vec![Some("false".to_owned()); 3]);
+
+    // An icon tile, clicked: every row picked has that icon, inherited from nowhere.
+    let icon = crate::assets::connection_icons()[0];
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("look-icon", 1usize), cx)
+    })
+    .unwrap();
+    assert_eq!(attrs(cx, &picked, "Icon"), vec![Some(icon.to_owned()); 3]);
+    assert_eq!(attrs(cx, &picked, "InheritIcon"), vec![Some("false".to_owned()); 3]);
+    // The first tile is the protocol's own picture, mRemoteNG's default value.
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("look-icon", 0usize), cx)
+    })
+    .unwrap();
+    assert_eq!(attrs(cx, &picked, "Icon"), vec![Some(crate::look::PROTOCOL_ICON.to_owned()); 3]);
+
+    // Use theme colour: their own colour goes, so the theme's shows.
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("look-theme", cx)
+    })
+    .unwrap();
+    assert_eq!(attrs(cx, &picked, ICON_COLOR_ATTRIBUTE), vec![None; 3]);
+
+    // Nothing else was touched, and the file has something to save.
+    assert_eq!(attrs(cx, &others, ICON_COLOR_ATTRIBUTE), vec![None; 3]);
+    assert!(attrs(cx, &others, "Icon").iter().all(|i| i.as_deref() != Some(icon)));
+    assert!(cx.update(|cx| ws.read(cx).dirty));
+
+    // Done closes the dialog.
+    cx.update_window(window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("look-done", cx)
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| !w.has_active_dialog(cx)).await;
 }
