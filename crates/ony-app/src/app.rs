@@ -98,6 +98,18 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(sk("cmd-f", "ctrl-shift-f"), Find, ws),
         KeyBinding::new(sk("cmd-c", "ctrl-shift-c"), Copy, Some("Terminal")),
         KeyBinding::new(sk("cmd-v", "ctrl-shift-v"), Paste, Some("Terminal")),
+        // gpui-base's Root binds Tab and Shift+Tab to step through the window's controls,
+        // and off macOS Ctrl+C to copy the window's selection. In a terminal or a remote
+        // desktop those keys are the program's: Tab completes a file name, Ctrl+C interrupts.
+        // GPUI dispatches an action before any key listener, so without these the keys never
+        // reach the view. Unbinding them in the deeper context wins over Root's binding and
+        // leaves them to the view's own key handling, which sends \t, ESC [ Z and ^C, as
+        // xterm does. Copying and pasting in a terminal are the two shortcuts above.
+        KeyBinding::new("tab", NoAction, Some("Terminal")),
+        KeyBinding::new("shift-tab", NoAction, Some("Terminal")),
+        KeyBinding::new("ctrl-c", NoAction, Some("Terminal")),
+        KeyBinding::new("tab", NoAction, Some("Rdp")),
+        KeyBinding::new("shift-tab", NoAction, Some("Rdp")),
         KeyBinding::new("enter", EditSelected, Some("Sidebar")),
         KeyBinding::new("backspace", DeleteSelected, Some("Sidebar")),
         KeyBinding::new("delete", DeleteSelected, Some("Sidebar")),

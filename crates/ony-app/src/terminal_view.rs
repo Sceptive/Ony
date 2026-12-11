@@ -169,6 +169,13 @@ impl TerminalView {
         &self.focus
     }
 
+    /// For the tests: the screen as it is now, which says what the program was sent.
+    /// Only the terminal's key test reads it, and that runs where `/bin/cat` is.
+    #[cfg(all(test, unix))]
+    pub(crate) fn screen(&self) -> Option<Screen> {
+        self.session.as_ref().map(Session::screen)
+    }
+
     /// The title the program set.
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
