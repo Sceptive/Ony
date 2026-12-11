@@ -47,4 +47,7 @@ jobs:
           persist-credentials: false
       - run: swift build --product mrngprobe
         working-directory: mRemoteNXT
+      # --compat builds the whole workspace, ony-engines-sys included, so this job needs
+      # FreeRDP from Homebrew just as the Rust one does (build/deps.env).
+      - run: scripts/install-deps.sh
       - run: scripts/build.sh --compat mRemoteNXT/.build/debug/mrngprobe
