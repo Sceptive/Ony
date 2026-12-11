@@ -750,9 +750,15 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
 
+    // RDP chosen here, not left to the remembered protocol: the tests share one preferences
+    // file, and choosing_a_protocol_keeps_a_typed_network leaves SSH2 in it for a moment, so
+    // a window opened then would start on SSH2.
     // One address, and the port typed after it rather than the protocol's own.
     cx.update_window(window, |_, window, cx| {
-        ws.update(cx, |w, cx| w.quick_connect_text(&format!("127.0.0.1/32:{port}"), window, cx))
+        ws.update(cx, |w, cx| {
+            w.quick_choose_protocol("RDP", window, cx);
+            w.quick_connect_text(&format!("127.0.0.1/32:{port}"), window, cx)
+        })
     })
     .unwrap();
 

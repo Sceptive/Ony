@@ -8,8 +8,8 @@ Context for AI coding agents working on Ony. The plan is
 - Every source file starts with `// SPDX-License-Identifier: GPL-2.0-or-later`. A file ported
   from mRemoteNXT names the Swift file and keeps its copyright line.
 - Build with `scripts/build.sh`, on the machine the build is for: no containers or VMs.
-  `scripts/build.sh --test` (format check, clippy, tests) passes before a change is proposed;
-  a change to `ony-core`'s parser or serializer also passes `--compat <mrngprobe>`. New build
+  `scripts/build.sh --test` (format check, clippy, tests) passes before a change is proposed.
+  New build
   steps (the GPUI app, packaging) go into that script, and CI calls it too.
 - Library versions are pinned exactly in the root `Cargo.toml` (`[workspace.dependencies]`) and
   `Cargo.lock`, Rust in `rust-toolchain.toml`, system prerequisites in `build/deps.env`. GPUI is
@@ -20,10 +20,11 @@ Context for AI coding agents working on Ony. The plan is
 
 ## Things that take time to find out
 
-- **Byte compatibility.** The serializer is a line-for-line port of mRemoteNXT's
-  `ConfConsSerializer.swift`. Attribute order is rebuilt from per-schema lists on every save,
-  unknown attributes go after them sorted, and from 2.7 on `Inherit*` flags that are not "true"
-  are dropped. Changing any of it breaks `scripts/compat-check.sh`.
+- **Saving is Ony's own.** The serializer started as a line-for-line port of mRemoteNXT's
+  `ConfConsSerializer.swift` (attribute order rebuilt from per-schema lists, unknown
+  attributes after them sorted, `Inherit*` flags that are not "true" dropped from 2.7 on).
+  Since 2026-12-11 Ony does not promise that mRemoteNXT opens what Ony saves, and nothing
+  compares Ony with mRemoteNXT. Ony's own tests still need a save to read back the same.
 - **Parsing follows libxml2**, which is what mRemoteNXT's XMLParser uses. In attributes, raw tab
   and line break become spaces while `&#x9;`/`&#xA;` stay. Characters XML does not allow are
   errors, raw or as references. U+FEFF is dropped on read because a save drops it; otherwise
