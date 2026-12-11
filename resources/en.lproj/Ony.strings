@@ -83,6 +83,13 @@
 "Ony.Settings.CopyOnSelect" = "Copy selected text at once";
 "Ony.Settings.CloseTabOnDisconnect" = "Close the tab when the connection ends";
 "Ony.Settings.CtrlShiftWClosesTab" = "Ctrl+Shift+W closes the tab";
+"Ony.Settings.KeepRemoteAwake" = "Keep remote desktops awake";
+"Ony.Editor.Field.KeepAwake" = "Keep the desktop awake";
+"Ony.Editor.KeepAwake.FromSettings" = "From Settings";
+"Ony.Editor.KeepAwake.Yes" = "Yes";
+"Ony.Editor.KeepAwake.No" = "No";
+"Ony.Editor.KeepAwakeNote" = "Whether Ony moves the pointer in this session while nobody is using it, so the remote computer does not lock itself. From Settings follows the box in Settings ▸ General, which is what every connection does unless it says otherwise here.";
+"Ony.Settings.KeepRemoteAwakeNote" = "While an RDP session is open and you have not used it for a minute, Ony moves the pointer in it a few pixels now and then, so the remote computer does not lock itself or go to sleep. Nothing is clicked and no key is sent. Where a lock is your organisation's rule, this defeats it. A connection can say yes or no for itself in its editor.";
 "Ony.Settings.MasterPasswordNote" = "For the frontmost window's file. Ony makes a new random password, or takes one with at least 40 bits of entropy; mRemoteNG's built-in password is never used.";
 "Ony.Menu.CheckForUpdates" = "Check for Updates…";
 

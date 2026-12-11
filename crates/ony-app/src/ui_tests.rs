@@ -376,6 +376,13 @@ fn the_same_password_sealed_again_is_the_same_setting() {
     assert_eq!(crate::workspace::settings_fingerprint(&doc, n), before);
     doc.cons_mut().unwrap().get_mut(n).unwrap().set_attr("Descr", "notes");
     assert_eq!(crate::workspace::settings_fingerprint(&doc, n), before, "a description is not a setting");
+    // The open tab is told the new target at once, so this one asks for no reconnect.
+    doc.cons_mut().unwrap().get_mut(n).unwrap().set_attr(ony_core::model::KEEP_AWAKE_ATTRIBUTE, "true");
+    assert_eq!(
+        crate::workspace::settings_fingerprint(&doc, n),
+        before,
+        "keeping the desktop awake reaches the session without reconnecting"
+    );
 }
 
 /// An RDP tab against the tests' RDP server, in real time: the engine runs on its own thread.
@@ -420,6 +427,64 @@ mod rdp {
         }
     }
 
+    /// "Keep remote desktops awake": with nobody using the tab, the pointer is moved in the
+    /// session every so often, which is what stops the remote computer locking itself. Only
+    /// the pointer: a click or a key could land on something there.
+    #[gpui_kit::test]
+    async fn an_idle_session_has_its_pointer_moved_so_the_remote_does_not_lock(cx: &mut TestAppContext) {
+        setup(cx);
+        // SAFETY: the test server's own constructor.
+        let server =
+            Server(unsafe { ts::rdptest_start(ts::RDPTestServerOptions { modern: true, ..Default::default() }) });
+        assert!(!server.0.is_null());
+        let port = unsafe { ts::rdptest_port(server.0) } as u16;
+        cx.update(|cx| {
+            crate::prefs::Prefs::update(cx, |p| p.set("rdpServerVerification", "acceptAll"));
+            crate::prefs::Prefs::update(cx, |p| p.set("rdpKeepAwake", true));
+        });
+        let target = Target {
+            name: "Test server".into(),
+            config: ony_rdp::Config {
+                host: "127.0.0.1".into(),
+                port,
+                user: "tester".into(),
+                password: Some("s3cret".into()),
+                ..Default::default()
+            },
+            resolution: "FitToWindow".into(),
+            automatic_resize: true,
+            authentication_level: String::new(),
+            // The connection says nothing, so the setting set above decides.
+            keep_awake: None,
+        };
+        let store = Arc::new(ony_rdp::trust::Store::in_memory());
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| Root::new(cx.new(|cx| RdpView::new(target, store, window, cx)), window, cx))
+            .into();
+        let up = wait_real(cx, window, 20, |_| unsafe { ts::rdptest_wait_for_desktop(server.0, 0.0) });
+        assert!(up, "the session did not come up");
+        // Nothing has been done in this tab since it opened, so everything from here is Ony's.
+        unsafe { ts::rdptest_take_input(server.0, [ts::RDPTestInput::default(); 1].as_mut_ptr(), 0) };
+
+        let mut moves: Vec<(i32, i32)> = Vec::new();
+        let nudged = wait_real(cx, window, 10, |_| {
+            let mut buf = [ts::RDPTestInput::default(); 64];
+            // SAFETY: the server's own call, filling as much of buf as it has.
+            let n = unsafe { ts::rdptest_take_input(server.0, buf.as_mut_ptr(), 64) };
+            for event in &buf[..n.max(0) as usize] {
+                // 0x0800 is PTR_FLAGS_MOVE on its own: no button, no wheel.
+                assert!(
+                    event.kind == ts::RDPTEST_MOUSE && event.flags == 0x0800,
+                    "an idle session was sent {event:?}, which is more than moving the pointer"
+                );
+                moves.push((i32::from(event.x), i32::from(event.y)));
+            }
+            moves.len() >= 2
+        });
+        assert!(nudged, "the pointer was not moved in an idle session (moves: {moves:?})");
+        assert_ne!(moves[0], moves[1], "the pointer was moved to the same place twice, which says nothing");
+    }
+
     #[gpui_kit::test]
     async fn an_rdp_tab_shows_the_desktop_at_its_size_and_clicks_land_where_they_point(cx: &mut TestAppContext) {
         setup(cx);
@@ -442,6 +507,8 @@ mod rdp {
             resolution: "FitToWindow".into(),
             automatic_resize: true,
             authentication_level: String::new(),
+            // Nothing but this test may move the pointer here, whatever the setting says.
+            keep_awake: Some(false),
         };
         let store = Arc::new(ony_rdp::trust::Store::in_memory());
         let mut view = None;
@@ -544,6 +611,46 @@ async fn the_editors_colour_picker_sets_the_icons_colour(cx: &mut TestAppContext
 
 /// A window that moved or changed size is kept in the settings, once it stops, with its
 /// display; the next window opens there.
+/// The connection's own answer about keeping its desktop awake: written when it is given,
+/// gone when the connection defers to Settings again, and read back the way the session
+/// reads it.
+#[gpui_kit::test]
+async fn a_connection_can_say_whether_its_desktop_is_kept_awake(cx: &mut TestAppContext) {
+    use ony_core::model::{INHERIT_KEEP_AWAKE_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE};
+
+    setup(cx);
+    let (path, id) = file_with_connection("keep-awake.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+    let editor = cx.update(|cx| ws.read(cx).editor.as_ref().and_then(|e| e.upgrade()).expect("the editor"));
+    let stored = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+            let node = c.get(n).unwrap();
+            (
+                node.attr(KEEP_AWAKE_ATTRIBUTE).map(str::to_owned),
+                node.attr(INHERIT_KEEP_AWAKE_ATTRIBUTE).map(str::to_owned),
+                c.rdp_keep_awake(n),
+            )
+        })
+    };
+    assert_eq!(stored(cx), (None, None, None), "a new connection leaves it to Settings");
+
+    editor.update(cx, |e, cx| e.choose_keep_awake("true", cx));
+    assert_eq!(stored(cx), (Some("true".to_owned()), Some("false".to_owned()), Some(true)));
+
+    editor.update(cx, |e, cx| e.choose_keep_awake("false", cx));
+    assert_eq!(stored(cx), (Some("false".to_owned()), Some("false".to_owned()), Some(false)), "its own no");
+
+    // Back to Settings: the attribute goes away rather than being written empty, so a file
+    // that never used it saves as it loaded.
+    editor.update(cx, |e, cx| e.choose_keep_awake("", cx));
+    assert_eq!(stored(cx), (None, Some("false".to_owned()), None));
+    assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
+}
+
 #[gpui_kit::test]
 async fn a_moved_window_is_remembered_for_the_next_one(cx: &mut TestAppContext) {
     setup(cx);

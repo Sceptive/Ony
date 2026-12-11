@@ -9,7 +9,7 @@ use common::fixture;
 use ony_core::crypto::DEFAULT_PASSWORD;
 use ony_core::model::{
     default_port, make_connection, make_container, normalize_color, ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE,
-    JUMP_CONNECTION_ATTRIBUTE,
+    INHERIT_KEEP_AWAKE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
 };
 use ony_core::{parser, serializer, ConfCons, NodeId};
 
@@ -200,4 +200,28 @@ fn the_icon_colour_inherits_and_survives_a_save() {
     assert_eq!(back.icon_color(id("a")).as_deref(), Some("#00AA55"));
     assert_eq!(back.icon_color(id("b")).as_deref(), Some("#123456"));
     assert_eq!(back.get(id("c")).unwrap().attr(ICON_COLOR_ATTRIBUTE), Some("blue"), "kept as it was");
+}
+
+#[test]
+fn keeping_a_desktop_awake_is_the_connections_answer_or_none_at_all() {
+    let mut d = doc();
+    let mut folder = make_container("f");
+    folder.set_attr(KEEP_AWAKE_ATTRIBUTE, "true");
+    let folder = add(&mut d, folder, None);
+    let mut inherits = make_connection("a", "RDP", "h");
+    inherits.set_attr(INHERIT_KEEP_AWAKE_ATTRIBUTE, "true");
+    let inherits = add(&mut d, inherits, Some(folder));
+    let mut off = make_connection("b", "RDP", "h");
+    off.set_attr(KEEP_AWAKE_ATTRIBUTE, "false");
+    let off = add(&mut d, off, Some(folder));
+    let mut nonsense = make_connection("c", "RDP", "h");
+    nonsense.set_attr(KEEP_AWAKE_ATTRIBUTE, "perhaps");
+    let nonsense = add(&mut d, nonsense, Some(folder));
+    let plain = add(&mut d, make_connection("d", "RDP", "h"), Some(folder));
+
+    assert_eq!(d.rdp_keep_awake(folder), Some(true));
+    assert_eq!(d.rdp_keep_awake(inherits), Some(true), "the folder's answer, inherited");
+    assert_eq!(d.rdp_keep_awake(off), Some(false), "its own no, beside a folder that says yes");
+    assert_eq!(d.rdp_keep_awake(nonsense), None, "not an answer: the setting decides");
+    assert_eq!(d.rdp_keep_awake(plain), None, "no attribute: the setting decides");
 }

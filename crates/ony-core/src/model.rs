@@ -71,6 +71,13 @@ pub const JUMP_CONNECTION_ATTRIBUTE: &str = "NXTJumpConnectionId";
 pub const ICON_COLOR_ATTRIBUTE: &str = "OnyIconColor";
 pub const INHERIT_ICON_COLOR_ATTRIBUTE: &str = "InheritOnyIconColor";
 
+/// Ony's "keep the remote desktop awake" for one connection: "true" or "false". Without it
+/// the setting in Settings decides, which is what most connections do. mRemoteNG has no such
+/// field: like the other `Ony*` attributes it is kept by mRemoteNXT and dropped when
+/// mRemoteNG on Windows saves the file.
+pub const KEEP_AWAKE_ATTRIBUTE: &str = "OnyRdpKeepAwake";
+pub const INHERIT_KEEP_AWAKE_ATTRIBUTE: &str = "InheritOnyRdpKeepAwake";
+
 /// `#RRGGBB`, upper case, from a colour written by hand or by another tool: `#rgb`,
 /// `rrggbb` and lower case are accepted. Anything else is not a colour.
 pub fn normalize_color(value: &str) -> Option<String> {
@@ -341,6 +348,17 @@ impl ConfCons {
 
     pub fn redirect_disk_drives_custom(&self, n: NodeId) -> &str {
         self.resolved(n, "RedirectDiskDrivesCustom", "InheritRedirectDiskDrivesCustom").unwrap_or("")
+    }
+
+    /// Whether this connection asks for its desktop to be kept awake, through the folders
+    /// while it inherits the answer. `None`: it does not say, so the preference decides.
+    /// Anything but "true" or "false" is not an answer either.
+    pub fn rdp_keep_awake(&self, n: NodeId) -> Option<bool> {
+        match self.resolved(n, KEEP_AWAKE_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE)? {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        }
     }
 
     pub fn rdp_authentication_level(&self, n: NodeId) -> &str {

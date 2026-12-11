@@ -339,6 +339,12 @@ impl SettingsView {
                 None,
                 cx,
             ))
+            .child(row(
+                "",
+                toggle("rdp-keep-awake", t("Ony.Settings.KeepRemoteAwake"), "rdpKeepAwake", false, cx),
+                Some(t("Ony.Settings.KeepRemoteAwakeNote")),
+                cx,
+            ))
     }
 
     fn render_terminal(&self, cx: &mut Context<Self>) -> Div {

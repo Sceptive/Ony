@@ -18,7 +18,10 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ony_core::model::{default_port, ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE};
+use ony_core::model::{
+    default_port, ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE,
+    JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
+};
 use ony_core::{ConfCons, Document, NodeId};
 use ony_ssh::auth::{AUTH_ATTRIBUTE, IDENTITY_FILE_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE};
 
@@ -189,6 +192,12 @@ impl Editor {
     #[cfg(test)]
     pub(crate) fn icon_color_picker(&self) -> Entity<ColorPickerState> {
         self.icon_color.clone()
+    }
+
+    /// Picking in the "Keep the desktop awake" menu, for tests.
+    #[cfg(test)]
+    pub(crate) fn choose_keep_awake(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.pick_keep_awake(value.to_owned(), cx);
     }
 
     /// Shows page `index` (0 General, 1 Connection, 2 Credentials, 3 Advanced). For the
@@ -375,6 +384,22 @@ impl Editor {
         });
     }
 
+    /// "Keep the desktop awake" for this connection: yes, no, or nothing at all, which
+    /// leaves it to Settings. Nothing means the attribute goes away rather than being
+    /// written empty, so a file that never used it saves exactly as it loaded.
+    fn pick_keep_awake(&mut self, picked: String, cx: &mut Context<Self>) {
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                if picked.is_empty() {
+                    node.attributes.remove(KEEP_AWAKE_ATTRIBUTE);
+                } else {
+                    node.set_attr(KEEP_AWAKE_ATTRIBUTE, picked.clone());
+                    node.set_attr(INHERIT_KEEP_AWAKE_ATTRIBUTE, "false");
+                }
+            }
+        });
+    }
+
     /// Cleared means the attribute goes away rather than being written empty, so a file that
     /// never used a jump host still saves exactly as it loaded.
     fn pick_jump(&mut self, id: String, cx: &mut Context<Self>) {
@@ -445,6 +470,8 @@ struct Snap {
     own_icon_color: bool,
     ext_app: String,
     identity: String,
+    /// `OnyRdpKeepAwake` as the file has it: "true", "false", or empty for "from Settings".
+    keep_awake: String,
 }
 
 fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
@@ -464,6 +491,7 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         INHERIT_IDENTITY_FILE_ATTRIBUTE,
         "InheritIcon",
         INHERIT_ICON_COLOR_ATTRIBUTE,
+        INHERIT_KEEP_AWAKE_ATTRIBUTE,
         "InheritExtApp",
     ];
     let inherits = flags
@@ -529,6 +557,11 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         own_icon_color: node.attr(ICON_COLOR_ATTRIBUTE).is_some_and(|v| !v.is_empty()),
         ext_app: cons.external_app(n).to_owned(),
         identity: cons.resolved(n, IDENTITY_FILE_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE).unwrap_or("").to_owned(),
+        keep_awake: match cons.resolved(n, KEEP_AWAKE_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE) {
+            // Anything but an answer reads as none, as `rdp_keep_awake` takes it.
+            Some(value @ ("true" | "false")) => value.to_owned(),
+            _ => String::new(),
+        },
     })
 }
 
@@ -813,6 +846,32 @@ impl Editor {
                 Some(("ExtApp", "InheritExtApp")),
                 picker,
                 vec![t("Editor.ExternalAppHint").to_owned()],
+                cx,
+            ));
+        }
+        // Only an RDP session can be kept awake; a folder carries the answer for the
+        // connections under it, as it does every other inherited value.
+        if s.protocol == "RDP" || s.container {
+            let options = vec![
+                (String::new(), t("Ony.Editor.KeepAwake.FromSettings").to_owned()),
+                ("true".to_owned(), t("Ony.Editor.KeepAwake.Yes").to_owned()),
+                ("false".to_owned(), t("Ony.Editor.KeepAwake.No").to_owned()),
+            ];
+            let shown = options.iter().find(|(v, _)| *v == s.keep_awake).map(|(_, l)| l.clone()).unwrap_or_default();
+            let picker = self.menu_button(
+                "keep-awake",
+                shown,
+                options,
+                s.keep_awake.clone(),
+                |e, v, _, cx| e.pick_keep_awake(v, cx),
+                cx,
+            );
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.Field.KeepAwake"),
+                Some((KEEP_AWAKE_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE)),
+                picker,
+                vec![t("Ony.Editor.KeepAwakeNote").to_owned()],
                 cx,
             ));
         }
