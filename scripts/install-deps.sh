@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Checks the system prerequisites Ony builds with (build/deps.env) on this machine, and on
-# Linux installs the missing packages with apt or dnf (sudo). The Rust libraries come through
-# Cargo at the versions pinned in Cargo.toml, and Rust itself through rust-toolchain.toml.
+# Linux installs the missing packages with apt, dnf, pacman or zypper (sudo). The Rust
+# libraries come through Cargo at the versions pinned in Cargo.toml, and Rust itself through
+# rust-toolchain.toml. What a built Ony needs at run time (a Vulkan driver, a desktop portal)
+# is reported, not installed: which package that is depends on the card and the desktop.
 #
 #   scripts/install-deps.sh [--check]
 #
@@ -20,7 +22,7 @@ check_only=0
 case "${1:-}" in
     --check) check_only=1 ;;
     "") ;;
-    -h|--help) sed -n '4,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
 esac
 
@@ -60,22 +62,33 @@ case "$target" in
         fi
         ;;
     *-linux-*)
+        # The package manager of this machine: how to ask whether a package is installed,
+        # how to install, and the two lists from build/deps.env.
         if command -v apt-get >/dev/null; then
-            absent=()
-            for p in $LINUX_APT_PACKAGES; do dpkg -s "$p" >/dev/null 2>&1 || absent+=("$p"); done
-            if [ ${#absent[@]} -eq 0 ]; then
-                say "packages" "all present"
-            elif [ "$check_only" = 1 ]; then
-                say "packages" "MISSING: ${absent[*]}"
-                missing=1
-            else
-                say "packages" "installing: ${absent[*]}"
-                sudo apt-get update -qq
-                sudo apt-get install -y -qq "${absent[@]}"
-            fi
+            installed() { dpkg -s "$1" >/dev/null 2>&1; }
+            install_them() { sudo apt-get update -qq && sudo apt-get install -y -qq "$@"; }
+            needed=$LINUX_APT_PACKAGES later=$LINUX_APT_LATER_PACKAGES
         elif command -v dnf >/dev/null; then
+            installed() { rpm -q "$1" >/dev/null 2>&1; }
+            install_them() { sudo dnf install -y -q "$@"; }
+            needed=$LINUX_DNF_PACKAGES later=$LINUX_DNF_LATER_PACKAGES
+        elif command -v pacman >/dev/null; then
+            installed() { pacman -Qq "$1" >/dev/null 2>&1; }
+            install_them() { sudo pacman -S --needed --noconfirm "$@"; }
+            needed=$LINUX_PACMAN_PACKAGES later=$LINUX_PACMAN_LATER_PACKAGES
+        elif command -v zypper >/dev/null; then
+            installed() { rpm -q "$1" >/dev/null 2>&1; }
+            install_them() { sudo zypper --non-interactive install "$@"; }
+            needed=$LINUX_ZYPPER_PACKAGES later=$LINUX_ZYPPER_LATER_PACKAGES
+        else
+            # Not fatal: the packages may well be there under names this script cannot check.
+            needed="" later=""
+            say "packages" "unknown package manager; install the equivalents of: $LINUX_APT_PACKAGES"
+        fi
+
+        if [ -n "$needed" ]; then
             absent=()
-            for p in $LINUX_DNF_PACKAGES; do rpm -q "$p" >/dev/null 2>&1 || absent+=("$p"); done
+            for p in $needed; do installed "$p" || absent+=("$p"); done
             if [ ${#absent[@]} -eq 0 ]; then
                 say "packages" "all present"
             elif [ "$check_only" = 1 ]; then
@@ -83,10 +96,26 @@ case "$target" in
                 missing=1
             else
                 say "packages" "installing: ${absent[*]}"
-                sudo dnf install -y -q "${absent[@]}"
+                install_them "${absent[@]}"
             fi
+            # The web view's packages: nothing links them yet, so only reported.
+            absent=()
+            for p in $later; do installed "$p" || absent+=("$p"); done
+            if [ ${#absent[@]} -gt 0 ]; then
+                say "web view" "not installed, and not needed until the HTTP/HTTPS tab is built: ${absent[*]}"
+            fi
+        fi
+
+        # What the built program needs, which no package list can name for every machine.
+        if ls /usr/share/vulkan/icd.d/*.json >/dev/null 2>&1; then
+            say "Vulkan" "driver installed ($(basename "$(ls /usr/share/vulkan/icd.d/*.json | head -1)"))"
         else
-            say "packages" "unknown package manager; install the equivalents of: $LINUX_APT_PACKAGES"
+            say "Vulkan" "no driver (ICD) found: GPUI draws through Vulkan, so install the one for this card (mesa-vulkan-drivers, vulkan-radeon, vulkan-intel) or the software one (vulkan-swrast)"
+        fi
+        if [ -f /usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service ]; then
+            say "portal" "xdg-desktop-portal installed"
+        else
+            say "portal" "no XDG desktop portal found: Ony's Open and Save dialogs are the portal's, so install xdg-desktop-portal and the backend for this desktop (-gtk, -gnome, -kde, -hyprland)"
         fi
         ;;
     *-windows-*)
