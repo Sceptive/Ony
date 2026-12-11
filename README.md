@@ -105,6 +105,9 @@ driver for the card (GPUI draws through Vulkan) and an XDG desktop portal with a
 the desktop (the Open and Save dialogs are the portal's file chooser). `install-deps.sh`
 says whether it finds them.
 
+What works on Linux and what is still missing is in
+[docs/LINUX_SUPPORT.md](docs/LINUX_SUPPORT.md).
+
 The fuzz test (`tests/mutation.rs`) uses a fixed seed. `ONY_FUZZ_SEED=random` tries a new
 one and `ONY_FUZZ_ROUNDS` sets the number of inputs; a failure prints the seed and the input.
 
