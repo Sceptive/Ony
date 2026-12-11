@@ -10,9 +10,9 @@ sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: ony
-# Ony runs ssh, sftp and telnet from inside the sandbox, so they must be in it: check that the
+# Ony runs ssh and sftp from inside the sandbox, so they must be in it: check that the
 # runtime has them (`flatpak run --command=sh org.freedesktop.Platform//24.08 -c 'command -v
-# ssh sftp telnet'`) and add OpenSSH and inetutils modules for any it lacks. Not yet tried.
+# ssh sftp'`) and add an OpenSSH module if it lacks them. Not yet tried.
 finish-args:
   - --share=network
   - --share=ipc

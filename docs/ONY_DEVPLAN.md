@@ -43,7 +43,7 @@ Done in Phase 1, with tests:
 
 - **`ony-core`:** the file format, the encryption, the tree and inheritance, and the master-password rules.
 - **`onyprobe`.**
-- **`ony-ssh`:** the ssh, sftp and telnet commands, key and agent login, jump hosts, and the askpass broker on Unix.
+- **`ony-ssh`:** the ssh and sftp commands, key and agent login, jump hosts, and the askpass broker on Unix. Telnet was dropped on 2026-12-10: the protocol is cleartext, every OS has stopped shipping a client, and a connection that has it keeps its attribute and opens as `Unsupported`.
 - **`ony-term`:** alacritty_terminal in a pseudo-terminal, xterm key encoding, bracketed paste and screen snapshots, with tests that run real programs.
 - **`ony-app`**, the window and its interface:
   - one window per file, with New, Open and Close, the window title, and a question before closing or quitting with unsaved changes;
@@ -284,7 +284,7 @@ The import never changes or deletes mRemoteNXT's own data, so mRemoteNXT keeps w
   - `agent` adds `-o IdentityAgent=…`: `$SSH_AUTH_SOCK`, or a given socket or the Windows OpenSSH agent pipe.
   - Paths in option values are quoted, so paths with spaces work.
   - Every chain of jump hosts gets a generated `-F` configuration, because ssh passes only `-F`, not `-o`, to the jump hosts. It has a `Host` block per hop with its own login, then the app's known_hosts and `accept-new` for every machine, then includes the user's configuration.
-  - `ssh`, `sftp` and `telnet` are found in the system's usual places, then on PATH. On Windows that is `%SystemRoot%\System32\OpenSSH`. If telnet is missing, the existing `Telnet.NotFound` message is shown.
+  - `ssh` and `sftp` are found in the system's usual places, then on PATH. On Windows that is `%SystemRoot%\System32\OpenSSH`.
 - **Prompts go through askpass.** ssh is started with `SSH_ASKPASS=<ony binary> SSH_ASKPASS_REQUIRE=force`. The binary then runs in askpass mode and asks the app over a per-session channel, with a token in the environment:
   - macOS and Linux: a Unix socket (0600) in a 0700 folder. **Done.**
   - Windows: a named pipe with an ACL, using the `interprocess` crate. Still to do.
@@ -310,7 +310,7 @@ ony/
   crates/ony-core           confCons model/parser/serializer, crypto, random master password   [done]
                             later: .rdp/rdp://, Royal TS, QuickConnect
   crates/onyprobe           CLI port of mrngprobe (ONY_PASSWORD env)                            [done]
-  crates/ony-ssh            ssh/sftp/telnet commands, key/agent login, jump config, askpass     [done, Windows pipe to do]
+  crates/ony-ssh            ssh/sftp commands, key/agent login, jump config, askpass            [done, Windows pipe to do]
   crates/ony-platform       paths (Application Support / XDG / %APPDATA%), keyring, prefs JSON, test mode (ONY_TEST_PROFILE)
   crates/ony-i18n           loads resources/<lang>.lproj/Localizable.strings; %@ %d %1$d formatter; t()
   crates/ony-term           alacritty_terminal and its PTY (ConPTY on Windows); keys to bytes; screen snapshots. No GPUI   [done, tested]
@@ -343,7 +343,7 @@ ony/
 
 ## Phases (each ends with a release on all three operating systems)
 
-### Phase 1: foundation + SSH (with Telnet, SFTP and external tools), about 20 to 23 weeks
+### Phase 1: foundation + SSH (with SFTP and external tools), about 20 to 23 weeks
 
 - **Weeks 1–2: spike gate**, on all three operating systems:
   - a GPUI window with a gpui-component tree, tabs and a dialog;
@@ -366,7 +366,7 @@ ony/
   - Connection editor (General, Connection, Credentials, SSH, Advanced), settings, quick connect, master-password dialogs, i18n, session restore.
 - **Terminal (`ony-term`):**
   - `TerminalView`: themes, selection, copy-on-select, bracketed paste, alternate-screen wheel, Option/Alt as Meta, IME, scrollback, titles, dead tab after exit.
-  - **SSH key login** and askpass (`ony-ssh`), jump hosts, Telnet, SFTP, external tools (`ONY_PASSWORD`).
+  - **SSH key login** and askpass (`ony-ssh`), jump hosts, SFTP, external tools (`ONY_PASSWORD`).
 - **Packaging v0.1:**
   - macOS: an `.app` bundle and a signed, notarized DMG, with Sparkle through `ony-update` and the codesign and notarize steps from mRemoteNXT's `build/package.sh`.
   - Windows: an MSI from WiX (`cargo-wix`), Authenticode-signed, with WinSparkle.

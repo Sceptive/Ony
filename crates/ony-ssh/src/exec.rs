@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Finding the programs Ony runs (ssh, sftp, telnet, ssh-keygen): the usual places of this
+//! Finding the programs Ony runs (ssh, sftp, ssh-keygen): the usual places of this
 //! operating system first, then PATH. An app started from the macOS Finder gets a short
-//! PATH that leaves out Homebrew, which is where telnet comes from now.
+//! PATH that leaves out Homebrew, which is where some of them come from.
 
 use std::path::{Path, PathBuf};
 

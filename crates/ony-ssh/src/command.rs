@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Ony. The ssh, sftp and telnet commands follow mRemoteNXT's TerminalView.swift and
+// Ony. The ssh and sftp commands follow mRemoteNXT's TerminalView.swift and
 // SSHAgentKey.swift, Copyright (c) 2026 Razvan Cremenescu.
 
-//! What to run for an SSH, SFTP or Telnet tab. Passwords never appear here: ssh asks for
+//! What to run for an SSH or SFTP tab. Passwords never appear here: ssh asks for
 //! them, and the askpass broker answers (see `askpass`).
 
 use std::path::{Path, PathBuf};
@@ -114,13 +114,6 @@ pub fn sftp(env: &Environment, target: &Endpoint, hops: &[Endpoint]) -> Result<L
     let files = common_args(env, target, hops, &mut args)?;
     args.push(target.destination());
     Ok(Launch { program: env.sftp.clone(), args, env: Vec::new(), files })
-}
-
-/// The telnet command, or why there is none: macOS dropped telnet, and on Windows it is an
-/// optional feature, so it may well be missing.
-pub fn telnet(host: &str, port: i64) -> Result<Launch, CommandError> {
-    let program = crate::exec::find("telnet").ok_or(CommandError::NotFound("telnet"))?;
-    Ok(Launch { program, args: vec![host.to_owned(), port.to_string()], env: Vec::new(), files: Vec::new() })
 }
 
 fn common_args(

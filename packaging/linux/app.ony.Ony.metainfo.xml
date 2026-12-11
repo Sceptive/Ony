@@ -8,8 +8,8 @@
   <summary>Remote connections from mRemoteNG connection files</summary>
   <description>
     <p>Ony opens mRemoteNG's confCons.xml as it is and saves it so that mRemoteNG on Windows
-    still opens it. It connects over SSH (with keys, the agent and jump hosts), Telnet and
-    SFTP, using the system's OpenSSH, and to Windows computers over RDP, using FreeRDP.</p>
+    still opens it. It connects over SSH (with keys, the agent and jump hosts) and SFTP,
+    using the system's OpenSSH, and to Windows computers over RDP, using FreeRDP.</p>
   </description>
   <launchable type="desktop-id">app.ony.Ony.desktop</launchable>
   <content_rating type="oars-1.1"/>

@@ -1,7 +1,7 @@
 # Ony
 
 A remote connection manager for macOS, Linux and Windows that opens mRemoteNG's
-`confCons.xml` as it is: SSH (with key login), Telnet, SFTP, then RDP, HTTP/HTTPS and VNC.
+`confCons.xml` as it is: SSH (with key login), SFTP, RDP, then HTTP/HTTPS and VNC.
 Ony is the cross-platform rewrite of [mRemoteNXT](https://github.com/cremenescu/mRemoteNXT),
 in Rust: a [GPUI](https://www.gpui.rs) interface, Alacritty's terminal engine
 (`alacritty_terminal`), and the system's own web view for HTTP/HTTPS (WKWebView on macOS,
@@ -17,7 +17,7 @@ Phase 1 (foundation and SSH) has started. Done so far:
   mRemoteNXT does. It also handles mRemoteNG's encryption (AES-GCM with PBKDF2-SHA1, and reading
   the AES-CBC scheme of 1.75 and older) and Ony's master-password rules.
 - **`onyprobe`**: reads a file and writes it back, to show what a save would change.
-- **`ony-ssh`**: the ssh, sftp and telnet commands for a connection, through its jump hosts;
+- **`ony-ssh`**: the ssh and sftp commands for a connection, through its jump hosts;
   SSH key and agent login (`OnySSHAuth`, `OnySSHIdentityFile`, inheritable); and the askpass
   broker, which answers ssh's password and passphrase prompts from the app instead of reading
   the terminal (macOS and Linux; Windows still to come). Its tests run real `sshd` servers.

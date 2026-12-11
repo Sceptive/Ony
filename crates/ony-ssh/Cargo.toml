@@ -1,6 +1,6 @@
 [package]
 name = "ony-ssh"
-description = "Ony's SSH, SFTP and Telnet: the commands to run, SSH key login, and the askpass broker that answers ssh's prompts"
+description = "Ony's SSH and SFTP: the commands to run, SSH key login, and the askpass broker that answers ssh's prompts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
