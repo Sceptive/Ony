@@ -651,6 +651,70 @@ async fn a_connection_can_say_whether_its_desktop_is_kept_awake(cx: &mut TestApp
     assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
 }
 
+/// A network typed into Quick Connect is scanned, and what answers on the protocol's port
+/// becomes a connection in a folder of the open file. The listener here is on the loopback,
+/// so nothing leaves the machine.
+#[gpui_kit::test]
+async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppContext) {
+    use std::net::TcpListener;
+
+    setup(cx);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().unwrap().port();
+    let (path, _id) = file_with_connection("scan.xml");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+
+    // One address, and the port typed after it rather than the protocol's own.
+    cx.update_window(window, |_, window, cx| {
+        ws.update(cx, |w, cx| w.quick_connect_text(&format!("127.0.0.1/32:{port}"), window, cx))
+    })
+    .unwrap();
+
+    // The folder is named after the range and the protocol, and holds the address.
+    let found = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            let cons = w.doc.as_ref().unwrap().cons();
+            cons.all_nodes()
+                .into_iter()
+                .filter_map(|n| {
+                    let node = cons.get(n)?;
+                    let parent = cons.parent(n).and_then(|p| cons.get(p)).map(|p| p.name().to_owned());
+                    Some((node.name().to_owned(), cons.protocol_type(n).to_owned(), cons.port(n), parent))
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    cx.wait_for(window, Duration::from_secs(20), |_, cx| {
+        let w = ws.read(cx);
+        let cons = w.doc.as_ref().unwrap().cons();
+        cons.all_nodes().iter().any(|&n| cons.get(n).is_some_and(|x| x.name() == "127.0.0.1"))
+    })
+    .await;
+    let nodes = found(cx);
+    let (_, protocol, scanned_port, parent) =
+        nodes.iter().find(|(name, ..)| name == "127.0.0.1").expect("the address that answered").clone();
+    assert_eq!(protocol, "RDP", "the protocol beside the field");
+    assert_eq!(scanned_port, i64::from(port), "the port typed after the range");
+    assert_eq!(parent.as_deref(), Some("127.0.0.1/32 (RDP)"), "in a folder named after the range");
+    assert!(cx.update(|cx| ws.read(cx).dirty), "the file has something to save");
+
+    // A scan that finds nothing adds nothing: the same range once the listener is gone.
+    drop(listener);
+    let before = found(cx).len();
+    cx.update_window(window, |_, window, cx| {
+        ws.update(cx, |w, cx| w.quick_connect_text(&format!("127.0.0.2/32:{port}"), window, cx))
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(20), |w, cx| {
+        // The dialog saying nothing answered is the end of that scan.
+        w.has_active_dialog(cx)
+    })
+    .await;
+    assert_eq!(found(cx).len(), before, "a scan that found nothing added nothing");
+}
+
 #[gpui_kit::test]
 async fn a_moved_window_is_remembered_for_the_next_one(cx: &mut TestAppContext) {
     setup(cx);
