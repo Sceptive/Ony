@@ -23,7 +23,7 @@ folded into it, or into the phase sign-offs, as the work is scheduled.
   not a check of what the window shows.
 
 **What is still unchecked.** Everything a person would do with the running app — opening a
-file, SSH with a password and with a key, SFTP, telnet, the terminal, the editor, settings,
+file, SSH with a password and with a key, SFTP, the terminal, the editor, settings,
 Quick Connect — because the OculiX suite does not run on Linux (3.3) and this was one machine,
 one distribution, one card, and XWayland rather than a real X11 session. Nor has any package
 been built or installed (3.4).
@@ -36,7 +36,7 @@ been built or installed (3.4).
   secret store through Secret Service (`keyring` with `async-secret-service`); the interface
   font size from GNOME's `gsettings` or KDE's `kdeglobals`.
 - **`ony-ssh`.** The askpass broker is a Unix socket under `XDG_RUNTIME_DIR`, which is the same
-  code macOS uses, and `ssh`, `sftp`, `telnet` and `ssh-keygen` are looked for in
+  code macOS uses, and `ssh`, `sftp` and `ssh-keygen` are looked for in
   `/usr/bin`, `/bin`, `/usr/local/bin`, then `PATH`. Its `sshd` integration tests are
   OS-neutral (`openssh-server` is in `build/deps.env`).
 - **The app.** `gpui-kit` brings both Linux backends; shortcuts fall back to Ctrl+Shift where
@@ -147,7 +147,7 @@ something that says the desktop's clipboard has changed without reading it on ev
 | 3.1 | **The secret store is on by default off macOS** (`DEFAULT_ENABLED`), and the first read happens while the file is opened at start-up (`startup::open`). On a desktop with no Secret Service — a minimal Wayland session without gnome-keyring, say — that call fails, or waits on a D-Bus timeout before the window appears. The error is printed to stderr, or shown only when "Remember" is ticked. The machine this was checked on runs gnome-keyring, so the start-up path without a store was not exercised. | `crates/ony-platform/src/secrets.rs`, `crates/ony-app/src/startup.rs` |
 | 3.2 | **No screenshots on Linux.** `Window::render_to_image` has no Linux implementation in `gpui-pre` (the platform default bails with "not implemented for this platform"), so the `screenshot` feature, which the documentation images and the GUI suite's reference pictures come from, works on macOS only. | `gpui-pre-linux` 0.3.16 |
 | 3.3 | **The GUI suite is macOS-only**, although AGENTS.md says it runs on macOS, Linux X11 and Windows: `gui-tests.sh` exits on anything but Darwin, `OnyLibrary.py` reads its pictures from `tests/gui/images/macos` and defaults its shortcuts to Cmd. | `scripts/gui-tests.sh`, `tests/gui/OnyLibrary.py` |
-| 3.4 | **The packages have never been built or installed.** The Flatpak manifest says itself that whether `ssh`, `sftp` and `telnet` are in the freedesktop 24.08 runtime has not been tried (telnet almost certainly is not); the AppImage must carry or declare libxkbcommon, the xcb libraries and Wayland; the `.deb` depends only on `$auto, openssh-client`. The desktop file claims `MimeType=application/xml`, which is every XML file on the machine. | `scripts/package-linux.sh`, `packaging/linux/*` |
+| 3.4 | **The packages have never been built or installed.** The Flatpak manifest says itself that whether `ssh` and `sftp` are in the freedesktop 24.08 runtime has not been tried; the AppImage must carry or declare libxkbcommon, the xcb libraries and Wayland; the `.deb` depends only on `$auto, openssh-client`. The desktop file claims `MimeType=application/xml`, which is every XML file on the machine. | `scripts/package-linux.sh`, `packaging/linux/*` |
 | 3.5 | The app's own 110 `Ony.*` strings exist in English only, and every non-macOS label is in that set ("Ctrl+Shift+W closes the tab", "the system's secret store"), so a Romanian or Turkish interface on Linux falls back to English exactly where the platform differs. | `resources/*.lproj` |
 
 ## The plan
@@ -159,7 +159,7 @@ Branch names follow AGENTS.md, one change per pull request.
 2. **`test/linux-first-run`** — half the work is done: `scripts/build.sh --debug --test`
    passes on Arch with the pinned toolchain, and the app starts on Wayland and on X11. What is
    left, half a day each: the hand checks of Phase 1's sign-off list on Linux (open a file,
-   SSH with a password and with a key, SFTP, telnet, the terminal, the editor, settings, Quick
+   SSH with a password and with a key, SFTP, the terminal, the editor, settings, Quick
    Connect), a release build, a second distribution (Debian or Fedora, where the package names
    differ and the CI runner lives), and a real X11 session rather than XWayland. Write the
    result into `docs/PHASE1_SIGNOFF.md`, which leaves Linux out today.
@@ -173,8 +173,8 @@ Branch names follow AGENTS.md, one change per pull request.
    implementation (offering one to `gpui-pre` is the better fix, 3.2). Fixes 3.3.
 5. **`feat/linux-packages`** — two to three days. Build and install all three packages on a
    clean Linux machine: `.deb` (add `xdg-desktop-portal` and a Vulkan driver to the
-   dependencies, `ssh`/`telnet` where they are needed), AppImage (check what it carries with
-   `ldd` on a bare machine), Flatpak (check `ssh`, `sftp`, `telnet` in the runtime and add
+   dependencies, `ssh` where it is needed), AppImage (check what it carries with
+   `ldd` on a bare machine), Flatpak (check `ssh` and `sftp` in the runtime and add
    modules for what is missing). Narrow the desktop file's MIME type. Fixes 3.4.
 6. **`feat/linux-web-view`** — Phase 3 leftover, one to two weeks. wry with WebKitGTK behind
    `ony-web`, `load-failed-with-tls-errors` plus
@@ -190,5 +190,5 @@ Branch names follow AGENTS.md, one change per pull request.
 8. **`docs/linux-strings`** — small, any time. Translate the `Ony.*` keys, or at least the
    platform ones, into the other six languages. Fixes 3.5.
 
-Items 1 to 5 make Linux a platform someone can use for SSH, SFTP, telnet and now RDP, and are
+Items 1 to 5 make Linux a platform someone can use for SSH, SFTP and now RDP, and are
 worth doing before 6, the web view, which is Phase 3's remaining work.

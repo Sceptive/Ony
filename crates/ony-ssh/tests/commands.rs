@@ -191,7 +191,8 @@ fn protocols_map_as_in_mremotenxt() {
     for (p, k) in [
         ("SSH1", Kind::Ssh),
         ("SSH2", Kind::Ssh),
-        ("Telnet", Kind::Telnet),
+        // Ony does not open Telnet; the attribute stays and the connection does not.
+        ("Telnet", Kind::Unsupported),
         ("HTTPS", Kind::Http),
         ("RDP", Kind::Rdp),
         ("VNC", Kind::Vnc),

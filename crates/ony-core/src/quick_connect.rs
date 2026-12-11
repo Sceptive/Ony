@@ -18,8 +18,10 @@
 use crate::model::{default_port, make_connection, swift_int, Node};
 
 /// The protocols Quick Connect offers, in the order its menu lists them. IntApp needs an
-/// External Tool to name and SSH1 is gone from OpenSSH, so neither is here.
-pub const PROTOCOLS: [&str; 6] = ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS"];
+/// External Tool to name, SSH1 is gone from OpenSSH, and Telnet is not opened any more, so
+/// none of the three is here. A Telnet connection already in a file keeps its attribute and
+/// its icon; it just does not open.
+pub const PROTOCOLS: [&str; 5] = ["RDP", "VNC", "SSH2", "HTTP", "HTTPS"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Address {
@@ -138,8 +140,8 @@ pub fn protocol_for_scheme(scheme: &str) -> Option<&'static str> {
     PROTOCOLS.iter().copied().find(|p| p.to_lowercase() == s)
 }
 
-/// The protocol a standard port stands for: 3389 RDP, 5900 VNC, 22 SSH2, 23 Telnet, 80
-/// HTTP, 443 HTTPS. None for any other port.
+/// The protocol a standard port stands for: 3389 RDP, 5900 VNC, 22 SSH2, 80 HTTP,
+/// 443 HTTPS. None for any other port, 23 included.
 pub fn protocol_for_port(port: u16) -> Option<&'static str> {
     PROTOCOLS.iter().copied().find(|p| default_port(p) == i64::from(port))
 }
@@ -177,6 +179,7 @@ pub fn icon_name(protocol: &str) -> &'static str {
     match protocol {
         "RDP" => "Remote Desktop",
         "SSH1" | "SSH2" => "SSH",
+        // Not offered any more, but a file may well hold one.
         "Telnet" => "Telnet",
         "HTTP" | "HTTPS" => "Web Server",
         "VNC" => "Workstation",

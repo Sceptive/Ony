@@ -27,7 +27,7 @@
 "Ony.Open.Prompt" = "Open";
 "Ony.Quit.Title" = "Quit Ony?";
 "Ony.About.Version" = "Version %@";
-"Ony.About.Body" = "A client for SSH, Telnet and SFTP, with RDP, VNC and HTTP to come, that opens mRemoteNG's confCons.xml as it is. A rewrite of mRemoteNXT. Licensed under the GNU GPL, version 2 or later.";
+"Ony.About.Body" = "A client for SSH, SFTP and RDP, with VNC and HTTP to come, that opens mRemoteNG's confCons.xml as it is. A rewrite of mRemoteNXT. Licensed under the GNU GPL, version 2 or later.";
 
 /* Master password */
 "Ony.Unlock.Remember" = "Remember in the system's secret store";

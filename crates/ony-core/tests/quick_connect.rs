@@ -92,10 +92,11 @@ fn history() {
 
 #[test]
 fn standard_ports() {
-    for (proto, port) in [("RDP", 3389), ("VNC", 5900), ("SSH2", 22), ("Telnet", 23), ("HTTP", 80), ("HTTPS", 443)] {
+    for (proto, port) in [("RDP", 3389), ("VNC", 5900), ("SSH2", 22), ("HTTP", 80), ("HTTPS", 443)] {
         assert_eq!(protocol_for_port(port), Some(proto));
     }
     assert_eq!(protocol_for_port(2222), None);
+    assert_eq!(protocol_for_port(23), None, "Telnet is not offered any more");
 }
 
 #[test]
@@ -107,7 +108,9 @@ fn protocol_to_connect_order() {
     ];
     let pick = |s: &str| protocol_to_connect(s, &history, "RDP");
     // 1. A scheme wins, even over a standard port of another protocol.
-    assert_eq!(pick("telnet://box:22").as_deref(), Some("Telnet"));
+    assert_eq!(pick("vnc://box:22").as_deref(), Some("VNC"));
+    // A scheme Ony does not open is not an address it can connect.
+    assert_eq!(pick("telnet://box:23"), None);
     // 2. A standard port, even over the history.
     assert_eq!(pick("web:3389").as_deref(), Some("RDP"));
     assert_eq!(pick("10.0.0.5:5900").as_deref(), Some("VNC"));

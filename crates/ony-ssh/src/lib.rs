@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! SSH, SFTP and Telnet for Ony: the commands to run, logging on with a key or an agent, and
+//! SSH and SFTP for Ony: the commands to run, logging on with a key or an agent, and
 //! the askpass broker that answers ssh's prompts. Runs the system's OpenSSH; no SSH protocol
 //! code of its own.
 

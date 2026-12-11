@@ -2,7 +2,7 @@
 // Ony
 
 //! From a connection in the file to the program a terminal tab runs: ssh through its jump
-//! hosts with an askpass broker for the passwords, sftp, or telnet.
+//! hosts with an askpass broker for the passwords, or sftp.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -74,10 +74,6 @@ pub fn start(
     let cons = doc.cons();
     match kind(cons, node) {
         Kind::Ssh => {}
-        Kind::Telnet => {
-            let l = command::telnet(cons.hostname(node), cons.port(node))?;
-            return Ok(Started { command: to_command(l, Vec::new()), broker: None });
-        }
         Kind::Rdp => return Err(ConnectError::NotYet("RDP")),
         Kind::Vnc => return Err(ConnectError::NotYet("VNC")),
         Kind::Http => return Err(ConnectError::NotYet("HTTP")),

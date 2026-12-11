@@ -13,12 +13,11 @@ use crate::askpass::PasswordQueue;
 use crate::auth::auth_for;
 use crate::command::Endpoint;
 
-/// What a connection opens as. Unknown protocols keep their attribute and open as
-/// `Unsupported`, as in mRemoteNXT.
+/// What a connection opens as. A protocol Ony does not open — Telnet among them, which it
+/// no longer does — keeps its attribute and opens as `Unsupported`, as in mRemoteNXT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Ssh,
-    Telnet,
     Http,
     Rdp,
     Vnc,
@@ -29,7 +28,6 @@ pub enum Kind {
 pub fn kind(cons: &ConfCons, node: NodeId) -> Kind {
     match cons.protocol_type(node) {
         "SSH1" | "SSH2" => Kind::Ssh,
-        "Telnet" => Kind::Telnet,
         "HTTP" | "HTTPS" => Kind::Http,
         "RDP" => Kind::Rdp,
         "VNC" => Kind::Vnc,

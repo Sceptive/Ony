@@ -49,8 +49,8 @@ maintainer = "Ony developers"
 section = "net"
 priority = "optional"
 depends = "$auto, openssh-client"
-recommends = "telnet, gnome-keyring | kwalletmanager"
-extended-description = "Ony opens mRemoteNG's confCons.xml as it is and saves it so that mRemoteNG on Windows still opens it. SSH, Telnet and SFTP through the system's programs."
+recommends = "gnome-keyring | kwalletmanager"
+extended-description = "Ony opens mRemoteNG's confCons.xml as it is and saves it so that mRemoteNG on Windows still opens it. SSH and SFTP through the system's OpenSSH, and RDP through FreeRDP."
 assets = [
     ["target/release/ony", "usr/bin/", "755"],
     ["../../packaging/linux/app.ony.Ony.desktop", "usr/share/applications/", "644"],

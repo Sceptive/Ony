@@ -31,7 +31,9 @@ use crate::workspace::Workspace;
 
 /// The protocols the editor offers: mRemoteNXT's list. A value from a newer mRemoteNG is
 /// listed as it is.
-const PROTOCOLS: [&str; 8] = ["RDP", "SSH2", "SSH1", "Telnet", "VNC", "HTTP", "HTTPS", "IntApp"];
+/// Telnet is not here: Ony does not open it. A connection that has it keeps it, and the
+/// picker shows it as the protocol this connection uses, as it does any other value.
+const PROTOCOLS: [&str; 7] = ["RDP", "SSH2", "SSH1", "VNC", "HTTP", "HTTPS", "IntApp"];
 pub(crate) const SSH_AUTH_MODES: [&str; 4] = ["auto", "password", "key", "agent"];
 const LABEL_WIDTH: f32 = 130.;
 
