@@ -168,6 +168,42 @@ async fn escape_in_a_question_is_its_cancel(cx: &mut TestAppContext) {
     assert!(answered.get());
 }
 
+/// Tab belongs to the program in the terminal, not to the window's focus order: gpui-base's
+/// Root binds Tab and Shift+Tab to step through the controls, and GPUI dispatches an action
+/// before any key listener, so without Ony's unbinding in the "Terminal" context the key
+/// moved the keyboard to a toolbar button and the shell never saw it.
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(cx: &mut TestAppContext) {
+    setup(cx);
+    // `cat` holds the pseudo-terminal open and types nothing of its own; the terminal's own
+    // echo puts what is sent on the screen, so the cursor says a tab arrived.
+    let command = ony_term::Command { program: "/bin/cat".into(), ..Default::default() };
+    let mut view = None;
+    let window: AnyWindowHandle = cx
+        .add_window(|window, cx| {
+            let v = cx.new(|cx| crate::terminal_view::TerminalView::new(command, cx));
+            view = Some(v.clone());
+            Root::new(v, window, cx)
+        })
+        .into();
+    let view = view.unwrap();
+    cx.update_window(window, |_, w, cx| {
+        let focus = view.read(cx).focus_handle().clone();
+        w.focus(&focus, cx);
+    })
+    .unwrap();
+
+    cx.update_window(window, |_, w, cx| w.press("tab", cx)).unwrap();
+    // The echoed tab moves the cursor to the next tab stop, the ninth column. wait_for
+    // panics when it does not come, which is the failure this test is for.
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| view.read(cx).screen().is_some_and(|s| s.cursor.1 == 8)).await;
+    cx.update_window(window, |_, w, cx| {
+        assert!(view.read(cx).focus_handle().is_focused(w), "Tab moved the keyboard out of the terminal");
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn every_theme_keeps_ibm_plex_and_readable_toolbar_text(cx: &mut TestAppContext) {
     setup(cx);
