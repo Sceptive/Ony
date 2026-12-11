@@ -496,3 +496,32 @@ fn every_ony_fixture_opens_and_reads_back_the_same() {
         assert_same_document(&doc, &back, &name);
     }
 }
+
+/// A `confCons.xml` with no `ConfVersion` reads as an empty one, and a save has to give it
+/// back empty. The XML writer puts 2.6 in its place, which would make the trip lossy.
+#[test]
+fn an_empty_conf_version_is_not_filled_in() {
+    let xml = "<?xml version=\"1.0\"?>\n<mrng:Connections xmlns:mrng=\"http://mremoteng.org\" Name=\"Connections\" \
+               EncryptionEngine=\"AES\" BlockCipherMode=\"GCM\" KdfIterations=\"1000\" \
+               FullFileEncryption=\"false\" Protected=\"x\" />";
+    let doc = parser::parse(xml.as_bytes(), PASSWORD).unwrap();
+    assert_eq!(doc.conf_version, "");
+    let text = ony_serializer::serialize(&doc, PASSWORD).unwrap();
+    assert!(text.contains("confVersion: \"\""), "{text}");
+    let back = ony_parser::parse(text.as_bytes(), PASSWORD).unwrap();
+    assert_eq!(back.conf_version, "");
+    assert_same_document(&doc, &back, "no ConfVersion");
+    // The XML writer still fills it in, which is its own tested behaviour.
+    assert!(ony_core::serializer::serialize(&doc, PASSWORD).unwrap().contains("ConfVersion=\"2.6\""));
+}
+
+/// A header key missing altogether is read as empty and written back as empty, so a hand-written
+/// file that leaves one out does not gain a value on its first save.
+#[test]
+fn a_missing_header_key_stays_missing_in_value() {
+    let doc = ony_parser::parse(b"ony: 1\nnodes: []\n", PASSWORD).unwrap();
+    assert_eq!((doc.conf_version.as_str(), doc.encryption_engine.as_str(), doc.protected.as_str()), ("", "", ""));
+    let text = ony_serializer::serialize(&doc, PASSWORD).unwrap();
+    let back = ony_parser::parse(text.as_bytes(), PASSWORD).unwrap();
+    assert_same_document(&doc, &back, "a bare header");
+}

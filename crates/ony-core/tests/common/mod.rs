@@ -39,30 +39,86 @@ fn named(extension: &str) -> Vec<String> {
     names
 }
 
-/// Whether two documents are the same tree, compared in the model rather than in either format's
-/// text. Comparing the text would hide a node both writers drop the same way.
+/// Whether two documents are the same tree, compared in the model rather than in either
+/// format's text. Comparing the text would hide a node both writers drop the same way.
 #[track_caller]
 pub fn assert_same_document(a: &ConfCons, b: &ConfCons, what: &str) {
-    assert_eq!(a.encryption_engine, b.encryption_engine, "{what}: encryption engine");
-    assert_eq!(a.block_cipher_mode, b.block_cipher_mode, "{what}: block cipher mode");
-    assert_eq!(a.kdf_iterations, b.kdf_iterations, "{what}: kdf iterations");
-    assert_eq!(a.full_file_encryption, b.full_file_encryption, "{what}: whole-file encryption");
-    assert_eq!(a.protected, b.protected, "{what}: protected");
-    assert_eq!(a.conf_version, b.conf_version, "{what}: conf version");
-    assert_eq!(a.all_nodes().len(), b.all_nodes().len(), "{what}: how many nodes");
-    same_level(a, b, a.roots(), b.roots(), what, "");
+    if let Err(why) = same_document(a, b) {
+        panic!("{what}: {why}");
+    }
 }
 
-fn same_level(a: &ConfCons, b: &ConfCons, left: &[NodeId], right: &[NodeId], what: &str, path: &str) {
-    assert_eq!(left.len(), right.len(), "{what}: how many nodes under {path:?}");
+/// The same comparison, for a fuzzer, which reports rather than panics.
+pub fn same_document(a: &ConfCons, b: &ConfCons) -> Result<(), String> {
+    let same = |name: &str, l: String, r: String| if l == r { Ok(()) } else { Err(format!("{name}: {l} / {r}")) };
+    same("encryption engine", a.encryption_engine.clone(), b.encryption_engine.clone())?;
+    same("block cipher mode", a.block_cipher_mode.clone(), b.block_cipher_mode.clone())?;
+    same("kdf iterations", a.kdf_iterations.to_string(), b.kdf_iterations.to_string())?;
+    same("whole-file encryption", a.full_file_encryption.to_string(), b.full_file_encryption.to_string())?;
+    same("protected", a.protected.clone(), b.protected.clone())?;
+    same("conf version", a.conf_version.clone(), b.conf_version.clone())?;
+    same("how many nodes", a.all_nodes().len().to_string(), b.all_nodes().len().to_string())?;
+    same_level(a, b, a.roots(), b.roots(), "")
+}
+
+fn same_level(a: &ConfCons, b: &ConfCons, left: &[NodeId], right: &[NodeId], path: &str) -> Result<(), String> {
+    if left.len() != right.len() {
+        return Err(format!("how many nodes under {path:?}: {} / {}", left.len(), right.len()));
+    }
     for (i, (&l, &r)) in left.iter().zip(right).enumerate() {
-        let (ln, rn) = (a.get(l).unwrap(), b.get(r).unwrap());
+        let (ln, rn) = (a.get(l).ok_or("a stale handle")?, b.get(r).ok_or("a stale handle")?);
         let here = format!("{path}/{i} {:?}", ln.name());
-        assert_eq!(ln.id(), rn.id(), "{what}: Id at {here}");
-        assert_eq!(ln.is_container(), rn.is_container(), "{what}: folder-ness at {here}");
-        assert_eq!(ln.attributes, rn.attributes, "{what}: attributes at {here}");
-        assert_eq!(ln.plugin_data, rn.plugin_data, "{what}: PluginData at {here}");
-        same_level(a, b, a.children(l), b.children(r), what, &here);
+        if ln.id() != rn.id() {
+            return Err(format!("Id at {here}: {} / {}", ln.id(), rn.id()));
+        }
+        if ln.is_container() != rn.is_container() {
+            return Err(format!("folder-ness at {here}"));
+        }
+        if ln.attributes != rn.attributes {
+            return Err(format!("attributes at {here}: {:?} / {:?}", ln.attributes, rn.attributes));
+        }
+        if ln.plugin_data != rn.plugin_data {
+            return Err(format!("PluginData at {here}"));
+        }
+        same_level(a, b, a.children(l), b.children(r), &here)?;
+    }
+    Ok(())
+}
+
+/// The seed for a fuzzer run: the same every time so a failure repeats, unless ONY_FUZZ_SEED
+/// says otherwise (`random`, or a number).
+pub fn fuzz_seed(suite: &str, default: u64) -> u64 {
+    let asked = std::env::var("ONY_FUZZ_SEED").unwrap_or_default();
+    let seed = if asked == "random" {
+        let mut b = [0u8; 8];
+        getrandom::getrandom(&mut b).unwrap();
+        u64::from_le_bytes(b) | 1
+    } else {
+        asked.parse().unwrap_or(default)
+    };
+    eprintln!("{suite}: seed {seed}. ONY_FUZZ_SEED={seed} cargo test --test {suite} repeats it.");
+    seed
+}
+
+/// SplitMix64: a small generator whose sequence depends only on its seed.
+pub struct SplitMix64(pub u64);
+
+impl SplitMix64 {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform in `0..n`, n > 0.
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
     }
 }
 
