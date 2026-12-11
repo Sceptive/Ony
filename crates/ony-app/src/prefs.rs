@@ -387,6 +387,11 @@ impl Prefs {
     pub fn rdp_scancode_typing(&self) -> bool {
         self.bool("rdpScancodeTyping", true)
     }
+    /// Moving the pointer in an RDP session while nobody is using it, so the remote desktop
+    /// does not lock itself. Off unless asked for: it defeats a lock someone may have set.
+    pub fn rdp_keep_awake(&self) -> bool {
+        self.bool("rdpKeepAwake", false)
+    }
     /// The session at the tab's size in Retina pixels rather than in points.
     pub fn rdp_optimize_for_retina(&self) -> bool {
         self.bool("rdpOptimizeForRetina", true)

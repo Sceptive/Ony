@@ -1931,8 +1931,20 @@ impl Render for Workspace {
 /// master password changes nothing; the name, description, icon and panel do not count.
 pub(crate) fn settings_fingerprint(doc: &Document, node: NodeId) -> u64 {
     use std::hash::{Hash, Hasher};
-    const IGNORED: [&str; 8] =
-        ["Name", "Descr", "Icon", "Panel", "InheritDescription", "InheritIcon", "InheritPanel", "Expanded"];
+    // What an open tab takes without connecting again: the cosmetic attributes, and
+    // "keep the desktop awake", which `RdpView::set_target` applies to the session as it is.
+    const IGNORED: [&str; 10] = [
+        "Name",
+        "Descr",
+        "Icon",
+        "Panel",
+        "InheritDescription",
+        "InheritIcon",
+        "InheritPanel",
+        "Expanded",
+        ony_core::model::KEEP_AWAKE_ATTRIBUTE,
+        ony_core::model::INHERIT_KEEP_AWAKE_ATTRIBUTE,
+    ];
     let c = doc.cons();
     let mut nodes = Vec::new();
     for start in std::iter::once(node).chain(c.jump_chain(node)) {

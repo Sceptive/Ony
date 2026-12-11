@@ -12,6 +12,7 @@
 //! and [`Event::Frame`] says only that there is one, once until it is taken.
 
 pub mod clipboard;
+pub mod idle;
 pub mod keys;
 pub mod trust;
 

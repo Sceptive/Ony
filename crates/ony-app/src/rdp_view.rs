@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 #[cfg(not(test))]
@@ -45,20 +45,39 @@ use crate::strings::{t, tf};
 /// The reconnect tries the engine makes before it gives up (RDPCore.c's count).
 const RECONNECT_TRIES: u32 = 10;
 
+/// "Keep remote desktops awake": how long the person's own input has to have stopped before
+/// Ony moves the pointer in the session, and how often it moves it then (give or take, see
+/// `ony_rdp::idle`). A minute of quiet is longer than a pause for thought and shorter than
+/// any lock worth defeating; the moves are then well inside Windows' usual five.
+#[cfg(not(test))]
+const KEEP_AWAKE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(45));
+/// In the tests, short enough that the suite is not held up by it.
+#[cfg(test)]
+const KEEP_AWAKE: (Duration, Duration) = (Duration::from_millis(80), Duration::from_millis(60));
+
+/// How often the view looks at whether a nudge is due.
+#[cfg(not(test))]
+const KEEP_AWAKE_POLL: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const KEEP_AWAKE_POLL: Duration = Duration::from_millis(20);
+
 /// Once at launch: the key monitor RDP tabs read, OpenSSL's legacy provider (NTLM needs
-/// MD4) and FreeRDP's log, verbose into ~/Library/Logs/Ony when diagnostic logging is on.
+/// MD4) and FreeRDP's log, verbose into the system's log folder when diagnostic logging is
+/// on (~/Library/Logs/Ony on a Mac, the data folder's `logs` elsewhere).
 pub fn init(cx: &mut App) {
     ony_platform::key_events::install();
     // In the app bundle the legacy provider sits in Contents/Frameworks; a build run from
-    // target/ finds Homebrew's through OpenSSL's own path.
+    // target/ finds Homebrew's through OpenSSL's own path. Elsewhere the system's OpenSSL
+    // knows where its own modules are, so there is nothing to point it at.
+    #[cfg(target_os = "macos")]
     let bundled = std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.parent()?.join("Frameworks")))
         .filter(|d| d.join("legacy.dylib").exists());
+    #[cfg(not(target_os = "macos"))]
+    let bundled: Option<std::path::PathBuf> = None;
     ony_rdp::init_crypto(bundled.as_deref());
-    let logs = std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join("Library/Logs/Ony"))
-        .unwrap_or_else(|| std::env::temp_dir().join("ony-logs"));
+    let logs = log_folder();
     let on = Prefs::global(cx).diagnostic_logging();
     if on {
         let _ = std::fs::create_dir_all(&logs);
@@ -137,6 +156,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, shared_folder: &
         resolution: c.resolution(node).to_owned(),
         automatic_resize: c.automatic_resize(node),
         authentication_level: c.rdp_authentication_level(node).to_owned(),
+        keep_awake: c.rdp_keep_awake(node),
     }
 }
 
@@ -159,6 +179,9 @@ pub struct Target {
     pub automatic_resize: bool,
     /// `RDPAuthenticationLevel`.
     pub authentication_level: String,
+    /// `OnyRdpKeepAwake`: this connection's answer about moving the pointer while nobody is
+    /// using the tab. None: it does not say, so the preference decides.
+    pub keep_awake: Option<bool>,
 }
 
 /// How the desktop is sized.
@@ -282,6 +305,14 @@ pub struct RdpView {
     pointer_shown: bool,
     _pump: Task<()>,
     _clipboard_poll: Task<()>,
+    /// "Keep remote desktops awake": when to move the pointer, and the last time anything
+    /// was moved — by the person (`last_input`) or by Ony (`last_nudge`).
+    keep_awake: KeepAwake,
+    last_input: Instant,
+    last_nudge: Instant,
+    /// Where the pointer was last sent, which a nudge moves on from.
+    last_point: (i32, i32),
+    _keep_awake_poll: Task<()>,
 }
 
 impl RdpView {
@@ -316,6 +347,13 @@ impl RdpView {
                 break;
             }
         });
+        // The pointer moved for the person while they are away, if they asked for that.
+        let keep_awake_poll = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(KEEP_AWAKE_POLL).await;
+            if this.update(cx, |v, cx| v.keep_awake(cx)).is_err() {
+                break;
+            }
+        });
         RdpView {
             target,
             sizing,
@@ -343,6 +381,11 @@ impl RdpView {
             pointer_shown: false,
             _pump: pump,
             _clipboard_poll: clipboard_poll,
+            keep_awake: KeepAwake::new(KEEP_AWAKE.0, KEEP_AWAKE.1),
+            last_input: Instant::now(),
+            last_nudge: Instant::now(),
+            last_point: (0, 0),
+            _keep_awake_poll: keep_awake_poll,
         }
     }
 
@@ -363,10 +406,41 @@ impl RdpView {
     }
 
     /// Sends Ctrl+Alt+Del.
-    pub fn send_ctrl_alt_del(&self) {
+    pub fn send_ctrl_alt_del(&mut self) {
+        self.person_acted();
         if let Some(s) = &self.session {
             s.ctrl_alt_del();
         }
+    }
+
+    /// Whether this session is to be kept awake: what the connection says, and failing that
+    /// what Settings says.
+    fn keep_awake_wanted(&self, cx: &App) -> bool {
+        self.target.keep_awake.unwrap_or_else(|| Prefs::global(cx).rdp_keep_awake())
+    }
+
+    /// The person did something in the tab, so the session needs no help staying awake.
+    fn person_acted(&mut self) {
+        self.last_input = Instant::now();
+    }
+
+    /// Moves the pointer a few pixels when the person has been idle long enough and the
+    /// setting asks for it, so the remote desktop does not lock itself while they are away.
+    /// Only the pointer moves: see `ony_rdp::idle`.
+    fn keep_awake(&mut self, cx: &mut Context<Self>) {
+        if self.state != State::Up || !self.keep_awake_wanted(cx) {
+            return;
+        }
+        let Some(session) = &self.session else { return };
+        let now = Instant::now();
+        if !self.keep_awake.due(now - self.last_input, now - self.last_nudge) {
+            return;
+        }
+        let to = self.keep_awake.nudge(self.last_point, self.desktop);
+        session.mouse_move(to.0, to.1);
+        // Not last_input: the person is still away, however often Ony moves the pointer.
+        self.last_point = to;
+        self.last_nudge = now;
     }
 
     /// The desktop size to ask for in a tab of `area`, and the scale.
@@ -801,15 +875,19 @@ impl RdpView {
 
     fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.person_acted();
         let (Some(s), Some(b)) = (&self.session, Self::button(e.button)) else { return };
         let (x, y) = self.remote_point(e.position);
+        self.last_point = (x, y);
         s.mouse_button(b, true, x, y);
         cx.stop_propagation();
     }
 
     fn mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.person_acted();
         let (Some(s), Some(b)) = (&self.session, Self::button(e.button)) else { return };
         let (x, y) = self.remote_point(e.position);
+        self.last_point = (x, y);
         s.mouse_button(b, false, x, y);
         cx.stop_propagation();
     }
@@ -826,13 +904,16 @@ impl RdpView {
         if !self.picture.contains(&e.position) && e.pressed_button.is_none() {
             return;
         }
+        self.person_acted();
         if let Some(s) = &self.session {
             let (x, y) = self.remote_point(e.position);
+            self.last_point = (x, y);
             s.mouse_move(x, y);
         }
     }
 
     fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.person_acted();
         let Some(s) = &self.session else { return };
         // Lines as they are; a trackpad's pixels in notches of about a line.
         self.wheel += match e.delta {
@@ -877,6 +958,7 @@ impl RdpView {
     /// still the window's.
     #[cfg(target_os = "macos")]
     fn send_key(&mut self, _keystroke: &Keystroke, down: bool) -> bool {
+        self.person_acted();
         let (Some(s), Some(k)) = (&self.session, Self::mac_key(down)) else { return false };
         s.send(&self.keys.key(&k, &self.key_settings));
         true
@@ -884,6 +966,7 @@ impl RdpView {
 
     #[cfg(not(target_os = "macos"))]
     fn send_key(&mut self, keystroke: &Keystroke, down: bool) -> bool {
+        self.person_acted();
         let (Some(s), Some(k)) = (&self.session, Self::named_key(keystroke, down)) else { return false };
         s.send(&self.keys.named_key(&k, &self.key_settings));
         true
