@@ -12,6 +12,10 @@ aes-gcm = "0.10"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }
 getrandom = "0.2"
+# A pure-Rust YAML 1.2 event parser for the .ony reader. Its Scalar event carries the
+# string and the style it was written in, so every value can stay a string: no serde, no
+# type coercion. It parses only; the writer is Ony's own (docs/ONY_FORMAT.md).
+granit-parser = "1.3"
 md-5 = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 quick-xml = "0.37"
