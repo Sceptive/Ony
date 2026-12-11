@@ -74,12 +74,12 @@ Found along the way and fixed in Ony; mRemoteNXT still has them:
 - Jump hosts ignore the app's known_hosts, because ssh passes `-o` options to the target only.
 - Passwords are matched to hosts by substring, so a password for `db` is also given to `db2`.
 
-Phase 2 (RDP), macOS only, in progress:
+Phase 2 (RDP), in progress; macOS first, and since 2026-12-10 built on Linux as well (see [LINUX_SUPPORT.md](LINUX_SUPPORT.md)):
 
-- **Engine:** `ony-engines-sys` builds mRemoteNXT's RDPCore.c and RDPSound.c (commit c0925dd) against Homebrew's FreeRDP 3. Sound plays through RDPSound.c's own CoreAudio output, not cpal, on macOS. `ony-rdp` wraps the engine: sessions, the latest-frame slot, input, resize, statistics, and the clipboard calls (not yet used by the app).
+- **Engine:** `ony-engines-sys` builds mRemoteNXT's RDPCore.c and RDPSound.c (commit c0925dd) against Homebrew's FreeRDP 3 on macOS, and RDPCore.c against the distribution's FreeRDP 3 on Linux, where the five Darwin calls in it are `#ifdef`-guarded. Sound plays through RDPSound.c's own CoreAudio output, not cpal, on macOS; on Linux FreeRDP's own rdpsnd backend (PulseAudio, ALSA) plays it and RDPSoundNone.c registers nothing. `ony-rdp` wraps the engine: sessions, the latest-frame slot, input, resize, statistics, and the clipboard calls (not yet used by the app).
 - **RDP tab** (`crates/ony-app/src/rdp_view.rs`):
   - the remote desktop as a GPUI image, letterboxed, with Fit to window (following the tab when AutomaticResize is on), a fixed resolution, and Smart size;
-  - mouse, wheel, and keys from macOS key codes through the ported scancode table, with Option as Alt and Command as Ctrl as in mRemoteNXT's settings;
+  - mouse, wheel, and keys from macOS key codes through the ported scancode table, with Option as Alt and Command as Ctrl as in mRemoteNXT's settings; off macOS from GPUI's key names through a table of the same scancodes (`keys::NamedKey`), which types every layout correctly and places a shortcut by its name's US position until risk 3's patch lands;
   - the keyboard layout sent as a Windows KLID from the macOS input source, with the notice for layouts that have only a close match;
   - the gateway, with its own or the same credentials, and the gateway's messages;
   - the drive share;

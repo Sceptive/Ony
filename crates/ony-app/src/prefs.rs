@@ -381,6 +381,9 @@ impl Prefs {
         self.string("rdpCommandAsCtrl", "both")
     }
     /// Typing by key position once the server knows the layout (needed by PowerShell).
+    /// macOS only: elsewhere GPUI reports no key position to announce a layout for, so
+    /// typing goes out as characters (see `rdp_view::RdpView::apply_prefs`).
+    #[cfg(target_os = "macos")]
     pub fn rdp_scancode_typing(&self) -> bool {
         self.bool("rdpScancodeTyping", true)
     }

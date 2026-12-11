@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Where the RDP engine is not built yet (Linux, Windows): a session that never starts, so
-//! the interface compiles the same everywhere and says why.
+//! Where the RDP engine is not built yet (Windows): a session that never starts, so the
+//! interface compiles the same everywhere and says why.
 
 use std::sync::Arc;
 

@@ -29,7 +29,12 @@ use futures::StreamExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ony_rdp::keys::{CommandAsCtrl, KeySettings, KeyState, MacKey, Match, Modifiers};
+use ony_rdp::idle::KeepAwake;
+#[cfg(not(target_os = "macos"))]
+use ony_rdp::keys::NamedKey;
+use ony_rdp::keys::{CommandAsCtrl, KeySettings, KeyState, Modifiers};
+#[cfg(target_os = "macos")]
+use ony_rdp::keys::{MacKey, Match};
 use ony_rdp::trust::{self, Policy, Store, Verdict};
 use ony_rdp::{CertificateQuestion, Config, Event, Handler, Session};
 
@@ -59,6 +64,19 @@ pub fn init(cx: &mut App) {
         let _ = std::fs::create_dir_all(&logs);
     }
     ony_rdp::set_diagnostic_logging(on, &logs);
+}
+
+/// Where the engine's diagnostic log goes: the folder each system keeps logs in.
+fn log_folder() -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return std::path::PathBuf::from(home).join("Library/Logs/Ony");
+        }
+    } else if let Some(places) = ony_platform::paths::Places::detect() {
+        // XDG keeps no folder for logs; they belong with the data, as the backups do.
+        return places.data.join("logs");
+    }
+    std::env::temp_dir().join("ony-logs")
 }
 
 /// The certificates trusted with "Trust and Connect", one store for every window.
@@ -333,7 +351,8 @@ impl RdpView {
     }
 
     /// For the tests: whether a picture is shown, the desktop size, and where the picture is.
-    #[cfg(test)]
+    /// Only the RDP suite reads it, and that runs where the engine is built.
+    #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
     pub(crate) fn shown(&self) -> (bool, (u32, u32), Bounds<Pixels>) {
         (self.image.is_some() && self.state == State::Up, self.desktop, self.picture)
     }
@@ -371,14 +390,23 @@ impl RdpView {
         config.legacy_graphics =
             config.legacy_graphics || prefs.legacy_graphics_hosts().contains(&config.host.to_lowercase());
         self.key_settings = KeySettings {
-            option_sends_alt: prefs.rdp_option_sends_alt(),
+            // Only a Mac has an Option key that types characters of its own; elsewhere Alt
+            // is Alt and the server hears it as one.
+            option_sends_alt: cfg!(not(target_os = "macos")) || prefs.rdp_option_sends_alt(),
             command_as_ctrl: CommandAsCtrl::from_pref(&prefs.rdp_command_as_ctrl()),
             layout_exact: false,
             iso: ony_platform::key_events::keyboard_is_iso(),
         };
         // The layout goes out with the logon: without it the server reads key positions
         // through whatever layout the session happens to have.
+        //
+        // Off macOS this is left alone: GPUI reports a key by name and not by position
+        // (gpui-pre 0.3.16), so Ony cannot say which key was pressed, only what it types.
+        // Typing goes out as characters, which every layout types correctly; announcing a
+        // layout would only make the server read those characters as other keys. The
+        // development plan's risk 3 is the GPUI patch that would settle it.
         self.keyboard_notice = None;
+        #[cfg(target_os = "macos")]
         if prefs.rdp_scancode_typing() {
             let id = ony_platform::key_events::input_source_id().unwrap_or_default();
             let name = id.rsplit('.').next().unwrap_or("?").to_owned();
@@ -821,6 +849,7 @@ impl RdpView {
     }
 
     /// The key event AppKit recorded for the one GPUI is handling.
+    #[cfg(target_os = "macos")]
     fn mac_key(down: bool) -> Option<MacKey> {
         let raw = ony_platform::key_events::last()?;
         (!raw.flags_changed).then(|| MacKey {
@@ -832,22 +861,57 @@ impl RdpView {
         })
     }
 
-    fn key_down(&mut self, _: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some(s), Some(k)) = (&self.session, Self::mac_key(true)) else { return };
-        s.send(&self.keys.key(&k, &self.key_settings));
-        cx.stop_propagation();
+    /// The key as GPUI gives it, where no key monitor of the system's own stands behind it.
+    /// A key held with Super is the window manager's or the app's, never the session's.
+    #[cfg(not(target_os = "macos"))]
+    fn named_key(keystroke: &Keystroke, down: bool) -> Option<NamedKey> {
+        (!keystroke.modifiers.platform).then(|| NamedKey {
+            name: keystroke.key.clone(),
+            down,
+            modifiers: engine_modifiers(&keystroke.modifiers),
+            text: keystroke.key_char.clone().unwrap_or_default(),
+        })
     }
 
-    fn key_up(&mut self, _: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some(s), Some(k)) = (&self.session, Self::mac_key(false)) else { return };
+    /// Sends one key press or release to the server. False: nothing was sent, so the key is
+    /// still the window's.
+    #[cfg(target_os = "macos")]
+    fn send_key(&mut self, _keystroke: &Keystroke, down: bool) -> bool {
+        let (Some(s), Some(k)) = (&self.session, Self::mac_key(down)) else { return false };
         s.send(&self.keys.key(&k, &self.key_settings));
-        cx.stop_propagation();
+        true
     }
 
-    fn modifiers_changed(&mut self, _: &ModifiersChangedEvent, _: &mut Window, _: &mut Context<Self>) {
+    #[cfg(not(target_os = "macos"))]
+    fn send_key(&mut self, keystroke: &Keystroke, down: bool) -> bool {
+        let (Some(s), Some(k)) = (&self.session, Self::named_key(keystroke, down)) else { return false };
+        s.send(&self.keys.named_key(&k, &self.key_settings));
+        true
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.send_key(&event.keystroke, true) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.send_key(&event.keystroke, false) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn modifiers_changed(&mut self, event: &ModifiersChangedEvent, _: &mut Window, _: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
-        let Some(raw) = ony_platform::key_events::last() else { return };
-        s.send(&self.keys.modifiers_changed(Modifiers::from_ns_flags(raw.flags), &self.key_settings));
+        #[cfg(target_os = "macos")]
+        let modifiers = {
+            let _ = event;
+            let Some(raw) = ony_platform::key_events::last() else { return };
+            Modifiers::from_ns_flags(raw.flags)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let modifiers = engine_modifiers(&event.modifiers);
+        s.send(&self.keys.modifiers_changed(modifiers, &self.key_settings));
     }
 
     /// Lets go of every modifier the server holds, so none sticks when the tab loses the keyboard.
@@ -864,6 +928,13 @@ impl Drop for RdpView {
         // The session closes as it drops; the engine's thread ends in the background.
         self.session.take();
     }
+}
+
+/// GPUI's modifiers as the engine reads them. Alt stands for the Mac's Option, and Super is
+/// the system's: the engine never hears it.
+#[cfg(not(target_os = "macos"))]
+fn engine_modifiers(m: &gpui_kit::Modifiers) -> Modifiers {
+    Modifiers { control: m.control, shift: m.shift, option: m.alt, ..Default::default() }
 }
 
 /// The remote's pointer as a Mac pointer, `scale` points per remote pixel.

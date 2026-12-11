@@ -2,8 +2,9 @@
 // Ony
 
 //! RDP sessions for Ony: the engine mRemoteNXT runs (`RDPCore.c` over FreeRDP 3, in
-//! `ony-engines-sys`) behind a safe interface, the key tables that turn Mac keys into what
-//! Windows reads, and the certificate trust that decides which servers are believed.
+//! `ony-engines-sys`) behind a safe interface, the key tables that turn this machine's keys
+//! into what Windows reads, and the certificate trust that decides which servers are
+//! believed.
 //!
 //! A [`Session`] runs on the engine's own thread. What it has to say arrives through a
 //! [`Handler`], also on that thread: the interface copies what it needs and wakes itself.
@@ -17,9 +18,9 @@ pub mod trust;
 mod types;
 pub use types::*;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod session;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[path = "session_stub.rs"]
 mod session;
 pub use session::*;

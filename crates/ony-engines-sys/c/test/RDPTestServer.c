@@ -416,8 +416,12 @@ static BOOL on_peer_accepted(freerdp_listener *listener, freerdp_peer *peer) {
     if (!session) return FALSE;
     session->server = server;
     session->peer = peer;
+    // Ony: a BSD socket option. Where there is none, a write to a closed peer raises
+    // SIGPIPE instead, which the Rust test binary this is linked into already ignores.
+#ifdef SO_NOSIGPIPE
     int one = 1;
     setsockopt(peer->sockfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
 
     pthread_mutex_lock(&server->lock);
     session->index = ++server->connections;
@@ -459,7 +463,12 @@ RDPTestServer *rdptest_start(RDPTestServerOptions options) {
     pthread_mutex_init(&server->lock, NULL);
 
     int fd = socket(AF_INET, SOCK_STREAM, 0);
+    // Ony: sin_len is the BSDs' own field; elsewhere the struct has no length in it.
+#ifdef __APPLE__
     struct sockaddr_in addr = { .sin_len = sizeof addr, .sin_family = AF_INET };
+#else
+    struct sockaddr_in addr = { .sin_family = AF_INET };
+#endif
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t length = sizeof addr;
     if (fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(fd, 16) != 0 ||

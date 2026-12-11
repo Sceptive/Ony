@@ -33,8 +33,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # The UI tests (src/ui_tests.rs): headless windows, clicks and key presses.
 gpui-kit = { workspace = true, features = ["test-support"] }
 
-# The RDP tab against the tests' RDP server (src/ui_tests.rs).
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The RDP tab against the tests' RDP server (src/ui_tests.rs), where the engine is built.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
 ony-engines-sys = { workspace = true, features = ["test-server"] }
 
 [features]

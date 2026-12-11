@@ -5,10 +5,10 @@
 //! writing it out keeps libclang out of the build. Every type and order here follows the
 //! header; change both together.
 //!
-//! Only on macOS for now. The safe interface is `ony-rdp`.
+//! On macOS and Linux; Windows comes later. The safe interface is `ony-rdp`.
 
 #![allow(non_camel_case_types)]
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::ffi::{c_char, c_int, c_void};
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! What a session says and keeps, on every system (the engine itself runs on macOS only).
+//! What a session says and keeps, on every system (the engine itself is built on macOS and
+//! Linux; see ony-engines-sys).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

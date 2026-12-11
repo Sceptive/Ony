@@ -124,7 +124,14 @@ binaries=(ony onyprobe ony-askpass)
 for bin in "${binaries[@]}"; do
     cp "target/$profile/$bin$exe" "$out/"
 done
-if [ "$os" = macos ] && otool -L "$out/ony" | grep -q freerdp-server; then
+# The RDP test server (ony-engines-sys' test-server feature) must never reach a binary that
+# is shipped: it listens, and it is only ever wanted inside `cargo test`.
+case "$os" in
+    macos) links=$(otool -L "$out/ony" 2>/dev/null || true) ;;
+    linux) links=$(ldd "$out/ony" 2>/dev/null || true) ;;
+    *) links="" ;;
+esac
+if printf '%s' "$links" | grep -q freerdp-server; then
     die "dist/$target/ony links the RDP test server: a test build was collected"
 fi
 
