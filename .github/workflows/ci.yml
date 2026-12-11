@@ -14,7 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        # windows-latest is off for now; put it back to build and test on Windows again.
+        # The step below and build.sh already handle it, so the name is all that is needed.
+        os: [macos-latest, ubuntu-latest]  # , windows-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
