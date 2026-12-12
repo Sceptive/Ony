@@ -4,8 +4,9 @@
 # (scripts/package-*.sh), and keeps them as the run's artifacts.
 #
 # Runs on a version tag (v0.1.0) and from the Actions tab ("Run workflow") to try it.
-# Unsigned for now: the macOS app is signed ad hoc. The draft release, checksums, Linux arm64
-# and signing come in later steps.
+# Every run ends with the packages and their SHA256SUMS as one artifact. A tag also makes a
+# draft GitHub Release of them, to be checked and published by hand; a version with a suffix
+# (0.2.0-rc1) is marked a pre-release. Unsigned for now: the macOS app is signed ad hoc.
 
 name: Release
 
@@ -107,3 +108,51 @@ jobs:
             dist/*.deb
             dist/*.AppImage
           if-no-files-found: error
+
+  publish:
+    name: Checksums and draft release
+    needs: [version, macos, linux]
+    runs-on: ubuntu-24.04
+    # Only this job writes: the release (contents) and the provenance (id-token, attestations).
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: ony-*
+          merge-multiple: true
+          path: dist
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+      # Build provenance: who built each package, from which commit, with which workflow
+      # (gh attestation verify <file> --repo Sceptive/ony). GitHub keeps it for public
+      # repositories, and for private ones only on GitHub Enterprise Cloud.
+      - if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Make the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::a release for $TAG already exists; delete it to make it again"
+              exit 1
+          fi
+          flags=(--draft --verify-tag --generate-notes --title "Ony $VERSION")
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/*
