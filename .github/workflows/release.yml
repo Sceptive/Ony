@@ -82,6 +82,8 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/install-deps.sh
+      # appstreamcli checks the AppStream metadata before the AppImage is made.
+      - run: sudo apt-get install -y --no-install-recommends appstream
       - name: Install cargo-deb
         run: cargo install --locked "cargo-deb@$CARGO_DEB_VERSION"
       - name: Install linuxdeploy

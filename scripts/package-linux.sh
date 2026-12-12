@@ -53,7 +53,16 @@ if [ -n "$linuxdeploy" ]; then
     install -Dm644 packaging/linux/app.ony.Ony.metainfo.xml "$appdir/usr/share/metainfo/app.ony.Ony.appdata.xml"
     install -Dm644 packaging/linux/app.ony.Ony.mime.xml \
         "$appdir/usr/share/mime/packages/app.ony.Ony.xml"
-    ARCH=$arch LINUXDEPLOY_OUTPUT_VERSION=$version "$linuxdeploy" --appdir "$appdir" \
+    # The AppStream metadata is checked here, offline: linuxdeploy's own check also opens
+    # every link in it and stops on one it cannot reach, which a private repository's
+    # homepage is to anyone not logged in. Everything else is checked the same.
+    if command -v appstreamcli >/dev/null; then
+        appstreamcli validate --no-net packaging/linux/app.ony.Ony.metainfo.xml \
+            || die "the AppStream metadata does not validate"
+    else
+        missing "appstreamcli not installed (the appstream package)"
+    fi
+    LDAI_NO_APPSTREAM=1 ARCH=$arch LINUXDEPLOY_OUTPUT_VERSION=$version "$linuxdeploy" --appdir "$appdir" \
         --desktop-file packaging/linux/app.ony.Ony.desktop \
         --icon-file packaging/linux/icons/256x256/app.ony.Ony.png \
         --output appimage
