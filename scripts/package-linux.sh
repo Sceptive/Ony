@@ -5,8 +5,10 @@
 #   - dist/ony_<version>_<arch>.deb    with cargo-deb (cargo install cargo-deb)
 #   - dist/Ony-<version>-<arch>.AppImage  with linuxdeploy (on PATH, or LINUXDEPLOY=<path>)
 #   - the Flatpak with flatpak-builder, when ONY_FLATPAK=1 (packaging/linux/app.ony.Ony.yml)
-# A tool that is missing is reported and its package skipped. Builds first when dist/ has no
-# release build of the code as it is now (scripts/ensure-build.sh).
+# A tool that is missing is reported and its package skipped, or, with ONY_REQUIRE_ALL=1 (as
+# the release workflow sets it), the script fails: a release must not quietly lack a package.
+# Builds first when dist/ has no release build of the code as it is now
+# (scripts/ensure-build.sh).
 #
 # Updates come from the package manager, Flatpak, or AppImageUpdate; Ony has no updater here.
 
@@ -17,6 +19,11 @@ cd "$root"
 
 die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
+# A packaging tool that is not there: skipped, or an error under ONY_REQUIRE_ALL=1.
+missing() {
+    [ "${ONY_REQUIRE_ALL:-0}" = 1 ] && die "$*"
+    echo "$*: skipped"
+}
 
 [ "$(uname -s)" = Linux ] || die "package-linux.sh runs on Linux"
 target=$(rustc -vV | sed -n 's/^host: //p')
@@ -34,7 +41,7 @@ if cargo deb --version >/dev/null 2>&1; then
     install -m755 "$dist/ony" target/release/ony
     cargo deb --no-build -p ony-app --output dist/
 else
-    echo "cargo-deb not installed (cargo install cargo-deb): skipped"
+    missing "cargo-deb not installed (cargo install cargo-deb)"
 fi
 
 step "AppImage"
@@ -52,7 +59,7 @@ if [ -n "$linuxdeploy" ]; then
         --output appimage
     mv Ony-*.AppImage dist/
 else
-    echo "linuxdeploy not found (https://github.com/linuxdeploy/linuxdeploy): skipped"
+    missing "linuxdeploy not found (https://github.com/linuxdeploy/linuxdeploy)"
 fi
 
 if [ "${ONY_FLATPAK:-0}" = 1 ]; then
