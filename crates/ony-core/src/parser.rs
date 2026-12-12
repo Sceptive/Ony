@@ -16,9 +16,13 @@ use quick_xml::Reader;
 use crate::crypto::{self, KDF_ITERATIONS_RANGE};
 use crate::model::{new_id, ConfCons, Node, NodeId};
 
+/// What went wrong reading a connection file, in either format Ony reads. Both readers
+/// report through this one enum, because `Document::open` returns it and the app renders it
+/// through a single path; the message in `Malformed` is the reader's own and names what that
+/// format calls things, so it must not say "XML" or "YAML" from here.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfConsError {
-    #[error("the file is not XML Ony can read: {0}")]
+    #[error("the file is not a connection file Ony can read: {0}")]
     Malformed(String),
     #[error("the file has no Connections element")]
     NoRootElement,
