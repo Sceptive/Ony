@@ -5,13 +5,18 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-2.0-or-later</project_license>
   <name>Ony</name>
-  <summary>Remote connections from mRemoteNG connection files</summary>
+  <summary>SSH, SFTP and RDP connections, kept in one file</summary>
   <description>
-    <p>Ony opens mRemoteNG's confCons.xml as it is and saves it so that mRemoteNG on Windows
-    still opens it. It connects over SSH (with keys, the agent and jump hosts) and SFTP,
-    using the system's OpenSSH, and to Windows computers over RDP, using FreeRDP.</p>
+    <p>Ony keeps your connections in a file you can read and edit, and track in version
+    control. It connects over SSH (with keys, the agent and jump hosts) and SFTP, using the
+    system's OpenSSH, and to Windows computers over RDP, using FreeRDP.</p>
+    <p>An mRemoteNG confCons.xml opens as it is, and is converted to Ony's own format beside
+    it. The original file is never written to, so mRemoteNG keeps working on it.</p>
   </description>
   <launchable type="desktop-id">app.ony.Ony.desktop</launchable>
+  <provides>
+    <mediatype>application/vnd.ony.connections+yaml</mediatype>
+  </provides>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.1.0" date="2026-12-09"/>

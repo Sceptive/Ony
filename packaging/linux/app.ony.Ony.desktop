@@ -2,11 +2,11 @@
 Type=Application
 Name=Ony
 GenericName=Remote connections
-Comment=SSH, SFTP and RDP connections from mRemoteNG connection files
+Comment=SSH, SFTP and RDP connections
 Exec=ony %f
 Icon=app.ony.Ony
 Terminal=false
 Categories=Network;RemoteAccess;System;
-MimeType=application/xml;
-Keywords=ssh;sftp;rdp;remote desktop;mremoteng;remote;
+MimeType=application/vnd.ony.connections+yaml;
+Keywords=ssh;sftp;rdp;remote desktop;mremoteng;remote;ony;
 StartupWMClass=ony

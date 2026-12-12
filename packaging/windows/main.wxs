@@ -40,6 +40,20 @@
             </Component>
             <?endif ?>
         </DirectoryRef>
+        <DirectoryRef Id="APPLICATIONFOLDER">
+            <!-- Ony's own file type. .xml is deliberately left unassociated: it belongs to no
+                 one program, and Ony only reads that format anyway. -->
+            <Component Id="OnyFileType" Guid="*">
+                <ProgId Id="Ony.Connections.1" Description="Ony connection file" Icon="OnyIcon"
+                        Advertise="no">
+                    <Extension Id="ony" ContentType="application/vnd.ony.connections+yaml">
+                        <Verb Id="open" Command="Open" TargetFile="OnyExeFile" Argument="&quot;%1&quot;" />
+                    </Extension>
+                </ProgId>
+                <RegistryValue Root="HKCU" Key="Software\Ony" Name="FileType"
+                               Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+        </DirectoryRef>
         <DirectoryRef Id="ProgramMenuFolder">
             <Component Id="StartMenuShortcut" Guid="*">
                 <Shortcut Id="OnyShortcut" Name="Ony" Target="[APPLICATIONFOLDER]ony.exe"
@@ -52,6 +66,7 @@
             <ComponentRef Id="OnyExe" />
             <ComponentRef Id="Notices" />
             <ComponentRef Id="StartMenuShortcut" />
+            <ComponentRef Id="OnyFileType" />
             <?ifdef Updater ?>
             <ComponentRef Id="Updater" />
             <?endif ?>

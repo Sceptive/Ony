@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Ony's own connection file. Registered so that opening one from a file manager starts
+     Ony, which the desktop file used to try to achieve by claiming application/xml: every
+     XML file on the machine (docs/LINUX_SUPPORT.md, gap 3.4). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.ony.connections+yaml">
+    <comment>Ony connection file</comment>
+    <sub-class-of type="application/yaml"/>
+    <glob pattern="*.ony"/>
+    <!-- The first line of every file Ony writes is its banner comment, and the revision is
+         the first key. Weight above the glob's default 50 so a file named otherwise is still
+         recognised, which matches Ony telling the formats apart by content and not by name. -->
+    <magic priority="60">
+      <match type="string" value="ony: " offset="0"/>
+      <match type="string" value="# Written by Ony." offset="0"/>
+    </magic>
+    <icon name="app.ony.Ony"/>
+  </mime-type>
+</mime-info>
