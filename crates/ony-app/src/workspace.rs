@@ -29,7 +29,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ony_core::model::{default_port, make_connection, make_container};
 use ony_core::quick_connect::{self, Address, HistoryEntry, HISTORY_LIMIT, PROTOCOLS};
-use ony_core::{ConfCons, Document, NodeId};
+use ony_core::{ConfCons, Document, Format, NodeId};
+use ony_platform::{paths, secrets};
 use ony_scan::{Event as ScanEvent, Range, Scan, TooWide};
 use ony_ssh::askpass::classify;
 use ony_ssh::Prompt;
@@ -176,6 +177,9 @@ pub struct Workspace {
 
     /// A master password to show once: a file just created or protected anew.
     pub(crate) shown_password: Option<(PathBuf, Created)>,
+    /// A conversion that just happened, as (the confCons.xml, the .ony): said once in a strip
+    /// the person dismisses. Not state that outlives the window, so there is no banner.
+    pub(crate) converted: Option<(PathBuf, PathBuf)>,
     /// A new file waiting for its master password; nothing is written yet.
     pub(crate) to_create: bool,
 
@@ -349,6 +353,7 @@ impl Workspace {
             answer_masked: false,
             remember_answer: false,
             shown_password: created,
+            converted: None,
             to_create,
             quick_field,
             scan: None,
@@ -371,17 +376,92 @@ impl Workspace {
         w
     }
 
-    /// Asks for the master password, offers protection, or reopens the last tabs.
+    /// Asks for the master password, offers protection, or reopens the last tabs. A file that
+    /// came from a `confCons.xml` is converted first.
     fn after_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.to_create {
             self.ask_create(window, cx);
         } else if self.locked.is_some() {
             self.ask_unlock(window, cx);
+        } else if self.convert_if_imported(window, cx) {
+            // A collision is being asked about; what happens next waits on the answer.
         } else if self.doc.as_ref().is_some_and(|d| d.read_only().is_some()) {
             self.ask_protect(window, cx);
         } else {
             self.restore_sessions(window, cx);
         }
+    }
+
+    /// Points a document read from a `confCons.xml` at `<stem>.ony` and writes it there, so
+    /// the XML is left exactly as it was. Returns whether a dialog is now waiting on the
+    /// person, in which case the caller does nothing more.
+    ///
+    /// Nothing is written for a document that cannot be written: a file under mRemoteNG's
+    /// built-in password stays read-only and untouched, and if the person goes on to protect
+    /// it, the save that follows lands on the `.ony` path this already set.
+    pub(crate) fn convert_if_imported(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        if doc.opened_as() != Format::Xml {
+            return false;
+        }
+        let Some(old) = self.path.clone() else { return false };
+        let new = crate::save::destination(&old, Format::Xml);
+
+        if new.exists() {
+            self.ask_collision(old, new, window, cx);
+            return true;
+        }
+        self.retarget(&old, &new, cx);
+        if self.editable() {
+            self.dirty = true;
+            if self.save_now(cx) {
+                self.converted = Some((old, new));
+            }
+        }
+        cx.notify();
+        false
+    }
+
+    /// Moves everything that names the file to the new path. The old keychain entry is left
+    /// alone on purpose: the `confCons.xml` is still there and still a valid document with
+    /// that password, and deleting the entry would lock it for good.
+    fn retarget(&mut self, old: &Path, new: &Path, cx: &mut Context<Self>) {
+        // Before the file, as in startup::create_with: a file whose password went nowhere
+        // would be locked for good. A read-only document's "password" is the built-in one,
+        // which is never stored.
+        if let Some(doc) = self.doc.as_ref().filter(|d| d.read_only().is_none()) {
+            if let Err(e) = secrets::set_master_password(new, doc.master_password()) {
+                if secrets::enabled() {
+                    self.save_error = Some(e.to_string());
+                }
+            }
+        }
+        // Now rather than at quit: a crash in between would otherwise leave the preferences
+        // naming the confCons.xml, and the next launch would try to convert it again and
+        // find the file this one made in the way.
+        Prefs::update(cx, |p| p.rename_document(old, new));
+        self.path = Some(new.to_path_buf());
+    }
+
+    /// A `<stem>.ony` is already there. Nothing is written: open that file instead, or choose
+    /// where this one should go.
+    fn ask_collision(&mut self, old: PathBuf, new: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (xml, ony) = (name(&old), name(&new));
+        dialogs::ask(
+            window,
+            cx,
+            t("Ony.Import.Collision.Title"),
+            tf("Ony.Import.Collision.Body", &[&xml, &ony]),
+            vec![
+                Choice::new(tf("Ony.Import.OpenExisting", &[&ony]), Style::Primary, move |_, cx| {
+                    crate::app::open_path(&new, cx);
+                }),
+                Choice::new(t("Ony.Menu.SaveAs"), Style::Plain, |window, cx| {
+                    window.dispatch_action(Box::new(SaveAs), cx);
+                }),
+            ],
+        );
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -431,6 +511,57 @@ impl Workspace {
         self.save_now(cx);
     }
 
+    /// Save As: a destination the person chooses, always with Ony's extension, and never one
+    /// that would write over a file of another format.
+    fn save_as(&mut self, _: &SaveAs, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = &self.doc else { return };
+        // Asked before the prompt: a read-only file has nothing to write anywhere.
+        let text = match doc.save() {
+            Ok(text) => text,
+            Err(e) => {
+                self.save_error = Some(tf("Error.SaveFailed", &[&e.to_string()]));
+                cx.notify();
+                return;
+            }
+        };
+        let here = self.path.clone();
+        let dir = here
+            .as_ref()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .or_else(|| paths::Places::detect().map(|p| p.config))
+            .unwrap_or_else(std::env::temp_dir);
+        let suggested = here
+            .as_ref()
+            .map(|p| crate::save::ony_destination(p))
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| paths::CONNECTIONS_FILE.to_owned());
+        let chosen = cx.prompt_for_new_path(&dir, Some(&suggested));
+        let keep = Prefs::global(cx).backup_keep_count();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(chosen))) = chosen.await else { return };
+            let to = crate::save::ony_destination(&chosen);
+            let written = crate::save::write_document(&to, &text, keep);
+            let _ = this.update(cx, |w, cx| match written {
+                Ok(()) => {
+                    if let Some(old) = here.filter(|o| o != &to) {
+                        w.retarget(&old, &to, cx);
+                    }
+                    w.dirty = false;
+                    w.save_count += 1;
+                    w.save_error = None;
+                    w.last_save = Instant::now();
+                    cx.notify();
+                }
+                // Refused, which for Save As means the chosen file holds another format.
+                Err(e) => {
+                    w.save_error = Some(tf("Ony.SaveAs.Refused.Body", &[&to.display().to_string(), &e]));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Backs the file up and writes it, as mRemoteNXT's Save does. Returns whether the file
     /// is saved (or had nothing to save).
     pub fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
@@ -453,6 +584,31 @@ impl Workspace {
         }
         cx.notify();
         ok
+    }
+
+    /// Says once that a `confCons.xml` was converted, and that it was left alone. The error
+    /// bar stays for real failures; this is news, not a problem.
+    fn render_converted(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (xml, ony) = self.converted.as_ref()?;
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .p_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().secondary)
+                .child(Label::new(tf("Ony.Import.Converted", &[&name(ony), &name(xml)])))
+                .child(div().flex_1())
+                .child(Button::new("converted-done").small().primary().label(t("Ony.Password.Done")).on_click(
+                    cx.listener(|w, _, _, cx| {
+                        w.converted = None;
+                        cx.notify()
+                    }),
+                )),
+        )
     }
 
     /// Writes down the open tabs, to reopen them next time (when the setting is on).
@@ -2174,12 +2330,14 @@ impl Render for Workspace {
         }
         let prompt = self.render_prompt(cx);
         let shown = self.render_shown_password(cx);
+        let converted = self.render_converted(cx);
         let tabs = self.render_tabs(cx);
         let content = self.render_content(cx);
 
         div()
             .key_context("Workspace")
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::save_as))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(|w, _: &NextTab, window, cx| w.step_tab(true, window, cx)))
@@ -2232,6 +2390,7 @@ impl Render for Workspace {
                             .flex()
                             .flex_col()
                             .children(tabs)
+                            .children(converted)
                             .children(shown)
                             .children(prompt)
                             .child(div().flex_1().overflow_hidden().child(content)),

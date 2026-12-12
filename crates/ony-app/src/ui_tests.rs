@@ -246,7 +246,8 @@ fn every_theme_keeps_ibm_plex_and_readable_toolbar_text(cx: &mut TestAppContext)
 }
 
 /// A file with one VNC connection (which cannot start yet, so no program runs), its
-/// master password in the tests' store: it opens unlocked.
+/// master password in the tests' store: it opens unlocked. Ony's own format, which is what
+/// `Document::save` writes; `confcons_xml` below makes the other kind.
 fn file_with_connection(name: &str) -> (PathBuf, String) {
     let path = profile().join(name);
     let mut doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
@@ -271,7 +272,7 @@ fn file_with_connection(name: &str) -> (PathBuf, String) {
 #[gpui_kit::test]
 async fn an_https_connection_opens_a_web_tab_with_its_address_and_logon(cx: &mut TestAppContext) {
     setup(cx);
-    let (path, id) = file_with_connection("web-tab.xml");
+    let (path, id) = file_with_connection("web-tab.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     let node = cx.update(|cx| {
@@ -331,7 +332,7 @@ async fn an_https_connection_opens_a_web_tab_with_its_address_and_logon(cx: &mut
 #[gpui_kit::test]
 async fn a_long_web_address_keeps_the_tab_inside_the_window(cx: &mut TestAppContext) {
     setup(cx);
-    let (path, id) = file_with_connection("web-long.xml");
+    let (path, id) = file_with_connection("web-long.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     let node = cx.update(|cx| {
@@ -364,7 +365,7 @@ async fn a_long_web_address_keeps_the_tab_inside_the_window(cx: &mut TestAppCont
 #[gpui_kit::test]
 async fn an_open_tab_follows_its_connections_edits(cx: &mut TestAppContext) {
     setup(cx);
-    let (path, id) = file_with_connection("follows-edits.xml");
+    let (path, id) = file_with_connection("follows-edits.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     let node = cx.update(|cx| {
@@ -495,7 +496,7 @@ mod rdp {
             Server(unsafe { ts::rdptest_start(ts::RDPTestServerOptions { modern: true, ..Default::default() }) });
         assert!(!server.0.is_null());
         let port = unsafe { ts::rdptest_port(server.0) } as u16;
-        let (path, id) = file_with_connection("certificate-name.xml");
+        let (path, id) = file_with_connection("certificate-name.ony");
         let (window, ws) = open(cx, &path);
         cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
         let node = cx.update(|cx| {
@@ -662,7 +663,7 @@ async fn the_editors_colour_picker_sets_the_icons_colour(cx: &mut TestAppContext
     use ony_core::model::{ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE};
 
     setup(cx);
-    let (path, id) = file_with_connection("icon-colour.xml");
+    let (path, id) = file_with_connection("icon-colour.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
@@ -704,7 +705,7 @@ async fn a_connection_can_say_whether_its_desktop_is_kept_awake(cx: &mut TestApp
     use ony_core::model::{INHERIT_KEEP_AWAKE_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE};
 
     setup(cx);
-    let (path, id) = file_with_connection("keep-awake.xml");
+    let (path, id) = file_with_connection("keep-awake.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
@@ -746,7 +747,7 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     setup(cx);
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().unwrap().port();
-    let (path, _id) = file_with_connection("scan.xml");
+    let (path, _id) = file_with_connection("scan.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
 
@@ -823,7 +824,7 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn choosing_a_protocol_keeps_a_typed_network(cx: &mut TestAppContext) {
     setup(cx);
-    let (path, _id) = file_with_connection("scan-protocol.xml");
+    let (path, _id) = file_with_connection("scan-protocol.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     let field = |cx: &mut TestAppContext| cx.update(|cx| ws.read(cx).quick_field.read(cx).value().to_string());
@@ -856,7 +857,7 @@ async fn choosing_a_protocol_keeps_a_typed_network(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_moved_window_is_remembered_for_the_next_one(cx: &mut TestAppContext) {
     setup(cx);
-    let (path, _) = file_with_connection("window-frame.xml");
+    let (path, _) = file_with_connection("window-frame.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     cx.update(|cx| Prefs::update(cx, |p| p.remove("mainWindowFrame")));
@@ -885,7 +886,7 @@ async fn the_connections_list_is_dragged_wider_and_remembered(cx: &mut TestAppCo
 
     setup(cx);
     cx.update(|cx| Prefs::update(cx, |p| p.remove("sidebarWidth")));
-    let (path, _) = file_with_connection("sidebar-width.xml");
+    let (path, _) = file_with_connection("sidebar-width.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
     let width = |cx: &mut TestAppContext| cx.update(|cx| f32::from(ws.read(cx).sidebar_width));
@@ -1148,4 +1149,162 @@ async fn several_rows_get_one_icon_and_colour_from_the_dialog(cx: &mut TestAppCo
     })
     .unwrap();
     cx.wait_for(window, Duration::from_secs(2), |w, cx| !w.has_active_dialog(cx)).await;
+}
+
+// MARK: bringing a confCons.xml in
+
+/// A real `confCons.xml`, written as mRemoteNG writes it, with its master password in the
+/// tests' store so it opens unlocked. Returns the path and the bytes written, to compare
+/// against afterwards.
+fn confcons_xml(name: &str, password: &str) -> (PathBuf, Vec<u8>) {
+    let path = profile().join(name);
+    let mut doc = ony_core::Document::new_empty_with(password).expect("a strong password");
+    let mut attributes = std::collections::BTreeMap::new();
+    for (k, v) in [("Protocol", "SSH2"), ("Hostname", "imported.example.test"), ("Panel", "General")] {
+        attributes.insert(k.to_owned(), v.to_owned());
+    }
+    {
+        let cons = doc.cons_mut().expect("editable");
+        let n = cons.insert(ony_core::model::Node::new("imported-1", "Imported", false, attributes));
+        assert!(cons.place(n, None, None));
+    }
+    // The XML writer, which only tests and onyprobe may use.
+    let xml = ony_core::serializer::serialize(doc.cons(), password).expect("serialised");
+    std::fs::write(&path, &xml).expect("written");
+    ony_platform::secrets::set_master_password(&path, password).expect("kept");
+    (path, xml.into_bytes())
+}
+
+/// Opening a confCons.xml writes `<stem>.ony` beside it and works in that from then on. The
+/// XML is left byte for byte as it was, which is the whole promise of the import.
+#[gpui_kit::test]
+async fn opening_a_confcons_xml_converts_it_and_leaves_it_alone(cx: &mut TestAppContext) {
+    setup(cx);
+    let (xml_path, before) = confcons_xml("import-me.xml", PASSWORD);
+    let ony_path = xml_path.with_extension("ony");
+    let _ = std::fs::remove_file(&ony_path);
+
+    let (window, ws) = open(cx, &xml_path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).path() == Some(ony_path.as_path())).await;
+    assert_eq!(cx.update(|cx| ws.read(cx).path().map(|p| p.to_path_buf())), Some(ony_path.clone()));
+
+    // The XML is untouched.
+    assert_eq!(std::fs::read(&xml_path).expect("the xml is still there"), before, "the confCons.xml was written to");
+
+    // The .ony is there, is Ony's own format, and holds the same connection.
+    let written = std::fs::read(&ony_path).expect("the .ony was written");
+    assert_eq!(ony_core::Format::detect(&written), ony_core::Format::Ony);
+    let doc = match ony_core::Document::open(&written, Some(PASSWORD)).expect("opens") {
+        ony_core::Opened::Ready(d) => d,
+        ony_core::Opened::NeedsPassword(_) => panic!("the converted file asked for a password"),
+    };
+    let cons = doc.cons();
+    let node = cons.roots()[0];
+    assert_eq!(cons.get(node).unwrap().name(), "Imported");
+    assert_eq!(cons.get(node).unwrap().attr("Hostname"), Some("imported.example.test"));
+
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        // Said once, and the person can dismiss it.
+        assert!(w.converted.is_some(), "the conversion was not announced");
+        assert!(w.save_error.is_none(), "{:?}", w.save_error);
+        // The new path has the master password, and the old one keeps its own: the XML is
+        // still a file the person can open.
+        assert_eq!(stored_master_password(&ony_path).as_deref(), Some(PASSWORD));
+        assert_eq!(stored_master_password(&xml_path).as_deref(), Some(PASSWORD));
+    });
+
+    // Saving again goes to the .ony and still never touches the XML.
+    ws.update(cx, |w, cx| {
+        w.dirty = true;
+        assert!(w.save_now(cx), "the second save failed");
+    });
+    assert_eq!(std::fs::read(&xml_path).expect("still there"), before, "a later save wrote to the confCons.xml");
+
+    // Nothing stored names the XML any more, so the next launch cannot reopen it and try to
+    // convert it a second time. (What names the .ony is written at quit, as it always was;
+    // the rename is what matters here, and prefs::tests cover it against a full set.)
+    cx.update(|cx| {
+        let p = crate::prefs::Prefs::global(cx);
+        assert_ne!(p.last_opened_file().as_deref(), Some(xml_path.as_path()));
+        assert!(!p.open_documents().contains(&xml_path), "{:?}", p.open_documents());
+    });
+}
+
+/// A file under mRemoteNG's built-in password is read-only, and nothing at all is written for
+/// it: no `.ony` appears until the person chooses to protect it. This is the common case for
+/// a file coming from mRemoteNG, so it is the one that must not surprise anyone.
+#[gpui_kit::test]
+async fn a_read_only_confcons_xml_is_not_converted_until_it_is_protected(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = profile().join("built-in.xml");
+    let ony_path = path.with_extension("ony");
+    let _ = std::fs::remove_file(&ony_path);
+    // mRemoteNG's built-in password, which protects nothing: Ony opens such a file read-only.
+    let xml = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/seed-2.6.xml")).expect("read");
+    std::fs::write(&path, &xml).expect("written");
+
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert!(!w.editable(), "a built-in-password file is read-only");
+        // Retargeted, so a save after protecting lands on the .ony...
+        assert_eq!(w.path(), Some(ony_path.as_path()));
+        // ...but nothing has been written, and nothing was said.
+        assert!(w.converted.is_none());
+    });
+    assert!(!ony_path.exists(), "a read-only file was converted without being asked");
+    assert_eq!(std::fs::read(&path).expect("still there"), xml, "a read-only confCons.xml was written to");
+    // Nothing of a read-only file's built-in password goes into the secret store.
+    assert_eq!(stored_master_password(&ony_path), None);
+
+    // Now the person protects it, which is what the dialog's button does. The conversion
+    // falls out of the save that follows: the .ony appears, the XML is still untouched.
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.protect_now(window, cx))).unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| {
+        ws.read(cx).doc.as_ref().is_some_and(|d| d.read_only().is_none())
+    })
+    .await;
+
+    let written = std::fs::read(&ony_path).expect("protecting wrote the .ony");
+    assert_eq!(ony_core::Format::detect(&written), ony_core::Format::Ony);
+    assert_eq!(std::fs::read(&path).expect("still there"), xml, "protecting wrote to the confCons.xml");
+    let password = stored_master_password(&ony_path).expect("the new password is kept against the .ony");
+    assert_ne!(password, "mR3m");
+    // It opens with it, and no longer with the built-in one.
+    assert!(matches!(ony_core::Document::open(&written, Some(&password)), Ok(ony_core::Opened::Ready(_))));
+    assert!(matches!(ony_core::Document::open(&written, None), Ok(ony_core::Opened::NeedsPassword(_))));
+}
+
+/// A `<stem>.ony` already beside the XML is never written over: nothing is written at all,
+/// and the person is asked.
+#[gpui_kit::test]
+async fn an_existing_ony_beside_the_xml_is_not_clobbered(cx: &mut TestAppContext) {
+    setup(cx);
+    let (xml_path, xml_before) = confcons_xml("collide.xml", PASSWORD);
+    let ony_path = xml_path.with_extension("ony");
+    // Somebody else's file, with contents of its own.
+    let ony_before = b"# not Ony's to overwrite\nony: 1\nnodes: []\n";
+    std::fs::write(&ony_path, ony_before).expect("written");
+
+    let (window, ws) = open(cx, &xml_path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    // Neither file changed, and the window still points at the XML it was asked to open.
+    assert_eq!(std::fs::read(&ony_path).expect("still there"), ony_before, "the existing .ony was written over");
+    assert_eq!(std::fs::read(&xml_path).expect("still there"), xml_before);
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert_eq!(w.path(), Some(xml_path.as_path()), "the destination moved despite the collision");
+        assert!(w.converted.is_none());
+    });
+}
+
+/// `connections.ony` first, then mRemoteNG's `confCons.xml`, then a new file: what keeps an
+/// install that predates Ony's own format working.
+#[test]
+fn the_default_file_prefers_onys_own_then_mremotengs() {
+    let places = ony_platform::paths::Places::detect().expect("places");
+    assert!(places.default_connections_file().ends_with("connections.ony"));
+    assert!(places.legacy_connections_file().ends_with("confCons.xml"));
 }

@@ -14,8 +14,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// The name of the connection file Ony opens when none is given: mRemoteNG's name for it.
-pub const CONNECTIONS_FILE: &str = "confCons.xml";
+/// The name of the connection file Ony makes and opens when none is given.
+pub const CONNECTIONS_FILE: &str = "connections.ony";
+
+/// mRemoteNG's name for its own file. Ony opens this when it has no `connections.ony` of its
+/// own, which is what keeps an install that predates Ony's format working, and converts it.
+pub const LEGACY_CONNECTIONS_FILE: &str = "confCons.xml";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
@@ -51,6 +55,11 @@ impl Places {
     /// The connection file used when none is given.
     pub fn default_connections_file(&self) -> PathBuf {
         self.config.join(CONNECTIONS_FILE)
+    }
+
+    /// mRemoteNG's file in the same folder, opened when there is no `connections.ony`.
+    pub fn legacy_connections_file(&self) -> PathBuf {
+        self.config.join(LEGACY_CONNECTIONS_FILE)
     }
 }
 

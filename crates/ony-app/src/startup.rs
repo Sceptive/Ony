@@ -3,8 +3,10 @@
 
 //! Which connection file a window opens, and its master password.
 //!
-//! Without a path, Ony opens `confCons.xml` in its configuration folder (see
-//! `ony_platform::paths`). When that file does not exist, Ony creates it, empty and
+//! Without a path, Ony opens `connections.ony` in its configuration folder (see
+//! `ony_platform::paths`); failing that, mRemoteNG's `confCons.xml` in the same folder,
+//! which opening converts, so an install that predates Ony's own format keeps working. When
+//! neither is there, Ony creates `connections.ony`, empty and
 //! protected with a new random master password: never mRemoteNG's built-in one. The
 //! password goes into the system's secret store and is shown once, because mRemoteNG and
 //! mRemoteNXT ask for it when they open the file.
@@ -51,16 +53,21 @@ pub fn open_default() -> Startup {
     let Some(places) = paths::Places::detect() else {
         return Startup {
             path: None,
-            loaded: Loaded::Failed("No home folder: start Ony with the path of a confCons.xml.".into()),
+            loaded: Loaded::Failed("No home folder: start Ony with the path of a connection file.".into()),
             created: None,
         };
     };
+    // Ony's own file; then mRemoteNG's, which opening converts, so an install that predates
+    // Ony's format keeps working; then a new file of Ony's own.
     let path = places.default_connections_file();
     if path.exists() {
-        open(&path)
-    } else {
-        create(&path)
+        return open(&path);
     }
+    let legacy = places.legacy_connections_file();
+    if legacy.exists() {
+        return open(&legacy);
+    }
+    create(&path)
 }
 
 /// Opens a file, with its master password from ONY_PASSWORD or the secret store when
