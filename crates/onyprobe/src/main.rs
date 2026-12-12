@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony. Ported from mRemoteNXT's mrngprobe, Copyright (c) 2026 Razvan Cremenescu.
 
-//! `onyprobe <confCons.xml>`
+//! `onyprobe <file>`
 //!
-//! Reads a file and reports what Ony makes of it: the schema, the nodes, and whether the
-//! stored passwords open. The master password comes from ONY_PASSWORD, else mRemoteNG's
-//! built-in one.
+//! Reads a file in either format Ony reads -- its own `.ony` or mRemoteNG's `confCons.xml`,
+//! told apart by what is in the file and not by its name -- and reports what Ony makes of
+//! it: the format, the schema, the nodes, and whether the stored passwords open. The master
+//! password comes from ONY_PASSWORD, else mRemoteNG's built-in one.
 //!
 //! A developer tool, not shipped. It only reads.
 
@@ -13,30 +14,43 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use ony_core::crypto::{self, DEFAULT_PASSWORD};
-use ony_core::{parser, ConfCons};
+use ony_core::{format, ConfCons, Format};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(path) = args.first() else {
-        eprintln!("Usage: onyprobe <path-to-confCons.xml>");
+        eprintln!("Usage: onyprobe <path-to-a-.ony-or-confCons.xml>");
         return ExitCode::from(1);
     };
     let password = std::env::var("ONY_PASSWORD").unwrap_or_else(|_| DEFAULT_PASSWORD.to_owned());
-    let doc = match std::fs::read(path)
-        .map_err(|e| e.to_string())
-        .and_then(|d| parser::parse(&d, &password).map_err(|e| e.to_string()))
-    {
-        Ok(doc) => doc,
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
         Err(e) => {
-            println!("Parse error: {e}");
+            println!("Could not read {path}: {e}");
             return ExitCode::from(1);
         }
     };
-    report(&doc, &password);
+    let found = Format::detect(&data);
+    let doc = match format::read(&data, &password) {
+        Ok(doc) => doc,
+        Err(e) => {
+            println!("Parse error ({}): {e}", name_of(found));
+            return ExitCode::from(1);
+        }
+    };
+    report(&doc, &password, found);
     ExitCode::SUCCESS
 }
 
-fn report(doc: &ConfCons, password: &str) {
+/// What to call a format in a line a person reads.
+fn name_of(format: Format) -> &'static str {
+    match format {
+        Format::Ony => ".ony",
+        Format::Xml => "confCons.xml",
+    }
+}
+
+fn report(doc: &ConfCons, password: &str, found: Format) {
     if doc.repaired_duplicate_ids > 0 {
         println!(
             "Repaired on load: {} node(s) shared an Id with an earlier node and got a fresh one",
@@ -44,8 +58,12 @@ fn report(doc: &ConfCons, password: &str) {
         );
     }
     println!(
-        "=== confCons {} | {}/{} | KDF {} ===",
-        doc.conf_version, doc.encryption_engine, doc.block_cipher_mode, doc.kdf_iterations
+        "=== {} | ConfVersion {} | {}/{} | KDF {} ===",
+        name_of(found),
+        if doc.conf_version.is_empty() { "(none)" } else { &doc.conf_version },
+        doc.encryption_engine,
+        doc.block_cipher_mode,
+        doc.kdf_iterations
     );
     let all = doc.all_nodes();
     let connections: Vec<_> = all.iter().copied().filter(|n| !doc.get(*n).unwrap().is_container()).collect();
