@@ -1300,6 +1300,66 @@ async fn an_existing_ony_beside_the_xml_is_not_clobbered(cx: &mut TestAppContext
     });
 }
 
+/// Save As from the collision dialog: the window gives up the `confCons.xml` and works in the
+/// file it just wrote. Before the fix the dialog dispatched an action that nothing could
+/// route -- the dialog had closed, so the window held no focus -- and the click did nothing.
+#[gpui_kit::test]
+async fn save_as_from_the_collision_dialog_switches_the_window_to_the_new_file(cx: &mut TestAppContext) {
+    setup(cx);
+    let (xml_path, xml_before) = confcons_xml("collide-saveas.xml", PASSWORD);
+    let ony_path = xml_path.with_extension("ony");
+    let ony_before = b"# not Ony's to overwrite\nony: 1\nnodes: []\n";
+    std::fs::write(&ony_path, ony_before).expect("written");
+    let elsewhere = profile().join("chosen-by-the-person.ony");
+    let _ = std::fs::remove_file(&elsewhere);
+
+    let (window, ws) = open(cx, &xml_path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    // The collision left the window on the XML, which is the state the dialog answers from.
+    cx.update(|cx| assert_eq!(ws.read(cx).path(), Some(xml_path.as_path())));
+
+    // What the dialog's "Save As…" button reaches, with the destination the person would
+    // have picked in the chooser, which a test cannot drive.
+    ws.update(cx, |w, cx| assert!(w.save_to(&elsewhere, cx), "{:?}", w.save_error));
+
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        // The window works in the new file, and the document no longer calls itself an
+        // import, so nothing will try to convert it again.
+        assert_eq!(w.path(), Some(elsewhere.as_path()));
+        assert_eq!(w.doc.as_ref().unwrap().opened_as(), ony_core::Format::Ony);
+    });
+    // Neither file the person did not choose was touched.
+    assert_eq!(std::fs::read(&ony_path).expect("still there"), ony_before);
+    assert_eq!(std::fs::read(&xml_path).expect("still there"), xml_before);
+
+    // And the window can now save, which is the point: on the XML every save was refused.
+    ws.update(cx, |w, cx| {
+        w.dirty = true;
+        assert!(w.save_now(cx), "{:?}", w.save_error);
+    });
+    assert_eq!(ony_core::Format::detect(&std::fs::read(&elsewhere).unwrap()), ony_core::Format::Ony);
+}
+
+/// A window left on the `confCons.xml` cannot save: the destination holds another format and
+/// the guard refuses it. That is why every answer to the collision dialog has to move the
+/// window off the XML, Escape included.
+#[gpui_kit::test]
+async fn a_window_left_on_the_xml_cannot_save(cx: &mut TestAppContext) {
+    setup(cx);
+    let (xml_path, xml_before) = confcons_xml("stuck.xml", PASSWORD);
+    std::fs::write(xml_path.with_extension("ony"), b"ony: 1\nnodes: []\n").expect("written");
+
+    let (window, ws) = open(cx, &xml_path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    ws.update(cx, |w, cx| {
+        w.dirty = true;
+        assert!(!w.save_now(cx), "a save onto the confCons.xml was allowed");
+        assert!(w.save_error.is_some(), "the refusal was not reported");
+    });
+    assert_eq!(std::fs::read(&xml_path).expect("still there"), xml_before, "the confCons.xml was written to");
+}
+
 /// `connections.ony` first, then mRemoteNG's `confCons.xml`, then a new file: what keeps an
 /// install that predates Ony's own format working.
 #[test]

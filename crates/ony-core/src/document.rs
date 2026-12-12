@@ -205,11 +205,19 @@ impl Document {
         Ok(unreadable)
     }
 
-    /// Which format the file was read from. Provenance, to tell the person what happened and
-    /// to work out where a converted document should be saved. It is never a save target:
+    /// The format of the file this document is in: what it was read from, until a save puts
+    /// it in a `.ony`. Provenance, to tell the person what happened and to work out where a
+    /// converted document should be saved. It is never a save target:
     /// [`save`](Self::save) writes `.ony` whatever this says.
     pub fn opened_as(&self) -> Format {
         self.opened_as
+    }
+
+    /// Records that the document's text has been written somewhere, which is always as
+    /// `.ony`. Without this the document would still call itself an import after being
+    /// converted, and whatever asks next would try to convert it a second time.
+    pub fn mark_written(&mut self) {
+        self.opened_as = Format::Ony;
     }
 
     /// The file's new text, as `.ony`. Refused while read-only, and for anything that would
