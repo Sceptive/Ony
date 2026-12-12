@@ -12,10 +12,12 @@
 //!   password is known; the file on disk changes only when it is saved.
 
 use crate::crypto::{self, DEFAULT_PASSWORD};
+use crate::format::Format;
 use crate::master_password::{self, PolicyError};
 use crate::model::{ConfCons, NodeId};
-use crate::parser::{self, ConfConsError, PasswordCheck};
-use crate::serializer::{self, SerializeError};
+use crate::ony_serializer;
+use crate::parser::{ConfConsError, PasswordCheck};
+use crate::serializer::SerializeError;
 
 /// Why a document cannot be changed or saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,12 +62,14 @@ pub struct Document {
     master: String,
     read_only: Option<ReadOnlyReason>,
     unreadable: Unreadable,
+    opened_as: Format,
 }
 
 impl Document {
     /// Opens a file's bytes, with its master password if the person has given one.
     pub fn open(data: &[u8], password: Option<&str>) -> Result<Opened, ConfConsError> {
-        let cons = match parser::parse(data, password.unwrap_or(DEFAULT_PASSWORD)) {
+        let opened_as = Format::detect(data);
+        let cons = match crate::format::read(data, password.unwrap_or(DEFAULT_PASSWORD)) {
             Ok(cons) => cons,
             Err(ConfConsError::PasswordRequired(check)) => return Ok(Opened::NeedsPassword(check)),
             Err(e) => return Err(e),
@@ -76,11 +80,13 @@ impl Document {
                 master: DEFAULT_PASSWORD.into(),
                 read_only: Some(ReadOnlyReason::BuiltInPassword),
                 unreadable: Vec::new(),
+                opened_as,
             }));
         }
         match password {
             Some(p) if cons.accepts_master_password(p) => {
-                let mut doc = Document { cons, master: p.to_owned(), read_only: None, unreadable: Vec::new() };
+                let mut doc =
+                    Document { cons, master: p.to_owned(), read_only: None, unreadable: Vec::new(), opened_as };
                 if doc.cons.uses_legacy_encryption() {
                     doc.unreadable = doc
                         .cons
@@ -116,7 +122,14 @@ impl Document {
     fn sealed_empty(password: &str) -> Result<Document, ProtectError> {
         let protected = crypto::make_protected(password, 1000).ok_or(ProtectError::EncryptionFailed)?;
         let cons = ConfCons::new("AES", "GCM", 1000, false, protected, "2.6");
-        Ok(Document { cons, master: password.to_owned(), read_only: None, unreadable: Vec::new() })
+        // A file Ony makes is Ony's own format.
+        Ok(Document {
+            cons,
+            master: password.to_owned(),
+            read_only: None,
+            unreadable: Vec::new(),
+            opened_as: Format::Ony,
+        })
     }
 
     pub fn cons(&self) -> &ConfCons {
@@ -192,8 +205,19 @@ impl Document {
         Ok(unreadable)
     }
 
-    /// The file's new text. Refused while read-only, and for anything that would still open
-    /// with the built-in password.
+    /// Which format the file was read from. Provenance, to tell the person what happened and
+    /// to work out where a converted document should be saved. It is never a save target:
+    /// [`save`](Self::save) writes `.ony` whatever this says.
+    pub fn opened_as(&self) -> Format {
+        self.opened_as
+    }
+
+    /// The file's new text, as `.ony`. Refused while read-only, and for anything that would
+    /// still open with the built-in password.
+    ///
+    /// There is no path from here to `confCons.xml`. Ony reads that format and does not write
+    /// it, so an imported file cannot be damaged by a save: not by policy, which can be
+    /// forgotten, but because the capability is absent.
     pub fn save(&self) -> Result<String, SaveError> {
         if let Some(reason) = self.read_only {
             return Err(SaveError::ReadOnly(reason));
@@ -201,6 +225,6 @@ impl Document {
         if self.master == DEFAULT_PASSWORD || self.cons.accepts_master_password(DEFAULT_PASSWORD) {
             return Err(SaveError::BuiltInPassword);
         }
-        Ok(serializer::serialize(&self.cons, &self.master)?)
+        Ok(ony_serializer::serialize(&self.cons, &self.master)?)
     }
 }

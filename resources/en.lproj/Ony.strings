@@ -161,3 +161,14 @@
 "Ony.Settings.ScanAtOnceNote" = "How many addresses a network scan tries at the same time. Fewer is slower but gentler: some VPNs and firewalls drop part of a scan that tries many at once, and the machines behind them go unfound.";
 "Ony.Settings.Milliseconds" = "%@ ms";
 "Ony.Settings.Seconds" = "%@ s";
+
+/* Saving somewhere else, and bringing in a confCons.xml. Ony reads mRemoteNG's format and
+   writes only its own, so opening an XML file converts it and leaves the original alone. */
+"Ony.Menu.SaveAs" = "Save As…";
+/* mRemoteNG's own label names its file; Ony opens either format. */
+"Ony.Menu.OpenFile" = "Open connections…";
+"Ony.SaveAs.Refused.Body" = "%@ could not be written: %@";
+"Ony.Import.Converted" = "Converted to %@. %@ was left unchanged.";
+"Ony.Import.Collision.Title" = "A converted file is already there";
+"Ony.Import.Collision.Body" = "%@ would be converted to %@, which already exists. Nothing has been written. Open the file that is there, or choose somewhere else to save this one.";
+"Ony.Import.OpenExisting" = "Open %@";

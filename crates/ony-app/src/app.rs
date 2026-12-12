@@ -24,6 +24,7 @@ actions!(
         CloseTab,
         CloseWindow,
         Save,
+        SaveAs,
         ShowSettings,
         ZoomIn,
         ZoomOut,
@@ -86,6 +87,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(sk("cmd-q", "ctrl-shift-q"), Quit, None),
         KeyBinding::new(sk("cmd-,", "ctrl-,"), ShowSettings, None),
         KeyBinding::new(sk("cmd-s", "ctrl-shift-s"), Save, ws),
+        KeyBinding::new(sk("cmd-shift-s", "ctrl-shift-alt-s"), SaveAs, ws),
         KeyBinding::new(sk("cmd-w", "ctrl-shift-w"), CloseTab, ws),
         KeyBinding::new(sk("cmd-shift-w", "ctrl-shift-alt-w"), CloseWindow, ws),
         KeyBinding::new(sk("cmd-=", "ctrl-="), ZoomIn, ws),
@@ -172,9 +174,10 @@ pub fn set_menus(cx: &mut App) {
             items: vec![
                 MenuItem::action(t("Menu.NewWindow"), NewWindow),
                 MenuItem::action(t("Menu.NewFile"), NewFile),
-                MenuItem::action(t("Menu.OpenFile"), OpenFile),
+                MenuItem::action(t("Ony.Menu.OpenFile"), OpenFile),
                 MenuItem::separator(),
                 MenuItem::action(t("Menu.Save"), Save),
+                MenuItem::action(t("Ony.Menu.SaveAs"), SaveAs),
                 MenuItem::action(t("Ony.Menu.ChangeMasterPassword"), ChangeMasterPassword),
                 MenuItem::separator(),
                 MenuItem::action(t("Menu.CloseTab"), CloseTab),
@@ -344,7 +347,7 @@ pub fn remember_window_frame(window: &Window, cx: &App) -> Option<SavedFrame> {
     })
 }
 
-/// "Ony — confCons.xml", with a dot while there are unsaved changes.
+/// "Ony — connections.ony", with a dot while there are unsaved changes.
 pub fn window_title(path: Option<&Path>, dirty: bool) -> String {
     let name = path.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
     match (name, dirty) {
@@ -387,9 +390,12 @@ pub fn remember_open_documents(cx: &mut App) {
 /// File › New configuration: a new file with a random master password, in a new window.
 pub fn new_file(cx: &mut App) {
     let dir = ony_platform::paths::Places::detect().map(|p| p.config).unwrap_or_else(std::env::temp_dir);
-    let chosen = cx.prompt_for_new_path(&dir, Some("confCons.xml"));
+    let chosen = cx.prompt_for_new_path(&dir, Some(ony_platform::paths::CONNECTIONS_FILE));
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(path))) = chosen.await {
+            // Whatever name came back, the file Ony makes is Ony's own format, so the name
+            // says so: a connections.xml that then refused to save would be a trap.
+            let path = crate::save::ony_destination(&path);
             cx.update(|cx| {
                 open_window(startup::create(&path), cx).detach();
             });

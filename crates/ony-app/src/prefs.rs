@@ -286,6 +286,38 @@ impl Prefs {
         (Path::new(&s.file) == file).then_some(s)
     }
 
+    /// Everything stored against a document's path follows it to a new one: its saved tabs,
+    /// its place in the files open at quit, and its being the last one opened.
+    ///
+    /// Used when a `confCons.xml` is converted. Nothing may be left naming the old path, or
+    /// the next launch opens the XML again and tries to convert it a second time, finding the
+    /// file the first conversion made in the way.
+    pub fn rename_document(&mut self, old: &Path, new: &Path) {
+        self.move_saved_sessions(old, new);
+        if self.last_opened_file().as_deref() == Some(old) {
+            self.set_last_opened_file(Some(new));
+        }
+        let open = self.open_documents();
+        if open.iter().any(|p| p == old) {
+            let moved: Vec<PathBuf> = open.into_iter().map(|p| if p == old { new.to_path_buf() } else { p }).collect();
+            self.set_open_documents(&moved);
+        }
+    }
+
+    /// Moves a file's saved tabs to a new path, rewriting the `file` field inside them, which
+    /// [`saved_sessions`](Self::saved_sessions) checks against the key. Without this a
+    /// converted document opens with no tabs and the old entry is left behind for good.
+    fn move_saved_sessions(&mut self, old: &Path, new: &Path) {
+        let Some(mut sessions) = self.saved_sessions(old) else {
+            // Nothing stored under the old path. Any stale entry at the new one would be
+            // another document's, so it is left alone.
+            return;
+        };
+        sessions.file = new.display().to_string();
+        self.set_saved_sessions(old, None);
+        self.set_saved_sessions(new, Some(&sessions));
+    }
+
     pub fn set_saved_sessions(&mut self, file: &Path, sessions: Option<&SavedSessions>) {
         let key = Prefs::sessions_key(file);
         match sessions.and_then(|s| serde_json::to_value(s).ok()) {
@@ -509,5 +541,52 @@ mod tests {
         assert_eq!(back.saved_sessions(&file), Some(s));
         assert!(back.saved_sessions(Path::new("/other.xml")).is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A converted document keeps its tabs. The `file` field inside the entry is rewritten
+    /// too, because `saved_sessions` checks it against the key and would otherwise return
+    /// nothing for a document whose tabs are right there.
+    #[test]
+    fn a_converted_file_takes_its_saved_tabs_with_it() {
+        let mut p = Prefs::load_from(None);
+        let (old, new) = (PathBuf::from("/x/confCons.xml"), PathBuf::from("/x/confCons.ony"));
+        let sessions = SavedSessions {
+            file: old.display().to_string(),
+            items: vec![SavedItem { node_id: "n1".into(), sftp: false, panel: "General".into() }],
+            selected_node_id: Some("n1".into()),
+            ..Default::default()
+        };
+        p.set_saved_sessions(&old, Some(&sessions));
+        p.set_last_opened_file(Some(&old));
+        p.set_open_documents(&[PathBuf::from("/y/other.ony"), old.clone()]);
+
+        p.rename_document(&old, &new);
+        assert!(p.saved_sessions(&old).is_none(), "the old entry was left behind");
+        // Nothing is left naming the file that was converted.
+        assert_eq!(p.last_opened_file().as_deref(), Some(new.as_path()));
+        assert_eq!(p.open_documents(), vec![PathBuf::from("/y/other.ony"), new.clone()]);
+        let moved = p.saved_sessions(&new).expect("the tabs moved");
+        assert_eq!(moved.file, new.display().to_string(), "the file field was not rewritten");
+        assert_eq!(moved.items, sessions.items);
+        assert_eq!(moved.selected_node_id, sessions.selected_node_id);
+    }
+
+    /// With nothing stored under the old path there is nothing to move, and any entry at the
+    /// new path belongs to another document and is left as it is.
+    #[test]
+    fn moving_tabs_that_are_not_there_disturbs_nothing() {
+        let mut p = Prefs::load_from(None);
+        let (old, new) = (PathBuf::from("/x/a.xml"), PathBuf::from("/x/a.ony"));
+        let theirs = SavedSessions { file: new.display().to_string(), ..Default::default() };
+        p.set_saved_sessions(&new, Some(&theirs));
+        let others = vec![PathBuf::from("/y/other.ony")];
+        p.set_open_documents(&others);
+        p.set_last_opened_file(Some(Path::new("/y/other.ony")));
+
+        p.rename_document(&old, &new);
+        assert_eq!(p.saved_sessions(&new), Some(theirs));
+        // Another document's entries are not touched.
+        assert_eq!(p.open_documents(), others);
+        assert_eq!(p.last_opened_file(), Some(PathBuf::from("/y/other.ony")));
     }
 }

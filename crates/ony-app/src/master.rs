@@ -100,8 +100,12 @@ impl Workspace {
     }
 
     fn after_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A locked confCons.xml is converted here instead of in after_open, which could not
+        // see its format before the password opened it.
+        if self.convert_if_imported(window, cx) {
+            return;
+        }
         // The tabs of last time, as for a file that opened without asking.
-        let _ = window;
         self.restore_sessions(window, cx);
     }
 
@@ -134,7 +138,7 @@ impl Workspace {
 
     /// Protects the file with a new random password, keeps it, saves the file (after a
     /// backup) and shows the password once.
-    fn protect_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn protect_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.as_mut() else { return };
         match doc.protect_with_generated() {
             Ok((password, unreadable)) => self.after_rekey(password, true, !unreadable.is_empty(), window, cx),

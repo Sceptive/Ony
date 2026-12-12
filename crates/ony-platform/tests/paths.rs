@@ -15,7 +15,9 @@ fn with(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<PathBuf> {
 fn linux_uses_xdg_and_falls_back_to_dot_config() {
     let p = places(Os::Other, with(&[("HOME", "/home/u")])).unwrap();
     assert_eq!(p, Places { config: "/home/u/.config/ony".into(), data: "/home/u/.local/share/ony".into() });
-    assert_eq!(p.default_connections_file(), PathBuf::from("/home/u/.config/ony/confCons.xml"));
+    assert_eq!(p.default_connections_file(), PathBuf::from("/home/u/.config/ony/connections.ony"));
+    // mRemoteNG's file in the same folder, which Ony opens when it has none of its own.
+    assert_eq!(p.legacy_connections_file(), PathBuf::from("/home/u/.config/ony/confCons.xml"));
 
     let p = places(Os::Other, with(&[("HOME", "/home/u"), ("XDG_CONFIG_HOME", "/cfg"), ("XDG_DATA_HOME", "/dat")]))
         .unwrap();
@@ -29,7 +31,8 @@ fn linux_uses_xdg_and_falls_back_to_dot_config() {
 #[test]
 fn macos_uses_application_support() {
     let p = places(Os::MacOs, with(&[("HOME", "/Users/u")])).unwrap();
-    assert_eq!(p.default_connections_file(), PathBuf::from("/Users/u/Library/Application Support/Ony/confCons.xml"));
+    assert_eq!(p.default_connections_file(), PathBuf::from("/Users/u/Library/Application Support/Ony/connections.ony"));
+    assert_eq!(p.legacy_connections_file(), PathBuf::from("/Users/u/Library/Application Support/Ony/confCons.xml"));
 }
 
 #[test]

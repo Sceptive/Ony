@@ -9,7 +9,7 @@ use common::{fixture, fixture_names, legacy_encrypt};
 use ony_core::crypto::{self, DEFAULT_PASSWORD, PROTECTED_MARKER};
 use ony_core::master_password::{self, PolicyError, ALPHABET, GENERATED_LENGTH};
 use ony_core::model::make_connection;
-use ony_core::{parser, Document, Opened, PasswordCheck, ReadOnlyReason, SaveError};
+use ony_core::{format, Document, Format, Opened, PasswordCheck, ReadOnlyReason, SaveError};
 
 fn ready(opened: Opened) -> Document {
     match opened {
@@ -25,7 +25,8 @@ fn a_new_file_gets_a_random_password_and_never_the_builtin_one() {
     assert!(password.bytes().all(|b| ALPHABET.contains(&b)));
     assert_ne!(password, DEFAULT_PASSWORD);
     let saved = doc.save().unwrap();
-    let back = parser::parse(saved.as_bytes(), DEFAULT_PASSWORD).unwrap();
+    assert_eq!(Format::detect(saved.as_bytes()), Format::Ony, "a save is Ony's own format");
+    let back = format::read(saved.as_bytes(), DEFAULT_PASSWORD).unwrap();
     assert!(!back.accepts_master_password(DEFAULT_PASSWORD));
     assert!(back.accepts_master_password(&password));
     assert_eq!(crypto::decrypt(&back.protected, &password, 1000).as_deref(), Some(PROTECTED_MARKER));
@@ -184,7 +185,7 @@ fn whole_file_encryption_is_kept_when_protecting() {
     assert!(doc.cons().full_file_encryption);
     let (password, _) = doc.protect_with_generated().unwrap();
     let saved = doc.save().unwrap();
-    assert!(saved.contains("FullFileEncryption=\"true\""));
+    assert!(saved.contains("fullFileEncryption: true"));
     assert!(!saved.contains("host-a"));
     assert!(matches!(
         Document::open(saved.as_bytes(), None).unwrap(),
@@ -213,7 +214,8 @@ fn a_legacy_file_with_its_own_password_is_upgraded_on_open() {
     let doc = ready(Document::open(xml.as_bytes(), Some(pw)).unwrap());
     assert!(!doc.cons().uses_legacy_encryption());
     let saved = doc.save().unwrap();
-    assert!(saved.contains("ConfVersion=\"2.6\""));
+    // The upgrade sets ConfVersion 2.6 itself; nothing in the writer fills it in.
+    assert!(saved.contains("confVersion: 2.6"), "{saved}");
     let back = ready(Document::open(saved.as_bytes(), Some(pw)).unwrap());
     let n = back.cons().roots()[0];
     assert_eq!(back.decrypt_secret(back.cons().encrypted_password(n)).as_deref(), Some("p"));
@@ -232,4 +234,69 @@ fn a_new_file_takes_the_password_settled_on() {
     // Neither the built-in password nor none opens it.
     assert!(matches!(Document::open(text.as_bytes(), None), Ok(Opened::NeedsPassword(_))));
     assert!(matches!(Document::open(text.as_bytes(), Some("mR3m")), Ok(Opened::NeedsPassword(_))));
+}
+
+/// Ony writes its own format and has no way to write the other one. Not a rule a caller could
+/// forget: `Document` holds no path to `serializer::serialize` at all.
+#[test]
+fn a_save_is_always_onys_own_format() {
+    for name in fixture_names() {
+        let Ok(Opened::Ready(mut doc)) = Document::open(&fixture(&name), None) else { continue };
+        let (_password, _) = doc.protect_with_generated().unwrap();
+        let saved = doc.save().unwrap();
+        assert_eq!(Format::detect(saved.as_bytes()), Format::Ony, "{name} saved as XML");
+        assert!(!saved.contains("<mrng:Connections"), "{name}");
+    }
+}
+
+/// Where a document came from, which decides what the app tells the person and where a
+/// converted file goes. It is provenance and never a save target.
+#[test]
+fn a_document_remembers_the_format_it_was_read_from() {
+    let xml = ready(Document::open(&fixture("seed-2.6.xml"), None).unwrap());
+    assert_eq!(xml.opened_as(), Format::Xml);
+
+    let ony = ready(Document::open(&fixture("seed-2.6.ony"), Some("fixture password 1")).unwrap());
+    assert_eq!(ony.opened_as(), Format::Ony);
+
+    // A new file is Ony's own format from the start.
+    let (fresh, _) = Document::new_empty().unwrap();
+    assert_eq!(fresh.opened_as(), Format::Ony);
+
+    // Saving an imported document and opening the save gives a document that knows it is .ony,
+    // which is what stops a second conversion on the next open.
+    let mut doc = ready(Document::open(&fixture("seed-2.6.xml"), None).unwrap());
+    let (password, _) = doc.protect_with_generated().unwrap();
+    let again = ready(Document::open(doc.save().unwrap().as_bytes(), Some(&password)).unwrap());
+    assert_eq!(again.opened_as(), Format::Ony);
+}
+
+/// Both refusals come before any serialising, so a file that may not be written produces no
+/// text to write by accident.
+#[test]
+fn the_refusals_still_come_first() {
+    let built_in = ready(Document::open(&fixture("seed-2.6.xml"), None).unwrap());
+    assert!(matches!(built_in.save(), Err(SaveError::ReadOnly(ReadOnlyReason::BuiltInPassword))));
+
+    // A document with its own password that would still open with the built-in one.
+    let mut doc = ready(Document::open(&fixture("seed-2.6.xml"), None).unwrap());
+    doc.protect_with_generated().unwrap();
+    assert!(doc.save().is_ok());
+}
+
+/// Ony opens its own format through the same door, so a .ony file gets every rule a
+/// confCons.xml gets: the built-in password makes it read-only here too.
+#[test]
+fn a_ony_file_under_the_builtin_password_is_read_only() {
+    let mut doc = Document::new_empty_with("a real master password").unwrap();
+    let text = doc.save().unwrap();
+    // Reseal it under the built-in password, which is what an mR3m file is.
+    let cons = doc.cons_mut().unwrap();
+    cons.protected = crypto::make_protected(DEFAULT_PASSWORD, cons.kdf_iterations).unwrap();
+    let sealed = ony_core::ony_serializer::serialize(doc.cons(), DEFAULT_PASSWORD).unwrap();
+    assert_eq!(Format::detect(text.as_bytes()), Format::Ony);
+    match Document::open(sealed.as_bytes(), None).unwrap() {
+        Opened::Ready(d) => assert_eq!(d.read_only(), Some(ReadOnlyReason::BuiltInPassword)),
+        Opened::NeedsPassword(c) => panic!("asked for a password: {c:?}"),
+    }
 }
