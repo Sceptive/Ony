@@ -40,6 +40,7 @@ modules:
       - install -Dm755 target/release/ony /app/bin/ony
       - install -Dm644 packaging/linux/app.ony.Ony.desktop /app/share/applications/app.ony.Ony.desktop
       - install -Dm644 packaging/linux/app.ony.Ony.metainfo.xml /app/share/metainfo/app.ony.Ony.metainfo.xml
+      - install -Dm644 packaging/linux/app.ony.Ony.mime.xml /app/share/mime/packages/app.ony.Ony.xml
       - for s in 16 24 32 48 64 128 256 512; do install -Dm644 packaging/linux/icons/${s}x${s}/app.ony.Ony.png /app/share/icons/hicolor/${s}x${s}/apps/app.ony.Ony.png; done
     sources:
       - type: dir

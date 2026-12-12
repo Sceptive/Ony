@@ -51,11 +51,12 @@ section = "net"
 priority = "optional"
 depends = "$auto, openssh-client"
 recommends = "gnome-keyring | kwalletmanager"
-extended-description = "Ony opens mRemoteNG's confCons.xml as it is and saves it so that mRemoteNG on Windows still opens it. SSH and SFTP through the system's OpenSSH, and RDP through FreeRDP."
+extended-description = "Ony keeps your connections in a file you can read, edit and track in version control. An mRemoteNG confCons.xml opens as it is and is converted beside it, leaving the original untouched. SSH and SFTP through the system's OpenSSH, and RDP through FreeRDP."
 assets = [
     ["target/release/ony", "usr/bin/", "755"],
     ["../../packaging/linux/app.ony.Ony.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/app.ony.Ony.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/linux/app.ony.Ony.mime.xml", "usr/share/mime/packages/", "644"],
     ["../../packaging/linux/icons/16x16/app.ony.Ony.png", "usr/share/icons/hicolor/16x16/apps/", "644"],
     ["../../packaging/linux/icons/24x24/app.ony.Ony.png", "usr/share/icons/hicolor/24x24/apps/", "644"],
     ["../../packaging/linux/icons/32x32/app.ony.Ony.png", "usr/share/icons/hicolor/32x32/apps/", "644"],

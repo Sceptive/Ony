@@ -28,15 +28,56 @@
     <array>
         <dict>
             <key>CFBundleTypeName</key>
-            <string>mRemoteNG connection file</string>
+            <string>Ony connection file</string>
             <key>CFBundleTypeRole</key>
             <string>Editor</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>app.ony.connections</string>
+            </array>
+            <!-- Owner: this is Ony's own format, so Ony opens it by default. -->
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>mRemoteNG connection file</string>
+            <!-- Viewer, not Editor: Ony reads a confCons.xml and never writes one. -->
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
             <key>CFBundleTypeExtensions</key>
             <array>
                 <string>xml</string>
             </array>
+            <!-- Alternate, and it stays that way: claiming every .xml on the machine would
+                 be wrong, and plenty of other programs own that extension. -->
             <key>LSHandlerRank</key>
             <string>Alternate</string>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>app.ony.connections</string>
+            <key>UTTypeDescription</key>
+            <string>Ony connection file</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.plain-text</string>
+                <string>public.utf8-plain-text</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>ony</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>application/vnd.ony.connections+yaml</string>
+                </array>
+            </dict>
         </dict>
     </array>
     <key>LSApplicationCategoryType</key>

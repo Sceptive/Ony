@@ -44,6 +44,8 @@ if [ -n "$linuxdeploy" ]; then
     trap 'rm -rf "$(dirname "$appdir")"' EXIT
     install -Dm755 "$dist/ony" "$appdir/usr/bin/ony"
     install -Dm644 packaging/linux/app.ony.Ony.metainfo.xml "$appdir/usr/share/metainfo/app.ony.Ony.appdata.xml"
+    install -Dm644 packaging/linux/app.ony.Ony.mime.xml \
+        "$appdir/usr/share/mime/packages/app.ony.Ony.xml"
     ARCH=$arch LINUXDEPLOY_OUTPUT_VERSION=$version "$linuxdeploy" --appdir "$appdir" \
         --desktop-file packaging/linux/app.ony.Ony.desktop \
         --icon-file packaging/linux/icons/256x256/app.ony.Ony.png \
