@@ -37,11 +37,11 @@ Decisions taken with the user:
 - **Builds are native:** `scripts/build.sh` builds on the machine it runs on, for that machine. No containers, VMs or cross-builds.
 - **Naming:** `ony-*` crates, `onyprobe`, `ONY_*` environment variables and `Ony*` attributes, replacing `mrng`/`MRNG`/`NXT`. The one exception is the existing `NXTJumpConnectionId`, which is already in users' files: Ony still reads and writes it unchanged.
 
-## Status (2026-12-09)
+## Status (2026-12-12)
 
 Done in Phase 1, with tests:
 
-- **`ony-core`:** the file format, the encryption, the tree and inheritance, and the master-password rules.
+- **`ony-core`:** both file formats, the encryption, the tree and inheritance, and the master-password rules.
 - **`onyprobe`.**
 - **`ony-ssh`:** the ssh and sftp commands, key and agent login, jump hosts, and the askpass broker on Unix. Telnet was dropped on 2026-12-10: the protocol is cleartext, every OS has stopped shipping a client, and a connection that has it keeps its attribute and opens as `Unsupported`.
 - **`ony-term`:** alacritty_terminal in a pseudo-terminal, xterm key encoding, bracketed paste and screen snapshots, with tests that run real programs.
@@ -61,6 +61,7 @@ Done in Phase 1, with tests:
   - macOS: .app and DMG, signed with `ONY_SIGN_IDENTITY` and notarized with `ONY_NOTARY_PROFILE`, with Sparkle through `ony-update` when a feed is given. Tried here: ad-hoc signed only.
   - Windows: MSI (cargo-wix, signtool, WinSparkle) and Linux: .deb, AppImage, Flatpak. Written, not yet run.
 - **`scripts/build.sh`** and **`scripts/install-deps.sh`**.
+- **Ony's own format, `.ony`** (2026-12-12, C8, [ONY_FORMAT.md](ONY_FORMAT.md)): the same key and value tree as `confCons.xml`, as YAML, which can be read, hand-edited and reviewed in a diff. Ony saves this and only this; opening a `confCons.xml` converts it to `<stem>.ony` beside it and never writes to the XML, so mRemoteNG keeps working on its own file. `connections.ony` is the default file, falling back to an existing `confCons.xml`. Save As is new. Read by a pure-Rust YAML event parser (`granit-parser`), with no type coercion: every value stays the string it was written as, so `Port: 22` reads back as `"22"` exactly as it does from XML. A duplicate mapping key, an anchor, an alias, a tag or an unknown key is refused rather than quietly losing data. Fuzzed in both directions.
 - **The compatibility suite against mRemoteNXT was removed** (2026-12-11): `scripts/compat-check.sh`, the CI job that built mRemoteNXT's `mrngprobe`, and `onyprobe --dump-resolved`. Reading mRemoteNXT files is tested by `ony-core`'s own tests on the 9 fixtures in `tests/fixtures`.
 - **Quick Connect SSH sign-in:** Automatic, password, key file or agent, with Choose key file, Generate key and Copy public key, remembered for the next Quick Connect.
 - **Quick Connect takes a network as well as a host** (2026-12-10, `ony-scan`): `10.0.0.0/24`, `10.0.0.5-20` or `10.0.0.5-10.0.1.9` typed into the field and Return scans it instead of connecting, on the port of the protocol beside the field (3389 for RDP, 22 for SSH) or on a port typed after the range. Every address that answers becomes a connection, as it is found, in a folder of the open file named after the range and the protocol: `10.0.0.0/24 (RDP)`, which is a change to save or discard like any other. A TCP connect that is closed at once, 64 at a time with a 500 ms timeout, so it needs no privilege and sends nothing; the toolbar says how far it has gone and stops it, as Return does again. Each host is labelled with the name it has: the resolver's reverse lookup first (`getnameinfo`, so DNS, the hosts file and whatever else that machine's resolver uses), and for RDP, where that gives nothing, the name on the certificate the server offers -- `ony_rdp::probe` reads it and refuses the connection there, before CredSSP, so no account is ever sent and no logon is recorded. The label is the name; `Hostname` stays the address that answered. IPv4 only, at most 4096 addresses at once, and a scan needs a file open to put its findings in. mRemoteNG has a port scanner of its own; this is the same idea reached from the field you were already typing in.
@@ -69,6 +70,10 @@ Done in Phase 1, with tests:
 - **macOS package:** signed with Developer ID and the hardened runtime; notarization waits for a notarytool profile. Sign-off checklist: `docs/PHASE1_SIGNOFF.md`. Linux and Windows are left out of Phase 1's sign-off.
 
 Found along the way and fixed in Ony; mRemoteNXT still has them:
+
+- A connection (a non-container) that has children loses them on save: the writer closes the
+  element with ` />`. `.ony` keeps them, and the XML writer still drops them, which is why
+  the `.ony` tests compare the model rather than either format's text.
 
 - U+FEFF in an attribute value undoes the save-time repairs (the lowercased `true`/`false` and the duplicate-Id fix).
 - known_hosts goes to `~/Library/Application`, because ssh splits the unquoted path at the space.
@@ -184,10 +189,11 @@ Each item below was checked in the mRemoteNXT code. Each is a requirement with i
   - `NXTJumpConnectionId`;
   - `<PluginData>` text.
 - **Unknown protocols** (`Rlogin`, `RAW`, and any future value) keep their attribute unchanged and open an "unsupported" tab, as `kind(for:)` in `AppModel.swift:1256` does today. `SSH1` and `SSH2` both map to ssh, and `IntApp` maps to an external app.
+- Since 2026-12-12 a `confCons.xml` is read **into `.ony`** (C8): the read itself is unchanged, and everything above still holds, but what the person works in from then on is Ony's own file. The one thing XML cannot carry is a non-container that has children, which mRemoteNG's own writer drops too; `.ony` keeps it.
 
 ### C2. Writing: byte-identical to mRemoteNXT (dropped 2026-12-11)
 
-Ony no longer promises that its saves match mRemoteNXT's, and no test compares them. Ony still saves its connections as `confCons.xml`, and the serializer is still the port of `ConfConsSerializer.swift` described below, but it is free to change:
+Ony no longer promises that its saves match mRemoteNXT's, and no test compares them. Since 2026-12-12 Ony does not save `confCons.xml` **at all** (C8): `Document::save` writes `.ony` and has no path to the XML writer. The serializer is still the port of `ConfConsSerializer.swift` described below, and `onyprobe`, the tests and the fuzzer still use it, where it is free to change:
 
 - the `order`/`order27`/`order28`/`order29` lists, and unknown attributes after them, sorted;
 - from 2.7 on, `Inherit*` flags that are not `"true"` are dropped. This also covers Ony's `InheritOnySSH*`, and is harmless because a missing flag means "false";
@@ -199,6 +205,8 @@ New files are written as schema **2.6**, like `AppModel.swift:565`, which mRemot
 ### C3. mRemoteNXT and Ony on the same file (dropped 2026-12-11)
 
 Ony reads mRemoteNXT's files (C1, C4) but does not promise that mRemoteNXT or mRemoteNG can open, or save again, a file Ony has written. Nothing tests it.
+
+Since 2026-12-12 the question does not arise: Ony writes `.ony` and leaves the `confCons.xml` where it is, so mRemoteNG keeps its own file and goes on opening it (C8). Sharing one file was the thing that was dropped; sharing a *folder* still works.
 
 ### C4. Meaning: every attribute mRemoteNXT acts on, Ony acts on the same way
 
@@ -214,7 +222,7 @@ Ony reads mRemoteNXT's files (C1, C4) but does not promise that mRemoteNXT or mR
 
 ### C5. Files next to the connection file
 
-- **Backups** keep the same scheme: `backups/<file name>-yyyy-MM-dd_HHmmss.xml`, pruned by the same strict name match (`AppModel.swift:1216`). Ony and mRemoteNXT can therefore share a folder without deleting each other's backups.
+- **Backups** keep the same scheme, with the saved file's own extension: `backups/<file name>-yyyy-MM-dd_HHmmss.<ext>`, pruned by the same strict name match (`AppModel.swift:1216`) within one extension. Ony and mRemoteNXT can therefore share a folder without deleting each other's backups, and a converted document's old `.xml` backups are left alone rather than pruned by saves of the `.ony` that replaced it.
 - **Legacy upgrade** works as `upgradeIfLegacy` does: re-sealed in memory, with the file changing only on the next save, after a backup.
 
 ### C6. Importing mRemoteNXT app data (macOS, once, on first run, after the user confirms)
@@ -236,8 +244,42 @@ The import never changes or deletes mRemoteNXT's own data, so mRemoteNXT keeps w
 
 - **Reading `mR3m` is always supported.** That is the only way to open most mRemoteNG and mRemoteNXT files.
 - **Opening an `mR3m` file asks** "Protect this file with a new random password?":
-  - **Yes:** after the confirmation, the file is backed up and saved under the new password. Ony does not promise that mRemoteNXT and mRemoteNG open it afterwards (C3 was dropped).
-  - **No:** read-only. The file is never changed, so it stays exactly as mRemoteNXT and mRemoteNG expect.
+  - **Yes:** after the confirmation, the new file is written under the new password. For a `confCons.xml` that is also what converts it: the save goes to the `.ony` and the XML is left as it was (C8).
+  - **No:** read-only. Nothing at all is written -- not even the conversion -- so the file stays exactly as mRemoteNXT and mRemoteNG expect.
+
+### C8. Ony never writes `confCons.xml` (added 2026-12-12)
+
+Ony's own format is `.ony`: the same key and value tree, as YAML, specified in
+[ONY_FORMAT.md](ONY_FORMAT.md). Opening a `confCons.xml` converts it to `<stem>.ony` beside
+it and works in that from then on. **The XML is never written to**, so the import is
+non-destructive and mRemoteNG keeps working on its own file.
+
+Three independent defences, in the order they would have to fail:
+
+1. **`Document::save` cannot emit XML.** An absent capability, not a policy that can be
+   forgotten. `serializer::serialize` stays `pub` for `onyprobe`, the tests and the fuzzer.
+2. **`format::writable_destination` refuses any change of a file's format**, in either
+   direction, judged from the destination's first bytes and not from its name -- a
+   `confCons.xml` someone renamed to `connections.ony` is still a `confCons.xml`. The rule is
+   symmetric, which is what let the guard land before the save format changed and change
+   nothing.
+3. **One writer.** `ony_app::save::write_document` is the only place that writes a connection
+   file, and `crates/ony-app/tests/writes.rs` holds the count at one.
+
+The rest of the behaviour:
+
+- **Nothing is written for a read-only file.** A file under the built-in password stays
+  read-only and untouched until the person protects it (C7), which is the common case for a
+  file coming from mRemoteNG.
+- **An existing `<stem>.ony` is never written over.** Nothing is written, and the person
+  chooses between opening that file and saving this one elsewhere.
+- **The default file is `connections.ony`**, falling back to an existing `confCons.xml`,
+  which is what keeps an install that predates this format working.
+- **Everything stored against the old path moves with it** -- saved tabs, `openDocuments`,
+  `lastOpenedFile` -- at the conversion rather than at quit. The old keychain entry is kept
+  on purpose: the XML is still a valid document under that password.
+- **`.ony` keeps every `Inherit*` flag.** Dropping the ones that are off is an XML
+  compatibility rule (C2) and has no place here.
 
 ### Compatibility test suite (removed 2026-12-11)
 
