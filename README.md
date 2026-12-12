@@ -2,6 +2,7 @@
 
 A remote connection manager for macOS, Linux and Windows that opens mRemoteNG's
 `confCons.xml` as it is: SSH (with key login), SFTP, RDP, then HTTP/HTTPS and VNC.
+Connections are kept in a file you can read, hand-edit and review in a diff.
 Ony is the cross-platform rewrite of [mRemoteNXT](https://github.com/cremenescu/mRemoteNXT),
 in Rust: a [GPUI](https://www.gpui.rs) interface, Alacritty's terminal engine
 (`alacritty_terminal`), and the system's own web view for HTTP/HTTPS (WKWebView on macOS,
@@ -13,10 +14,11 @@ The development plan is [docs/ONY_DEVPLAN.md](docs/ONY_DEVPLAN.md).
 
 Phase 1 (foundation and SSH) has started. Done so far:
 
-- **`ony-core`**: reads and writes `confCons.xml`, schemas 2.5 to 2.9, byte-for-byte as
-  mRemoteNXT does. It also handles mRemoteNG's encryption (AES-GCM with PBKDF2-SHA1, and reading
-  the AES-CBC scheme of 1.75 and older) and Ony's master-password rules.
-- **`onyprobe`**: reads a file and writes it back, to show what a save would change.
+- **`ony-core`**: reads mRemoteNG's `confCons.xml`, schemas 2.5 to 2.9, and reads and writes
+  Ony's own `.ony` ([docs/ONY_FORMAT.md](docs/ONY_FORMAT.md)). It also handles mRemoteNG's
+  encryption (AES-GCM with PBKDF2-SHA1, and reading the AES-CBC scheme of 1.75 and older) and
+  Ony's master-password rules.
+- **`onyprobe`**: reads a file in either format and says what Ony makes of it.
 - **`ony-ssh`**: the ssh and sftp commands for a connection, through its jump hosts;
   SSH key and agent login (`OnySSHAuth`, `OnySSHIdentityFile`, inheritable); and the askpass
   broker, which answers ssh's password and passphrase prompts from the app instead of reading
@@ -44,9 +46,19 @@ A file Ony protects still opens in mRemoteNG and mRemoteNXT: they ask for the pa
 
 ## The connection file
 
-`ony file.xml` opens that file. Started without one, Ony opens `confCons.xml` in its
-configuration folder, and creates it, empty and with a new random master password, if it is
-not there yet:
+Ony's own format is `.ony`: the same connections as `confCons.xml`, written as YAML, so the
+file can be read, hand-edited and reviewed in a diff. It is specified in
+[docs/ONY_FORMAT.md](docs/ONY_FORMAT.md).
+
+`ony file.ony` opens that file, and so does `ony confCons.xml` -- which format a file is in
+is decided by what is in it, not by its name. **Opening a `confCons.xml` converts it** to
+`<stem>.ony` beside it and works in that from then on; the XML is never written to, so
+mRemoteNG keeps working on its own file. A file under mRemoteNG's built-in password opens
+read-only and nothing is written at all until you protect it.
+
+Started without a path, Ony opens `connections.ony` in its configuration folder, failing that
+an existing `confCons.xml` in the same folder, and otherwise creates `connections.ony`, empty
+and with a new random master password:
 
 | OS | Folder |
 |---|---|
@@ -116,8 +128,11 @@ one and `ONY_FUZZ_ROUNDS` sets the number of inputs; a failure prints the seed a
 ### Compatibility with mRemoteNXT
 
 Ony reads mRemoteNG and mRemoteNXT `confCons.xml` files; `ony-core`'s tests check that
-against the files in `tests/fixtures`. Nothing compares Ony with mRemoteNXT itself any more,
-and Ony does not promise that mRemoteNXT can open what Ony saves.
+against the files in `tests/fixtures`. Nothing compares Ony with mRemoteNXT itself any more.
+
+Ony does not write `confCons.xml` at all. It converts one to `.ony` on open and leaves the
+original untouched, so mRemoteNG and mRemoteNXT go on opening their own file; the two can
+share a folder, backups included.
 
 ## Licence
 

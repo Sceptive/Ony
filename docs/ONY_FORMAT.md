@@ -1,6 +1,7 @@
 # The `.ony` file format
 
-Revision 1. Normative. Written on 2026-12-11.
+Revision 1. Normative. Written on 2026-12-11, and corrected against the implementation
+on 2026-12-12.
 
 `.ony` is Ony's own connection file: the same key/value tree as mRemoteNG's `confCons.xml`,
 written as YAML. The plan that introduced it is [ONY_FORMAT_PLAN.md](ONY_FORMAT_PLAN.md); the
@@ -46,17 +47,24 @@ nodes:
 
 ### Header keys
 
-| Key | Required | Meaning |
-|---|---|---|
-| `ony` | yes, and first | The format revision. `1` is this document. |
-| `confVersion` | yes | The confCons schema the tree follows: `2.5` to `2.9`. Governs attribute order on write and whether encryption is the legacy scheme (below `2.6`). |
-| `encryptionEngine` | yes | `AES`. Carried as written. |
-| `blockCipherMode` | yes | `GCM`. Carried as written. |
-| `kdfIterations` | yes | PBKDF2 iteration count, 1 to 50000 inclusive. Outside that range the file is refused. |
-| `fullFileEncryption` | yes | `true` or `false`, compared as lowercase. |
-| `protected` | yes | The sealed marker that the master password opens. Empty means the file is unprotected, which Ony opens read-only. |
-| `nodes` | unless `fullFileEncryption` | A sequence of nodes. The tree is a forest: several top-level nodes are allowed. `[]` is an empty file. |
-| `sealed` | when `fullFileEncryption` | The encrypted `nodes` sequence (see Encryption). |
+| Key | Required | If absent | Meaning |
+|---|---|---|---|
+| `ony` | yes | refused | The format revision. `1` is this document. |
+| `confVersion` | no | empty | The confCons schema the tree follows: `2.5` to `2.9`. Governs attribute order on write and whether encryption is the legacy scheme (below `2.6`). An empty or unknown value is treated as `2.6` for ordering, and is **written back as it stands**, never filled in. |
+| `encryptionEngine` | no | empty | `AES`. Carried as written. |
+| `blockCipherMode` | no | empty | `GCM`. Carried as written. |
+| `kdfIterations` | no | `1000` | PBKDF2 iteration count, 1 to 50000 inclusive. A value outside that range is refused; the default matches the XML reader's. |
+| `fullFileEncryption` | no | `false` | `true` or `false`, compared as lowercase. |
+| `protected` | no | empty | The sealed marker that the master password opens. Empty means the file is unprotected, which Ony opens read-only. |
+| `nodes` | unless `fullFileEncryption` | empty forest | A sequence of nodes. The tree is a forest: several top-level nodes are allowed. `[]` is an empty file. |
+| `sealed` | when `fullFileEncryption` | — | The encrypted `nodes` sequence (see Encryption). |
+
+Only `ony` is required, and it must come first in a file Ony writes. Every other header key may
+be absent, and defaults exactly as the same attribute absent from a `confCons.xml` root does.
+Two reasons: the same tree must read the same whichever format carries it, and a
+`confCons.xml` with no `ConfVersion` has to be convertible -- if `confVersion` were required
+here, Ony could not write a valid `.ony` for that file. An absent key is written back absent in
+value: it does not gain one on the first save.
 
 Header keys are lowerCamelCase, unlike the PascalCase of node attributes, so the reader and a
 person can tell Ony's own container keys from the connection data. `nodes` and `sealed` are
