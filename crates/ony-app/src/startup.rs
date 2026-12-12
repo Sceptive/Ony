@@ -126,12 +126,9 @@ pub fn create_with(path: &Path, password: &str) -> Result<(Document, Created), S
     // The password is kept before the file exists: a file whose password went nowhere would
     // be locked for good if the window never showed it.
     let kept = secrets::set_master_password(path, &password).map_err(|e| e.to_string());
-    if path.exists() {
-        // Chosen in a save dialog that asked to replace it: the old one goes to backups/.
-        ony_platform::files::save(path, &text, ony_platform::files::DEFAULT_BACKUP_KEEP)
-            .map_err(|e| fail("could not write the file", &e))?;
-    } else {
-        paths::write_new_private_file(path, text.as_bytes()).map_err(|e| fail("could not write the file", &e))?;
-    }
+    // An existing file was chosen in a save dialog that asked to replace it, and goes to
+    // backups/ first; write_document sorts that out, and refuses to change its format.
+    crate::save::write_document(path, &text, ony_platform::files::DEFAULT_BACKUP_KEEP)
+        .map_err(|e| fail("could not write the file", &e))?;
     Ok((doc, Created { password, kept }))
 }
