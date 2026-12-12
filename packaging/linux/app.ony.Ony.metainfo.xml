@@ -13,6 +13,11 @@
     <p>An mRemoteNG confCons.xml opens as it is, and is converted to Ony's own format beside
     it. The original file is never written to, so mRemoteNG keeps working on it.</p>
   </description>
+  <developer id="app.ony">
+    <name>Ony developers</name>
+  </developer>
+  <url type="homepage">https://github.com/Sceptive/ony</url>
+  <url type="bugtracker">https://github.com/Sceptive/ony/issues</url>
   <launchable type="desktop-id">app.ony.Ony.desktop</launchable>
   <provides>
     <mediatype>application/vnd.ony.connections+yaml</mediatype>
