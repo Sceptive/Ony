@@ -12,6 +12,7 @@ mod look;
 mod master;
 mod prefs;
 mod rdp_view;
+mod save;
 #[cfg(feature = "screenshot")]
 mod screenshot;
 mod settings;

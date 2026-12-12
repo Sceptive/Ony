@@ -439,10 +439,8 @@ impl Workspace {
             return true;
         }
         let keep = Prefs::global(cx).backup_keep_count();
-        let result = doc
-            .save()
-            .map_err(|e| e.to_string())
-            .and_then(|text| ony_platform::files::save(path, &text, keep).map_err(|e| e.to_string()));
+        let result =
+            doc.save().map_err(|e| e.to_string()).and_then(|text| crate::save::write_document(path, &text, keep));
         let ok = result.is_ok();
         match result {
             Ok(()) => {
