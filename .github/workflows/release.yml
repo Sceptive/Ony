@@ -6,7 +6,8 @@
 # Runs on a version tag (v0.1.0) and from the Actions tab ("Run workflow") to try it.
 # Every run ends with the packages and their SHA256SUMS as one artifact. A tag also makes a
 # draft GitHub Release of them, to be checked and published by hand; a version with a suffix
-# (0.2.0-rc1) is marked a pre-release. Unsigned for now: the macOS app is signed ad hoc.
+# (0.2.0-rc1) is marked a pre-release. Built for macOS on Apple silicon, and Linux on x86_64
+# and arm64. Unsigned for now: the macOS app is signed ad hoc.
 
 name: Release
 
@@ -70,14 +71,26 @@ jobs:
           if-no-files-found: error
 
   linux:
-    name: Linux (x86_64)
+    name: Linux (${{ matrix.arch }})
     needs: version
-    # The oldest Ubuntu with FreeRDP 3; the AppImage runs on systems at least this new.
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu with FreeRDP 3; the AppImage runs on systems at least this new.
+        # Each architecture on its own runner: native builds, no cross-compiling.
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            linuxdeploy-sha256: c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            linuxdeploy-sha256: 620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff
+    runs-on: ${{ matrix.runner }}
     env:
+      ARCH: ${{ matrix.arch }}
       CARGO_DEB_VERSION: 3.8.0
       LINUXDEPLOY_RELEASE: 1-alpha-20251107-1
-      LINUXDEPLOY_SHA256: c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+      LINUXDEPLOY_SHA256: ${{ matrix.linuxdeploy-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -92,7 +105,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           tool="$RUNNER_TEMP/bin/linuxdeploy"
           curl -fsSL -o "$tool" \
-              "https://github.com/linuxdeploy/linuxdeploy/releases/download/$LINUXDEPLOY_RELEASE/linuxdeploy-x86_64.AppImage"
+              "https://github.com/linuxdeploy/linuxdeploy/releases/download/$LINUXDEPLOY_RELEASE/linuxdeploy-$ARCH.AppImage"
           echo "$LINUXDEPLOY_SHA256  $tool" | sha256sum -c -
           chmod +x "$tool"
           echo "LINUXDEPLOY=$tool" >> "$GITHUB_ENV"
@@ -103,7 +116,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: ony-linux-x86_64
+          name: ony-linux-${{ matrix.arch }}
           path: |
             dist/*.deb
             dist/*.AppImage
