@@ -406,6 +406,12 @@ impl Workspace {
         }
         let Some(old) = self.path.clone() else { return false };
         let new = crate::save::destination(&old, Format::Xml);
+        if new == old {
+            // Already where a conversion would put it, so there is nothing to convert. Only
+            // reachable if the provenance outlived the file it described; the guard is here
+            // so that it cannot be read as a collision with the file itself.
+            return false;
+        }
 
         if new.exists() {
             self.ask_collision(old, new, window, cx);
@@ -445,23 +451,66 @@ impl Workspace {
 
     /// A `<stem>.ony` is already there. Nothing is written: open that file instead, or choose
     /// where this one should go.
+    /// Whichever answer is given, the window must not be left on the `confCons.xml`: its
+    /// destination would be a file of another format, so every save would be refused and the
+    /// window could be edited but never written. Escape therefore gives the first answer
+    /// rather than closing the dialog on a window in that state.
     fn ask_collision(&mut self, old: PathBuf, new: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (xml, ony) = (name(&old), name(&new));
+        let this = cx.entity().downgrade();
+        let open_instead = {
+            let (this, new) = (this.clone(), new.clone());
+            Choice::new(tf("Ony.Import.OpenExisting", &[&ony]), Style::Primary, move |window, cx| {
+                let new = new.clone();
+                let _ = this.update(cx, |w, cx| w.open_instead(new, window, cx));
+            })
+            .on_escape()
+        };
         dialogs::ask(
             window,
             cx,
             t("Ony.Import.Collision.Title"),
             tf("Ony.Import.Collision.Body", &[&xml, &ony]),
             vec![
-                Choice::new(tf("Ony.Import.OpenExisting", &[&ony]), Style::Primary, move |_, cx| {
-                    crate::app::open_path(&new, cx);
-                }),
-                Choice::new(t("Ony.Menu.SaveAs"), Style::Plain, |window, cx| {
-                    window.dispatch_action(Box::new(SaveAs), cx);
+                open_instead,
+                // Called on the workspace and not dispatched as an action: the dialog has
+                // closed, so nothing inside the window holds the focus an action is routed
+                // through, and the SaveAs handler would never run.
+                Choice::new(t("Ony.Menu.SaveAs"), Style::Plain, move |_, cx| {
+                    let _ = this.update(cx, |w, cx| w.save_as_now(cx));
                 }),
             ],
         );
+    }
+
+    /// Opens the file that was already there and closes this window, so the `confCons.xml`
+    /// is not left open where it cannot be saved.
+    fn open_instead(&mut self, new: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            // The other file is opened first: closing the last window quits Ony when the
+            // preferences say to, and that would take the new window with it.
+            let opened = cx.update(|cx| {
+                let already =
+                    crate::app::workspaces(cx).into_iter().find(|(_, ws)| ws.read(cx).path() == Some(new.as_path()));
+                match already {
+                    Some((h, _)) => {
+                        let _ = h.update(cx, |_, window, _| window.activate_window());
+                        None
+                    }
+                    None => Some(crate::app::open_window(crate::startup::open(&new), cx)),
+                }
+            });
+            if let Some(task) = opened {
+                let _ = task.await;
+            }
+            cx.update(|cx| {
+                crate::app::window_closed(handle, cx);
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+        })
+        .detach();
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -514,16 +563,23 @@ impl Workspace {
     /// Save As: a destination the person chooses, always with Ony's extension, and never one
     /// that would write over a file of another format.
     fn save_as(&mut self, _: &SaveAs, _: &mut Window, cx: &mut Context<Self>) {
+        self.save_as_now(cx);
+    }
+
+    /// Save As, reachable without an action: the collision dialog offers it, and by then
+    /// nothing in the window holds the focus an action would be routed through.
+    ///
+    /// Only the chooser lives here. What a chosen destination does is [`save_to`](Self::save_to),
+    /// so it can be tested without an OS file chooser, which a test cannot drive.
+    pub(crate) fn save_as_now(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = &self.doc else { return };
-        // Asked before the prompt: a read-only file has nothing to write anywhere.
-        let text = match doc.save() {
-            Ok(text) => text,
-            Err(e) => {
-                self.save_error = Some(tf("Error.SaveFailed", &[&e.to_string()]));
-                cx.notify();
-                return;
-            }
-        };
+        // Asked before the chooser: a read-only file has nothing to write anywhere, and
+        // asking the person where to put it first would be a waste of their time.
+        if let Err(e) = doc.save() {
+            self.save_error = Some(tf("Error.SaveFailed", &[&e.to_string()]));
+            cx.notify();
+            return;
+        }
         let here = self.path.clone();
         let dir = here
             .as_ref()
@@ -536,30 +592,49 @@ impl Workspace {
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_else(|| paths::CONNECTIONS_FILE.to_owned());
         let chosen = cx.prompt_for_new_path(&dir, Some(&suggested));
-        let keep = Prefs::global(cx).backup_keep_count();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(chosen))) = chosen.await else { return };
-            let to = crate::save::ony_destination(&chosen);
-            let written = crate::save::write_document(&to, &text, keep);
-            let _ = this.update(cx, |w, cx| match written {
-                Ok(()) => {
-                    if let Some(old) = here.filter(|o| o != &to) {
-                        w.retarget(&old, &to, cx);
-                    }
-                    w.dirty = false;
-                    w.save_count += 1;
-                    w.save_error = None;
-                    w.last_save = Instant::now();
-                    cx.notify();
-                }
-                // Refused, which for Save As means the chosen file holds another format.
-                Err(e) => {
-                    w.save_error = Some(tf("Ony.SaveAs.Refused.Body", &[&to.display().to_string(), &e]));
-                    cx.notify();
-                }
-            });
+            let _ = this.update(cx, |w, cx| w.save_to(&chosen, cx));
         })
         .detach();
+    }
+
+    /// Writes the document into `chosen`, always with Ony's extension, and moves the window
+    /// to it: the path it came from is given up, so a `confCons.xml` it was converted from
+    /// stays on disk exactly as it was and is no longer what a save would aim at. Returns
+    /// whether it was written.
+    pub(crate) fn save_to(&mut self, chosen: &Path, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        let to = crate::save::ony_destination(chosen);
+        // Whether this is still an import, and so whether saving it elsewhere is also the
+        // conversion and should be announced as one.
+        let converting = doc.opened_as() == Format::Xml;
+        let keep = Prefs::global(cx).backup_keep_count();
+        let written =
+            doc.save().map_err(|e| e.to_string()).and_then(|text| crate::save::write_document(&to, &text, keep));
+        match written {
+            Ok(()) => {
+                if let Some(old) = self.path.clone().filter(|o| o != &to) {
+                    self.retarget(&old, &to, cx);
+                    if converting {
+                        self.converted = Some((old, to.clone()));
+                    }
+                }
+                self.written();
+                self.dirty = false;
+                self.save_count += 1;
+                self.save_error = None;
+                self.last_save = Instant::now();
+                cx.notify();
+                true
+            }
+            // Refused, which for Save As means the chosen file holds another format.
+            Err(e) => {
+                self.save_error = Some(tf("Ony.SaveAs.Refused.Body", &[&to.display().to_string(), &e]));
+                cx.notify();
+                false
+            }
+        }
     }
 
     /// Backs the file up and writes it, as mRemoteNXT's Save does. Returns whether the file
@@ -575,6 +650,7 @@ impl Workspace {
         let ok = result.is_ok();
         match result {
             Ok(()) => {
+                self.written();
                 self.dirty = false;
                 self.save_count += 1;
                 self.save_error = None;
@@ -584,6 +660,15 @@ impl Workspace {
         }
         cx.notify();
         ok
+    }
+
+    /// The document's text has been written, so it now lives in a `.ony` whatever it was read
+    /// from. Recorded in one place, reached from every successful write, because a document
+    /// that still called itself an import would be converted a second time.
+    fn written(&mut self) {
+        if let Some(doc) = self.doc.as_mut() {
+            doc.mark_written();
+        }
     }
 
     /// Says once that a `confCons.xml` was converted, and that it was left alone. The error
