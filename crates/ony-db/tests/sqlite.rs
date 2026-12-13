@@ -202,8 +202,8 @@ fn a_long_query_is_cancelled_from_another_thread() {
 }
 
 #[test]
-fn engines_without_a_driver_yet_say_so() {
-    let target = Target { engine: Some(Engine::Oracle), host: "localhost".into(), ..Target::default() };
+fn a_target_that_is_no_database_says_so() {
+    let target = Target { engine: None, host: "localhost".into(), ..Target::default() };
     let err = block_on(Connection::open(target)).unwrap().err().unwrap();
-    assert!(err.contains("Oracle"), "{err}");
+    assert!(err.contains("not a database"), "{err}");
 }

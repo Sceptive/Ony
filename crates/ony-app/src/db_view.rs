@@ -250,7 +250,7 @@ impl DbView {
         let place = place(&target);
         let read_only = target.read_only;
         // The connection's own database first; SQLite's field is the file, its database `main`.
-        let current = if engine == Engine::Sqlite { String::new() } else { target.database.clone() };
+        let current = start_in(&target);
         let editor = cx.new(|cx| {
             EditorState::new(window, cx).language("sql").line_number(true).placeholder(t("Ony.Db.QueryPlaceholder"))
         });
@@ -271,7 +271,9 @@ impl DbView {
             };
             let user = field(&target.user, t("Ony.Db.SignIn.User"), false, window, cx);
             let password = field(&target.password, t("Editor.Field.Password"), true, window, cx);
-            let database = field(&target.database, t("Ony.Db.SignIn.DatabaseHint"), false, window, cx);
+            let hint =
+                if engine == Engine::Oracle { "Ony.Db.SignIn.ServiceHint" } else { "Ony.Db.SignIn.DatabaseHint" };
+            let database = field(&target.database, t(hint), false, window, cx);
             let enter = |input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>| {
                 cx.subscribe_in(input, window, |v, _, e: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = e {
@@ -355,7 +357,7 @@ impl DbView {
         self.target.password = form.password.read(cx).value().to_string();
         self.target.database = form.database.read(cx).value().trim().to_owned();
         self.target.trust_server_certificate = form.trust;
-        self.current = self.target.database.clone();
+        self.current = start_in(&self.target);
         self.place = place(&self.target);
         self.connect(window, cx);
     }
@@ -1119,6 +1121,17 @@ impl DbView {
     }
 }
 
+/// Where the list starts: the connection's database; for Oracle, whose `database` is the
+/// service, the user's own schema (an unquoted Oracle name is upper case); for SQLite, `main`
+/// once the list is in.
+fn start_in(target: &Target) -> String {
+    match target.engine {
+        Some(Engine::Oracle) => target.user.to_uppercase(),
+        Some(Engine::Sqlite) | None => String::new(),
+        _ => target.database.clone(),
+    }
+}
+
 /// Where a target connects, as the tab shows it: `user@host:port`, or the file.
 fn place(target: &Target) -> String {
     match target.engine {
@@ -1251,6 +1264,7 @@ impl DbView {
         let theme = cx.theme().clone();
         let Some(form) = &self.sign_in else { return div().into_any_element() };
         let connecting = self.phase == Phase::Connecting;
+        let oracle = self.engine == Engine::Oracle;
         let row = |label: &str, input: AnyElement| {
             div()
                 .flex()
@@ -1324,24 +1338,30 @@ impl DbView {
                     })
                     .child(row(t("Ony.Db.SignIn.User"), Input::new(&form.user).into_any_element()))
                     .child(row(t("Editor.Field.Password"), Input::new(&form.password).mask_toggle().into_any_element()))
-                    .child(row(t("Ony.Db.SignIn.Database"), Input::new(&form.database).into_any_element()))
-                    .child(div().pl(px(122.)).child(
-                        Checkbox::new("db-trust").label(t("Ony.Db.SignIn.Trust")).checked(form.trust).on_click(
-                            cx.listener(|v, checked: &bool, _, cx| {
-                                if let Some(form) = &mut v.sign_in {
-                                    form.trust = *checked;
-                                }
-                                cx.notify();
-                            }),
-                        ),
+                    .child(row(
+                        t(if oracle { "Ony.Db.SignIn.Service" } else { "Ony.Db.SignIn.Database" }),
+                        Input::new(&form.database).into_any_element(),
                     ))
+                    // Oracle's driver checks every certificate and cannot be told otherwise.
+                    .when(!oracle, |d| {
+                        d.child(div().pl(px(122.)).child(
+                            Checkbox::new("db-trust").label(t("Ony.Db.SignIn.Trust")).checked(form.trust).on_click(
+                                cx.listener(|v, checked: &bool, _, cx| {
+                                    if let Some(form) = &mut v.sign_in {
+                                        form.trust = *checked;
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                        ))
+                    })
                     .child(
                         div()
                             .pl(px(122.))
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .whitespace_normal()
-                            .child(t("Ony.Db.SignIn.Note")),
+                            .child(t(if oracle { "Ony.Db.SignIn.NoteOracle" } else { "Ony.Db.SignIn.Note" })),
                     )
                     .child(
                         div().flex().justify_end().gap_2().child(

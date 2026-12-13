@@ -14,6 +14,8 @@
 //! the servers only when a test names one.
 
 mod connection;
+#[cfg(feature = "oracle")]
+mod oracle;
 mod postgres;
 pub mod readonly;
 mod sqlite;
@@ -227,7 +229,10 @@ pub(crate) fn open_session(target: &Target) -> Result<Box<dyn Session>, String> 
         Some(Engine::Sqlite) => Ok(Box::new(sqlite::SqliteSession::open(target)?)),
         Some(Engine::Postgres) => Ok(Box::new(postgres::PgSession::open(target)?)),
         Some(Engine::SqlServer) => Ok(Box::new(sqlserver::MssqlSession::open(target)?)),
-        Some(engine) => Err(format!("{} is not supported yet", engine.protocol())),
+        #[cfg(feature = "oracle")]
+        Some(Engine::Oracle) => Ok(Box::new(oracle::OracleSession::open(target)?)),
+        #[cfg(not(feature = "oracle"))]
+        Some(Engine::Oracle) => Err("this build of Ony leaves Oracle out".to_owned()),
         None => Err("not a database connection".to_owned()),
     }
 }

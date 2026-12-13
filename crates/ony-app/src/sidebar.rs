@@ -764,14 +764,16 @@ impl Workspace {
                                 menu = menu.submenu(t("Context.NewConnectionHere"), window, cx, move |mut m, _, _| {
                                     for ty in NEW_CONNECTION_TYPES {
                                         let w = w.clone();
-                                        m = m.item(PopupMenuItem::new(ty).disabled(!editable).on_click(
-                                            move |_, window, cx| {
-                                                let _ = w.update(cx, |ws, cx| {
-                                                    ws.select(node, cx);
-                                                    ws.add_connection(ty, window, cx)
-                                                });
-                                            },
-                                        ));
+                                        m = m.item(
+                                            PopupMenuItem::new(crate::workspace::protocol_label(ty))
+                                                .disabled(!editable)
+                                                .on_click(move |_, window, cx| {
+                                                    let _ = w.update(cx, |ws, cx| {
+                                                        ws.select(node, cx);
+                                                        ws.add_connection(ty, window, cx)
+                                                    });
+                                                }),
+                                        );
                                     }
                                     m
                                 });

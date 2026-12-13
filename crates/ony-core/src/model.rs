@@ -463,10 +463,13 @@ impl ConfCons {
         self.resolved(n, DB_NAME_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE).unwrap_or("").trim()
     }
 
-    /// `require`, `prefer` or `off`; anything else, or nothing, reads as `require`.
+    /// `require`, `prefer` or `off`. Anything else, or nothing, reads as `require`, but for
+    /// Oracle as `prefer`: most Oracle servers listen without TLS, and Oracle's sign-in never
+    /// sends the password in the clear.
     pub fn db_tls(&self, n: NodeId) -> &str {
         match self.resolved(n, DB_TLS_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE) {
-            Some(v @ ("prefer" | "off")) => v,
+            Some(v @ ("require" | "prefer" | "off")) => v,
+            _ if self.protocol_type(n) == "Oracle" => "prefer",
             _ => "require",
         }
     }

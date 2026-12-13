@@ -6,7 +6,15 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["oracle"]
+# Oracle, through Oracle's own driver, which is still a beta: built by default and shipped, but a
+# release can leave it out (--no-default-features) if a beta breaks. docs/ONY_DB_PLAN.md.
+oracle = ["dep:oracledb"]
+
 [dependencies]
+# Pinned exactly: a beta; moved to each new one deliberately.
+oracledb = { version = "=26.0.0-beta.6", optional = true }
 # SQLite, compiled in (`bundled`) so Ony does not depend on the system's library, which is
 # missing or old on some Linux distributions; `column_decltype` for the types a result's columns
 # were declared with. MIT.

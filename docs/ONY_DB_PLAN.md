@@ -155,7 +155,7 @@ unaffected. ONY_FORMAT.md documents them.
 |---|---|---|
 | `Hostname`, `Port`, `Username`, `Password` | as for every connection; the password encrypted as now | ports 1433, 5432, 1521 |
 | `OnyDbName` | SQL Server and PostgreSQL: the database to start in; Oracle: the service name; SQLite: the file's path | none (the server's default; `FREEPDB1`/`ORCLPDB1` suggested for Oracle) |
-| `OnyDbTls` | `require`, `prefer` or `off` (not for SQLite) | `require` |
+| `OnyDbTls` | `require`, `prefer` or `off` (not for SQLite) | `require`; `prefer` for Oracle |
 | `OnyDbTrustCert` | accept a certificate that does not verify, as SSMS's "Trust server certificate" | `false` |
 | `OnyDbReadOnly` | the connection is read-only (above) | `false` |
 
@@ -203,7 +203,12 @@ Each new attribute has its `Inherit…` partner, so a folder can set them for ev
    read-only check, built and tested on the engine that needs no server.
 2. **PostgreSQL** on the same trait (done on branch `feat/db-postgres`; its tests run against the server `scripts/pg-test-server.sh` starts).
 3. **SQL Server** on the same trait (done on branch `feat/db-sqlserver`; its tests run against the container `scripts/mssql-test-server.sh` starts).
-4. **Oracle** on the same trait, behind the `oracle` feature.
+4. **Oracle** on the same trait, behind the `oracle` feature (done on branch `feat/db-oracle`; its
+   tests run against the container `scripts/oracle-test-server.sh` starts). The driver cannot
+   interrupt a call or skip certificate checks, so Stop takes effect between rows and
+   statements, and "Trust server certificate" is not offered for Oracle. Oracle connections
+   default to TLS "prefer", since most Oracle servers listen without it. It adds about 0.5 MB
+   to the macOS dmg (43.6 to 44.2 MB).
 5. **The file and the editor** (done on branch `feat/db-view`): the four protocols, the attributes, default ports, pictures,
    and the editor's fields; the round-trip tests; ONY_FORMAT.md.
 6. **`DbView` with the fake session** (done on branch `feat/db-view`, but tried against the test

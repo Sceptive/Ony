@@ -49,8 +49,17 @@ use crate::tools;
 
 /// The types offered for a new connection: the ones that open. The editor's own list is
 /// longer, for files that already have the others.
-pub(crate) const NEW_CONNECTION_TYPES: [&str; 10] =
-    ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "SQLite"];
+pub(crate) const NEW_CONNECTION_TYPES: [&str; 11] =
+    ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "SQLite"];
+
+/// A protocol as menus name it: Oracle marked beta while its driver is one
+/// (docs/ONY_DB_PLAN.md); the others as they are written.
+pub(crate) fn protocol_label(protocol: &str) -> String {
+    match protocol {
+        "Oracle" => t("Ony.Protocol.OracleBeta").to_owned(),
+        other => other.to_owned(),
+    }
+}
 
 /// The panel of a connection that names none.
 pub(crate) const DEFAULT_PANEL: &str = "General";
@@ -1794,7 +1803,7 @@ impl Workspace {
             move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                 for ty in NEW_CONNECTION_TYPES {
                     let this = this.clone();
-                    menu = menu.item(PopupMenuItem::new(ty).on_click(move |_, window, cx| {
+                    menu = menu.item(PopupMenuItem::new(protocol_label(ty)).on_click(move |_, window, cx| {
                         let _ = this.update(cx, |w, cx| w.add_connection(ty, window, cx));
                     }));
                 }
@@ -1820,7 +1829,7 @@ impl Workspace {
                                 }
                                 None => div().size_4().flex_none().into_any_element(),
                             })
-                            .child(p)
+                            .child(protocol_label(p))
                     });
                     menu = menu.item(item.checked(p == current).on_click(move |_, window, cx| {
                         let _ = this.update(cx, |w, cx| w.quick_choose_protocol(p, window, cx));
@@ -2083,7 +2092,7 @@ impl Workspace {
                                                 protocol_picture
                                                     .map(|p| crate::sidebar::picture(p).small().flex_none()),
                                             )
-                                            .child(self.quick_protocol.clone())
+                                            .child(protocol_label(&self.quick_protocol))
                                             .child(Icon::new(IconName::ChevronDown).xsmall()),
                                     )
                                     .dropdown_menu(protocols),

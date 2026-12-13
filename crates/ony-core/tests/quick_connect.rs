@@ -100,6 +100,7 @@ fn standard_ports() {
         ("HTTPS", 443),
         ("SQLServer", 1433),
         ("PostgreSQL", 5432),
+        ("Oracle", 1521),
     ] {
         assert_eq!(protocol_for_port(port), Some(proto));
     }
@@ -158,6 +159,7 @@ fn databases_by_scheme_port_and_path() {
         ("PG://db", "PostgreSQL"),
         ("mssql://sa@sql01", "SQLServer"),
         ("sqlserver://sql01:14330", "SQLServer"),
+        ("oracle://scott@db/FREEPDB1", "Oracle"),
     ] {
         assert_eq!(parse(text).and_then(|a| a.protocol), Some(proto.to_owned()), "{text}");
     }

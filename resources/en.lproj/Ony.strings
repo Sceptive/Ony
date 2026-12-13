@@ -228,3 +228,9 @@
 "Ony.Settings.Page.Advanced" = "Advanced";
 "Ony.Settings.ScanHeading" = "Network scan";
 "Ony.Settings.ScanHeadingNote" = "A network or a range of addresses typed into Quick Connect, such as 192.168.1.0/24, is scanned for the chosen protocol's port.";
+
+/* Oracle */
+"Ony.Protocol.OracleBeta" = "Oracle (beta)";
+"Ony.Db.SignIn.Service" = "Service name";
+"Ony.Db.SignIn.ServiceHint" = "Such as FREEPDB1 or ORCLPDB1";
+"Ony.Db.SignIn.NoteOracle" = "What you type here is for this tab only.";

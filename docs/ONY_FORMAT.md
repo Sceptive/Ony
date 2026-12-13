@@ -120,7 +120,7 @@ writes `confCons.xml`, so mRemoteNG never sees them.
 | Attribute | Meaning | Default |
 |---|---|---|
 | `OnyDbName` | SQL Server and PostgreSQL: the database to start in; Oracle: the service name; SQLite: the file's path | none: the server's default |
-| `OnyDbTls` | `require`, `prefer` or `off`; anything else reads as `require` | `require` |
+| `OnyDbTls` | `require`, `prefer` or `off`; anything else reads as the default | `require`; `prefer` for Oracle, whose servers mostly listen without TLS |
 | `OnyDbTrustCert` | `true`: accept a server certificate that does not verify | `false` |
 | `OnyDbReadOnly` | `true`: Ony asks before running anything that is not plainly a query, and the session refuses changes where the engine can | `false` |
 

@@ -560,5 +560,11 @@ fn database_connections_and_their_settings_come_back_exactly() {
         assert_eq!(back.db_tls(n), "prefer", "inherited from the folder");
         assert!(back.db_trust_cert(n) && back.db_read_only(n));
         assert_eq!(default_port(protocol) == 0, protocol == "SQLite");
+
+        // Without the attribute: required, but preferred for Oracle.
+        let mut doc = empty();
+        let bare = doc.insert(node("bare", false, &[("Protocol", protocol), ("InheritOnyDbTls", "false")]));
+        doc.place(bare, None, None);
+        assert_eq!(doc.db_tls(bare), if protocol == "Oracle" { "prefer" } else { "require" }, "{protocol}");
     }
 }

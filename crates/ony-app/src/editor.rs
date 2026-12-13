@@ -803,13 +803,14 @@ impl Editor {
     }
 
     fn connection_page(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut options: Vec<(String, String)> = PROTOCOLS.iter().map(|p| (p.to_string(), p.to_string())).collect();
+        let mut options: Vec<(String, String)> =
+            PROTOCOLS.iter().map(|p| (p.to_string(), crate::workspace::protocol_label(p))).collect();
         if !PROTOCOLS.contains(&s.protocol.as_str()) {
             options.push((s.protocol.clone(), s.protocol.clone()));
         }
         let picker = self.menu_button(
             "protocol",
-            s.protocol.clone(),
+            crate::workspace::protocol_label(&s.protocol),
             options,
             s.protocol.clone(),
             |e, p, window, cx| e.pick_protocol(p, window, cx),
@@ -966,6 +967,9 @@ impl Editor {
                 Vec::new(),
                 cx,
             ));
+        }
+        // Oracle's driver checks every certificate and cannot be told otherwise.
+        if (s.protocol != "SQLite" && s.protocol != "Oracle") || s.container {
             let (options, shown, current) = yes_no(s.db_trust_cert);
             let picker = self.menu_button(
                 "db-trust",
