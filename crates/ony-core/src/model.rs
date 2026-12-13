@@ -78,6 +78,24 @@ pub const INHERIT_ICON_COLOR_ATTRIBUTE: &str = "InheritOnyIconColor";
 pub const KEEP_AWAKE_ATTRIBUTE: &str = "OnyRdpKeepAwake";
 pub const INHERIT_KEEP_AWAKE_ATTRIBUTE: &str = "InheritOnyRdpKeepAwake";
 
+/// The database protocols, named as mRemoteNG names its own. A file without database support
+/// keeps them as text, as it keeps any protocol it does not know.
+pub const DATABASE_PROTOCOLS: [&str; 4] = ["SQLServer", "PostgreSQL", "Oracle", "SQLite"];
+
+/// A database connection's database: the one to start in (SQL Server, PostgreSQL), the
+/// service name (Oracle) or the file (SQLite).
+pub const DB_NAME_ATTRIBUTE: &str = "OnyDbName";
+pub const INHERIT_DB_NAME_ATTRIBUTE: &str = "InheritOnyDbName";
+/// `require` (what no value means), `prefer` or `off`.
+pub const DB_TLS_ATTRIBUTE: &str = "OnyDbTls";
+pub const INHERIT_DB_TLS_ATTRIBUTE: &str = "InheritOnyDbTls";
+/// "true": accept a server certificate that does not verify.
+pub const DB_TRUST_CERT_ATTRIBUTE: &str = "OnyDbTrustCert";
+pub const INHERIT_DB_TRUST_CERT_ATTRIBUTE: &str = "InheritOnyDbTrustCert";
+/// "true": the connection only reads.
+pub const DB_READ_ONLY_ATTRIBUTE: &str = "OnyDbReadOnly";
+pub const INHERIT_DB_READ_ONLY_ATTRIBUTE: &str = "InheritOnyDbReadOnly";
+
 /// `#RRGGBB`, upper case, from a colour written by hand or by another tool: `#rgb`,
 /// `rrggbb` and lower case are accepted. Anything else is not a colour.
 pub fn normalize_color(value: &str) -> Option<String> {
@@ -440,6 +458,27 @@ impl ConfCons {
         }
     }
 
+    /// A database connection's database, through the folders while it inherits it.
+    pub fn db_name(&self, n: NodeId) -> &str {
+        self.resolved(n, DB_NAME_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE).unwrap_or("").trim()
+    }
+
+    /// `require`, `prefer` or `off`; anything else, or nothing, reads as `require`.
+    pub fn db_tls(&self, n: NodeId) -> &str {
+        match self.resolved(n, DB_TLS_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE) {
+            Some(v @ ("prefer" | "off")) => v,
+            _ => "require",
+        }
+    }
+
+    pub fn db_trust_cert(&self, n: NodeId) -> bool {
+        self.resolved(n, DB_TRUST_CERT_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE) == Some("true")
+    }
+
+    pub fn db_read_only(&self, n: NodeId) -> bool {
+        self.resolved(n, DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_READ_ONLY_ATTRIBUTE) == Some("true")
+    }
+
     pub fn rdp_authentication_level(&self, n: NodeId) -> &str {
         self.resolved(n, "RDPAuthenticationLevel", "InheritRDPAuthenticationLevel").unwrap_or("NoAuth")
     }
@@ -543,6 +582,9 @@ pub fn default_port(protocol: &str) -> i64 {
         "HTTP" => 80,
         "HTTPS" => 443,
         "Rlogin" => 513,
+        "SQLServer" => 1433,
+        "PostgreSQL" => 5432,
+        "Oracle" => 1521,
         _ => 0,
     }
 }
@@ -570,7 +612,10 @@ fn default_port_string(protocol: &str) -> &'static str {
         "VNC" => "5900",
         "HTTP" => "80",
         "HTTPS" => "443",
-        "IntApp" => "0",
+        "IntApp" | "SQLite" => "0",
+        "SQLServer" => "1433",
+        "PostgreSQL" => "5432",
+        "Oracle" => "1521",
         _ => "3389",
     }
 }

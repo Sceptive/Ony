@@ -89,6 +89,7 @@ pub fn protocol_tint(protocol: &str, folder: bool, theme: &ThemeColor) -> Hsla {
         "VNC" => theme.cyan,
         "HTTP" | "HTTPS" => theme.magenta,
         "Telnet" | "Rlogin" | "RAW" => theme.yellow,
+        "SQLServer" | "PostgreSQL" | "Oracle" | "SQLite" => theme.red,
         _ => theme.muted_foreground,
     }
 }
@@ -103,6 +104,7 @@ pub fn protocol_picture(protocol: &str) -> SharedString {
         "HTTP" => "protocol-http",
         "HTTPS" => "protocol-https",
         "IntApp" => "protocol-app",
+        "SQLServer" | "PostgreSQL" | "Oracle" | "SQLite" => "protocol-db",
         _ => "protocol-other",
     };
     format!("ui-icons/{name}.svg").into()

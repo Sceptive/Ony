@@ -204,12 +204,15 @@ Each new attribute has its `Inherit…` partner, so a folder can set them for ev
 2. **PostgreSQL** on the same trait (done on branch `feat/db-postgres`; its tests run against the server `scripts/pg-test-server.sh` starts).
 3. **SQL Server** on the same trait (done on branch `feat/db-sqlserver`; its tests run against the container `scripts/mssql-test-server.sh` starts).
 4. **Oracle** on the same trait, behind the `oracle` feature.
-5. **The file and the editor**: the four protocols, the attributes, default ports, pictures,
+5. **The file and the editor** (done on branch `feat/db-view`): the four protocols, the attributes, default ports, pictures,
    and the editor's fields; the round-trip tests; ONY_FORMAT.md.
-6. **`DbView` with the fake session**: the object list, the query panel, the result panel and
-   the read-only question, with UI tests.
-7. **Putting it together**: real sessions in the tab, passwords, the status bar, restored tabs,
-   the English strings, NOTICE, and checking how much each driver adds to the package size.
+6. **`DbView` with the fake session** (done on branch `feat/db-view`, but tried against the test
+   servers rather than a fake session; the UI tests with a fake session are still to write): the
+   object list, the query panel, the result panel and the read-only question.
+7. **Putting it together** (done on branch `feat/db-view`, with Quick Connect for SQL Server and
+   PostgreSQL and a sign-in form in the tab for a connection without a password; still to check:
+   that restored tabs reconnect, and how much each driver adds to the package size): real
+   sessions in the tab, passwords, the status bar, restored tabs, the English strings, NOTICE.
 
 Each step is a pull request of its own.
 

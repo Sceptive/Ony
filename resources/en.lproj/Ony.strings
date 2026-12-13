@@ -166,3 +166,56 @@
 "Ony.Import.Collision.Title" = "A converted file is already there";
 "Ony.Import.Collision.Body" = "%@ would be converted to %@, which already exists. Nothing has been written. Open the file that is there, or choose somewhere else to save this one.";
 "Ony.Import.OpenExisting" = "Open %@";
+
+/* Database connections */
+"Ony.Editor.Database" = "Database";
+"Ony.Editor.Db.Name" = "Database";
+"Ony.Editor.Db.NameHint" = "The database to start in. Empty: the server's default for the user.";
+"Ony.Editor.Db.ServiceName" = "Service name";
+"Ony.Editor.Db.ServiceNameHint" = "The Oracle service to connect to, such as FREEPDB1 or ORCLPDB1.";
+"Ony.Editor.Db.File" = "File";
+"Ony.Editor.Db.FileHint" = "The SQLite file's full path. A file that does not exist is not created.";
+"Ony.Editor.Db.Tls" = "Encryption";
+"Ony.Editor.Db.Tls.require" = "Required";
+"Ony.Editor.Db.Tls.prefer" = "When the server offers it";
+"Ony.Editor.Db.Tls.off" = "Off";
+"Ony.Editor.Db.TrustCert" = "Trust server certificate";
+"Ony.Editor.Db.TrustCertHint" = "Accept a certificate the system does not trust, such as a server's self-signed one. The connection is still encrypted.";
+"Ony.Editor.Db.ReadOnly" = "Read-only";
+"Ony.Editor.Db.ReadOnlyHint" = "Ony asks before running anything that is not plainly a query, and where the server can, the session itself refuses changes.";
+"Ony.Editor.Db.Yes" = "Yes";
+"Ony.Editor.Db.No" = "No";
+
+/* A database tab */
+"Ony.Db.QueryPlaceholder" = "Type SQL here, then Run (⌘↩). With text selected, only that runs.";
+"Ony.Db.ThreadGone" = "The connection's thread stopped.";
+"Ony.Db.Loading" = "Loading…";
+"Ony.Db.NoObjects" = "No tables or views";
+"Ony.Db.PeekHint" = "Double-click for its first 100 rows";
+"Ony.Db.Refresh" = "Reload the list";
+"Ony.Db.Connecting" = "Connecting…";
+"Ony.Db.ConnectFailed" = "Could not connect";
+"Ony.Db.RunHint" = "⌘↩ runs the query, Esc stops it";
+"Ony.Db.Running" = "Running… %@";
+"Ony.Db.Finished" = "%1$@ rows in %2$@";
+"Ony.Db.Cancelled" = "Stopped.";
+"Ony.Db.FailedShort" = "Failed: see Messages";
+"Ony.Db.Run" = "Run";
+"Ony.Db.RunTip" = "Run the query, or the selected text (⌘↩)";
+"Ony.Db.Stop" = "Stop (Esc)";
+"Ony.Db.ResultTab" = "Result %1$@ · %2$@";
+"Ony.Db.MessagesTab" = "Messages · %@";
+"Ony.Db.NoMessages" = "Nothing yet.";
+"Ony.Db.Truncated" = "Only the first %@ rows were kept.";
+"Ony.Db.Affected" = "%@ rows changed.";
+"Ony.Db.ReadOnlyTitle" = "This connection is read-only";
+"Ony.Db.ReadOnlyBody" = "This would change something:\n\n%@\n\nRun it anyway?";
+"Ony.Db.ReadOnlyUnreadable" = "SQL Ony cannot read, so it cannot tell that it only reads.";
+"Ony.Db.RunAnyway" = "Run anyway";
+"Ony.Db.SignIn.Title" = "Sign in to the database";
+"Ony.Db.SignIn.User" = "User";
+"Ony.Db.SignIn.Database" = "Database";
+"Ony.Db.SignIn.DatabaseHint" = "The server's default";
+"Ony.Db.SignIn.Trust" = "Trust the server's certificate";
+"Ony.Db.SignIn.Note" = "For a self-signed certificate, which SQL Server has out of the box; the connection is still encrypted. What you type here is for this tab only.";
+"Ony.Db.SignIn.Connect" = "Connect";

@@ -110,6 +110,24 @@ Unlike the XML writer, `.ony` writes **every** attribute it holds, including `In
 value is not `true`. Dropping those is a confCons schema 2.7 compatibility rule with no purpose
 here, and keeping them is what makes a `.ony` save read back as exactly the same document.
 
+### Database connections
+
+Ony adds four values of `Protocol`, spelled the way mRemoteNG spells its own: `SQLServer`,
+`PostgreSQL`, `Oracle` and `SQLite`. They are text like every other protocol, so an Ony without
+database support keeps them as they are, as it keeps any protocol it does not know. Ony never
+writes `confCons.xml`, so mRemoteNG never sees them.
+
+| Attribute | Meaning | Default |
+|---|---|---|
+| `OnyDbName` | SQL Server and PostgreSQL: the database to start in; Oracle: the service name; SQLite: the file's path | none: the server's default |
+| `OnyDbTls` | `require`, `prefer` or `off`; anything else reads as `require` | `require` |
+| `OnyDbTrustCert` | `true`: accept a server certificate that does not verify | `false` |
+| `OnyDbReadOnly` | `true`: Ony asks before running anything that is not plainly a query, and the session refuses changes where the engine can | `false` |
+
+Each has its `Inherit…` partner (`InheritOnyDbName` and so on), so a folder can set them for
+everything in it. `Hostname`, `Port`, `Username` and `Password` are used as for any connection;
+the default ports are 1433, 5432 and 1521, and a SQLite connection uses none of them.
+
 ## Scalars
 
 **Every value is a string.** The reader does not interpret types, so `Port: 22` reads as `"22"`

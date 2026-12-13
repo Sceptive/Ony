@@ -19,8 +19,10 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ony_core::model::{
-    default_port, ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE,
-    JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
+    default_port, DATABASE_PROTOCOLS, DB_NAME_ATTRIBUTE, DB_READ_ONLY_ATTRIBUTE, DB_TLS_ATTRIBUTE,
+    DB_TRUST_CERT_ATTRIBUTE, ICON_COLOR_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE, INHERIT_DB_READ_ONLY_ATTRIBUTE,
+    INHERIT_DB_TLS_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE,
+    INHERIT_KEEP_AWAKE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
 };
 use ony_core::{ConfCons, Document, NodeId};
 use ony_ssh::auth::{AUTH_ATTRIBUTE, IDENTITY_FILE_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE};
@@ -33,7 +35,9 @@ use crate::workspace::Workspace;
 /// listed as it is.
 /// Telnet is not here: Ony does not open it. A connection that has it keeps it, and the
 /// picker shows it as the protocol this connection uses, as it does any other value.
-const PROTOCOLS: [&str; 7] = ["RDP", "SSH2", "SSH1", "VNC", "HTTP", "HTTPS", "IntApp"];
+/// Then Ony's database protocols.
+const PROTOCOLS: [&str; 11] =
+    ["RDP", "SSH2", "SSH1", "VNC", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "SQLite"];
 pub(crate) const SSH_AUTH_MODES: [&str; 4] = ["auto", "password", "key", "agent"];
 const LABEL_WIDTH: f32 = 130.;
 
@@ -65,7 +69,7 @@ struct Field {
     inherit: Option<&'static str>,
 }
 
-const FIELDS: [Field; 8] = [
+const FIELDS: [Field; 9] = [
     Field { key: "Name", inherit: None },
     Field { key: "Descr", inherit: Some("InheritDescription") },
     Field { key: "Panel", inherit: Some("InheritPanel") },
@@ -75,6 +79,7 @@ const FIELDS: [Field; 8] = [
     Field { key: "Username", inherit: Some("InheritUsername") },
     Field { key: "Domain", inherit: Some("InheritDomain") },
     Field { key: IDENTITY_FILE_ATTRIBUTE, inherit: Some(INHERIT_IDENTITY_FILE_ATTRIBUTE) },
+    Field { key: DB_NAME_ATTRIBUTE, inherit: Some(INHERIT_DB_NAME_ATTRIBUTE) },
 ];
 
 /// mRemoteNG's default `Icon` value: its own app icon. Ony shows the protocol's icon.
@@ -474,6 +479,11 @@ struct Snap {
     identity: String,
     /// `OnyRdpKeepAwake` as the file has it: "true", "false", or empty for "from Settings".
     keep_awake: String,
+    /// A database connection, which has the Database rows.
+    db: bool,
+    db_tls: String,
+    db_trust_cert: bool,
+    db_read_only: bool,
 }
 
 fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
@@ -495,6 +505,10 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         INHERIT_ICON_COLOR_ATTRIBUTE,
         INHERIT_KEEP_AWAKE_ATTRIBUTE,
         "InheritExtApp",
+        INHERIT_DB_NAME_ATTRIBUTE,
+        INHERIT_DB_TLS_ATTRIBUTE,
+        INHERIT_DB_TRUST_CERT_ATTRIBUTE,
+        INHERIT_DB_READ_ONLY_ATTRIBUTE,
     ];
     let inherits = flags
         .into_iter()
@@ -564,6 +578,10 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
             Some(value @ ("true" | "false")) => value.to_owned(),
             _ => String::new(),
         },
+        db: !node.is_container() && DATABASE_PROTOCOLS.contains(&cons.protocol_type(n)),
+        db_tls: cons.db_tls(n).to_owned(),
+        db_trust_cert: cons.db_trust_cert(n),
+        db_read_only: cons.db_read_only(n),
     })
 }
 
@@ -805,7 +823,8 @@ impl Editor {
             Vec::new(),
             cx,
         )];
-        if !s.container {
+        let sqlite = s.protocol == "SQLite" && !s.container;
+        if !s.container && !sqlite {
             rows.push(self.row(
                 s,
                 t("Editor.Field.Host"),
@@ -821,7 +840,9 @@ impl Editor {
         }
         let inheriting = s.inherits.get("InheritPort").is_some_and(|(on, _)| *on);
         let port_input = Input::new(&self.input("Port")).disabled(inheriting).into_any_element();
-        rows.push(self.row(s, t("Editor.Field.Port"), Some(("Port", "InheritPort")), port_input, port, cx));
+        if !sqlite {
+            rows.push(self.row(s, t("Editor.Field.Port"), Some(("Port", "InheritPort")), port_input, port, cx));
+        }
         if s.protocol == "IntApp" || s.container {
             let mut options = vec![(String::new(), t("Editor.ExternalAppNone").to_owned())];
             options
@@ -877,6 +898,9 @@ impl Editor {
                 cx,
             ));
         }
+        if s.db || s.container {
+            rows.extend(self.database_rows(s, cx));
+        }
         if s.ssh {
             rows.push(section(t("Editor.Route"), cx));
             let mut options = vec![(String::new(), t("Editor.JumpHost.Direct").to_owned())];
@@ -890,6 +914,93 @@ impl Editor {
                 self.menu_button("jump", shown, options, s.jump_id.clone(), |e, id, _, cx| e.pick_jump(id, cx), cx);
             rows.push(self.row(s, t("Editor.Field.JumpHost"), None, picker, vec![s.jump_hint.clone()], cx));
         }
+        rows
+    }
+
+    /// The Database section: what to open, how to encrypt, and whether it only reads.
+    fn database_rows(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![section(t("Ony.Editor.Database"), cx)];
+        let (label, hint) = match s.protocol.as_str() {
+            "Oracle" if !s.container => ("Ony.Editor.Db.ServiceName", "Ony.Editor.Db.ServiceNameHint"),
+            "SQLite" if !s.container => ("Ony.Editor.Db.File", "Ony.Editor.Db.FileHint"),
+            _ => ("Ony.Editor.Db.Name", "Ony.Editor.Db.NameHint"),
+        };
+        let inheriting = s.inherits.get(INHERIT_DB_NAME_ATTRIBUTE).is_some_and(|(on, _)| *on);
+        let input = Input::new(&self.input(DB_NAME_ATTRIBUTE)).disabled(inheriting).into_any_element();
+        rows.push(self.row(
+            s,
+            t(label),
+            Some((DB_NAME_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE)),
+            input,
+            vec![t(hint).to_owned()],
+            cx,
+        ));
+        let yes_no = |on: bool| {
+            let options = vec![
+                ("false".to_owned(), t("Ony.Editor.Db.No").to_owned()),
+                ("true".to_owned(), t("Ony.Editor.Db.Yes").to_owned()),
+            ];
+            let shown = t(if on { "Ony.Editor.Db.Yes" } else { "Ony.Editor.Db.No" }).to_owned();
+            (options, shown, on.to_string())
+        };
+        // A SQLite file has nothing to encrypt the way to.
+        if s.protocol != "SQLite" || s.container {
+            let options: Vec<(String, String)> = ["require", "prefer", "off"]
+                .iter()
+                .map(|v| (v.to_string(), t(&format!("Ony.Editor.Db.Tls.{v}")).to_owned()))
+                .collect();
+            let shown = options.iter().find(|(v, _)| *v == s.db_tls).map(|(_, l)| l.clone()).unwrap_or_default();
+            let picker = self.menu_button(
+                "db-tls",
+                shown,
+                options,
+                s.db_tls.clone(),
+                |e, v, _, cx| e.pick_value(DB_TLS_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE, v, cx),
+                cx,
+            );
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.Db.Tls"),
+                Some((DB_TLS_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE)),
+                picker,
+                Vec::new(),
+                cx,
+            ));
+            let (options, shown, current) = yes_no(s.db_trust_cert);
+            let picker = self.menu_button(
+                "db-trust",
+                shown,
+                options,
+                current,
+                |e, v, _, cx| e.pick_value(DB_TRUST_CERT_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE, v, cx),
+                cx,
+            );
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.Db.TrustCert"),
+                Some((DB_TRUST_CERT_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE)),
+                picker,
+                vec![t("Ony.Editor.Db.TrustCertHint").to_owned()],
+                cx,
+            ));
+        }
+        let (options, shown, current) = yes_no(s.db_read_only);
+        let picker = self.menu_button(
+            "db-read-only",
+            shown,
+            options,
+            current,
+            |e, v, _, cx| e.pick_value(DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_READ_ONLY_ATTRIBUTE, v, cx),
+            cx,
+        );
+        rows.push(self.row(
+            s,
+            t("Ony.Editor.Db.ReadOnly"),
+            Some((DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_READ_ONLY_ATTRIBUTE)),
+            picker,
+            vec![t("Ony.Editor.Db.ReadOnlyHint").to_owned()],
+            cx,
+        ));
         rows
     }
 

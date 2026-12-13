@@ -23,6 +23,14 @@
 //!   open, as an edit in the editor would.
 //! - ONY_SCREENSHOT_APPEARANCE: "light" or "dark", over the system's, for Tokyo Night Light or
 //!   Tokyo Night.
+//! - ONY_SCREENSHOT_DB_PASSWORD: put in the active database tab's sign-in form, then Connect;
+//!   with ONY_SCREENSHOT_DB_TRUST=1 the server's certificate is trusted.
+//! - ONY_SCREENSHOT_SQL: run in the active database tab once it has connected, with \n as
+//!   a line break.
+//! - ONY_SCREENSHOT_SQL_SELECT: with ONY_SCREENSHOT_SQL, the part of it to select instead of
+//!   running it (ONY_SCREENSHOT_KEYS then runs it, as a person would).
+//! - ONY_SCREENSHOT_KEYS: keystrokes sent to the window last, comma-separated, such as
+//!   "cmd-enter" or "escape".
 //! - ONY_SCREENSHOT_DELAY_MS: how long to wait before rendering (default 2000).
 
 use std::path::PathBuf;
@@ -60,6 +68,14 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                 };
                 cx.update(|cx| gpui_kit::component::Theme::change(mode, None, cx));
             }
+            // Unlocked first: a locked file has no connections to open yet.
+            if let Ok(password) = std::env::var("ONY_SCREENSHOT_UNLOCK") {
+                let remember = std::env::var("ONY_SCREENSHOT_REMEMBER").map_or(true, |v| v != "0");
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let found = window
+                    .update(cx, |_, window, cx| crate::master::unlock_for_test(&password, remember, window, cx))?;
+                eprintln!("screenshot: unlock dialog found: {found}");
+            }
             if let Some(names) = open {
                 for name in names.split(',') {
                     window
@@ -79,13 +95,6 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                         }
                     })
                 })?;
-            }
-            if let Ok(password) = std::env::var("ONY_SCREENSHOT_UNLOCK") {
-                let remember = std::env::var("ONY_SCREENSHOT_REMEMBER").map_or(true, |v| v != "0");
-                cx.background_executor().timer(Duration::from_millis(400)).await;
-                let found = window
-                    .update(cx, |_, window, cx| crate::master::unlock_for_test(&password, remember, window, cx))?;
-                eprintln!("screenshot: unlock dialog found: {found}");
             }
             if let Ok(error) = std::env::var("ONY_SCREENSHOT_ERROR") {
                 window.update(cx, |_, _, cx| {
@@ -167,6 +176,39 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                     cx.background_executor().timer(Duration::from_millis(100)).await;
                 }
                 cx.background_executor().timer(Duration::from_millis(1500)).await;
+            }
+            if let Ok(password) = std::env::var("ONY_SCREENSHOT_DB_PASSWORD") {
+                let trust = std::env::var("ONY_SCREENSHOT_DB_TRUST").is_ok_and(|v| v == "1");
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                window.update(cx, |_, window, cx| {
+                    view.update(cx, |w, cx| w.sign_in_for_screenshot(&password, trust, window, cx))
+                })?;
+            }
+            if let Ok(sql) = std::env::var("ONY_SCREENSHOT_SQL") {
+                let sql = sql.replace("\\n", "\n");
+                let select = std::env::var("ONY_SCREENSHOT_SQL_SELECT").ok().map(|s| s.replace("\\n", "\n"));
+                // Wait up to ten seconds for the connection and its list.
+                for _ in 0..100 {
+                    let ran = window.update(cx, |_, window, cx| {
+                        view.update(cx, |w, cx| w.run_sql_for_screenshot(&sql, select.as_deref(), window, cx))
+                    })?;
+                    if ran {
+                        break;
+                    }
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                }
+            }
+            if let Ok(keys) = std::env::var("ONY_SCREENSHOT_KEYS") {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                // Keystroke::parse wants text that lives as long as the program; this is
+                // read once, in a screenshot run.
+                let keys: &'static str = Box::leak(keys.into_boxed_str());
+                for key in keys.split(',') {
+                    let Ok(keystroke) = gpui_kit::Keystroke::parse(key.trim()) else { continue };
+                    let handled = window.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))?;
+                    eprintln!("screenshot: key {key}: handled {handled}");
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                }
             }
             if let Some(text) = input {
                 view.update(cx, |w, cx| w.type_into_active(&text.replace("\\n", "\r"), cx));

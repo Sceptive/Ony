@@ -357,7 +357,7 @@ fn describe(e: &tokio_postgres::Error) -> String {
         }
         source = s.source();
     }
-    text
+    crate::untrusted_certificate(&text).unwrap_or(text)
 }
 
 /// rustls on aws-lc-rs, trusting the system's certificates, or any certificate at all when the

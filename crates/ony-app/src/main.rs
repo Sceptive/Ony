@@ -4,6 +4,7 @@
 mod app;
 mod assets;
 mod connect;
+mod db_view;
 mod dialogs;
 mod editor;
 mod fonts;

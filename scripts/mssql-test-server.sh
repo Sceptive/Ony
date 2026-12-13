@@ -31,8 +31,12 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
     docker run -d --name "$NAME" --platform linux/amd64 \
         -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e "MSSQL_SA_PASSWORD=$(cat "$DIR/pw")" \
         -p "127.0.0.1:$PORT:1433" mcr.microsoft.com/mssql/server:2022-latest >/dev/null
-    for _ in $(seq 60); do
-        docker logs "$NAME" 2>&1 | grep -q "SQL Server is now ready for client connections" && break
+    # "Ready for client connections" comes a few seconds before a login works: until the
+    # password policy is set up, SQL Server refuses every password with "An error occurred
+    # while evaluating the password". So wait for a login.
+    for _ in $(seq 90); do
+        docker exec -e "SQLCMDPASSWORD=$(cat "$DIR/pw")" "$NAME" /opt/mssql-tools18/bin/sqlcmd \
+            -S localhost -U sa -C -b -Q "SELECT 1" >/dev/null 2>&1 && break
         sleep 2
     done
 fi

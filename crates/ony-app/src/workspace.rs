@@ -49,7 +49,8 @@ use crate::tools;
 
 /// The types offered for a new connection: the ones that open. The editor's own list is
 /// longer, for files that already have the others.
-pub(crate) const NEW_CONNECTION_TYPES: [&str; 7] = ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp"];
+pub(crate) const NEW_CONNECTION_TYPES: [&str; 10] =
+    ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "SQLite"];
 
 /// The panel of a connection that names none.
 pub(crate) const DEFAULT_PANEL: &str = "General";
@@ -59,6 +60,8 @@ pub(crate) enum Body {
     Rdp(Entity<crate::rdp_view::RdpView>),
     /// An HTTP or HTTPS page.
     Web(Entity<crate::web_view::WebTab>),
+    /// A database: its objects, a query and its results.
+    Database(Entity<crate::db_view::DbView>),
     /// A connection that could not start, with the reason.
     Message(String),
 }
@@ -946,7 +949,7 @@ impl Workspace {
         let Some((name, panel, body, started)) = self.start(source, sftp, window, cx) else { return };
         let id = self.next_tab;
         self.push_tab(name, panel, source, Kind::Connection { sftp }, body, started, window, cx);
-        self.watch_tab(id, cx);
+        self.watch_tab(id, window, cx);
     }
 
     /// Starts what a tab runs: (name, panel, body, broker).
@@ -971,6 +974,11 @@ impl Workspace {
             let store = crate::rdp_view::trust_store(&self.paths.data);
             let view = cx.new(|cx| crate::rdp_view::RdpView::new(target, store, window, cx));
             return Some((name, panel, Body::Rdp(view), None));
+        }
+        if !sftp && ony_db::Engine::from_protocol(c.protocol_type(node)).is_some() {
+            let target = crate::db_view::target(doc, node);
+            let view = cx.new(|cx| crate::db_view::DbView::new(target, window, cx));
+            return Some((name, panel, Body::Database(view), None));
         }
         if !sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Http {
             // The file's pages share its website data; Quick Connect's keep none.
@@ -1015,8 +1023,24 @@ impl Workspace {
         self.persist_sessions(cx);
     }
 
-    /// Follows a terminal tab's title and end, or an RDP tab's end.
-    fn watch_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+    /// Follows a terminal tab's title and end, an RDP tab's end, or a database tab's Esc.
+    fn watch_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Body::Database(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
+            let view = view.clone();
+            self._subscriptions.push(cx.subscribe_in(
+                &view,
+                window,
+                move |w, _, event: &crate::db_view::DbEvent, window, cx| {
+                    let crate::db_view::DbEvent::Close = event;
+                    w.close_id(id, cx);
+                    if let Some(next) = w.active {
+                        w.activate(next, window, cx);
+                    }
+                    cx.notify();
+                },
+            ));
+            return;
+        }
         if let Some(Body::Rdp(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
             let view = view.clone();
             self._subscriptions.push(cx.subscribe(&view, move |w, v, event: &crate::rdp_view::RdpEvent, cx| {
@@ -1063,7 +1087,7 @@ impl Workspace {
             tab.settings = settings;
             tab.stale = false;
         }
-        self.watch_tab(id, cx);
+        self.watch_tab(id, window, cx);
         self.activate(id, window, cx);
     }
 
@@ -1081,7 +1105,7 @@ impl Workspace {
             window,
             cx,
         );
-        self.watch_tab(id, cx);
+        self.watch_tab(id, window, cx);
     }
 
     fn password_of(&self, source: Source) -> String {
@@ -1112,7 +1136,32 @@ impl Workspace {
         let view = cx.new(|cx| TerminalView::new(tools::command(&line, &password), cx));
         let id = self.next_tab;
         self.push_tab(name, panel, Source::File(node), Kind::Tool { line }, Body::Terminal(view), None, window, cx);
-        self.watch_tab(id, cx);
+        self.watch_tab(id, window, cx);
+    }
+
+    /// For the screenshots: signs in on the active database tab's form.
+    #[cfg(feature = "screenshot")]
+    pub fn sign_in_for_screenshot(&mut self, password: &str, trust: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Body::Database(view)) = self.active_tab().map(|t| &t.body) {
+            view.clone().update(cx, |v, cx| v.sign_in_for_screenshot(password, trust, window, cx));
+        }
+    }
+
+    /// For the screenshots: runs `sql` in the active database tab once it has connected.
+    #[cfg(feature = "screenshot")]
+    pub fn run_sql_for_screenshot(
+        &mut self,
+        sql: &str,
+        select: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.active_tab().map(|t| &t.body) {
+            Some(Body::Database(view)) => {
+                view.clone().update(cx, |v, cx| v.run_for_screenshot(sql, select, window, cx))
+            }
+            _ => false,
+        }
     }
 
     /// Opens the first connection called `name`, or a local shell for "Shell". For the
@@ -1150,6 +1199,11 @@ impl Workspace {
         let mut made = address.make_connection(&protocol);
         if protocol.starts_with("SSH") {
             quick_connect_sign_in(&mut made, &self.quick_auth, &self.quick_identity);
+        }
+        if ony_db::Engine::from_protocol(&protocol).is_some() {
+            if let Some(database) = quick_connect::database_in(&text) {
+                made.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, database);
+            }
         }
         let node = cons.insert(made);
         cons.place(node, None, None);
@@ -1506,6 +1560,10 @@ impl Workspace {
                 window.focus(&focus, cx);
             }
             Body::Web(view) => {
+                let focus = view.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            Body::Database(view) => {
                 let focus = view.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             }
@@ -2112,7 +2170,8 @@ impl Workspace {
     /// The bar along the bottom, as OpenMango's: the active tab's connection with a dot for
     /// its state on the left, the file's state and size on the right.
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let theme = cx.theme().clone();
+        let theme = &theme;
         let cons = self.doc.as_ref().map(|d| d.cons());
         let (dot, left): (Hsla, String) = match self.active_tab() {
             Some(tab) => {
@@ -2120,14 +2179,20 @@ impl Workspace {
                     Source::File(n) | Source::Quick(n) => Some(n),
                     Source::Local => None,
                 };
-                let detail = node
-                    .and_then(|n| {
-                        let c = cons?;
-                        let host = c.hostname(n);
-                        Some(if host.is_empty() {
-                            c.protocol_type(n).to_owned()
-                        } else {
-                            format!("{} · {host}", c.protocol_type(n))
+                let database = match &tab.body {
+                    Body::Database(view) => Some(view.read(cx).status_text()),
+                    _ => None,
+                };
+                let detail = database
+                    .or_else(|| {
+                        node.and_then(|n| {
+                            let c = cons?;
+                            let host = c.hostname(n);
+                            Some(if host.is_empty() {
+                                c.protocol_type(n).to_owned()
+                            } else {
+                                format!("{} · {host}", c.protocol_type(n))
+                            })
                         })
                     })
                     .unwrap_or_default();
@@ -2349,6 +2414,9 @@ impl Workspace {
             }
             Some(OpenTab { body: Body::Rdp(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
             Some(OpenTab { body: Body::Web(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
+            Some(OpenTab { body: Body::Database(view), .. }) => {
+                div().size_full().child(view.clone()).into_any_element()
+            }
             Some(OpenTab { body: Body::Message(m), id, .. }) => {
                 let id = *id;
                 div()

@@ -10,6 +10,7 @@ rust-version = "1.100"
 
 [workspace.dependencies]
 ony-core = { path = "crates/ony-core" }
+ony-db = { path = "crates/ony-db" }
 ony-engines-sys = { path = "crates/ony-engines-sys" }
 ony-rdp = { path = "crates/ony-rdp" }
 ony-i18n = { path = "crates/ony-i18n" }

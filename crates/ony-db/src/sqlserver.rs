@@ -396,7 +396,10 @@ fn describe(e: &tiberius::error::Error) -> String {
                 t.message()
             )
         }
-        other => other.to_string(),
+        other => {
+            let text = other.to_string();
+            crate::untrusted_certificate(&text).unwrap_or(text)
+        }
     }
 }
 

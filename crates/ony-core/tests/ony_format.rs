@@ -525,3 +525,40 @@ fn a_missing_header_key_stays_missing_in_value() {
     let back = ony_parser::parse(text.as_bytes(), PASSWORD).unwrap();
     assert_same_document(&doc, &back, "a bare header");
 }
+
+#[test]
+fn database_connections_and_their_settings_come_back_exactly() {
+    use ony_core::model::{default_port, DATABASE_PROTOCOLS};
+    for protocol in DATABASE_PROTOCOLS {
+        let mut doc = empty();
+        let folder = doc.insert(node(
+            "dbs",
+            true,
+            &[("Type", "Container"), ("OnyDbTls", "prefer"), ("OnyDbTrustCert", "true"), ("OnyDbReadOnly", "true")],
+        ));
+        doc.place(folder, None, None);
+        let n = doc.insert(node(
+            "one",
+            false,
+            &[
+                ("Protocol", protocol),
+                ("Hostname", "db.example"),
+                ("OnyDbName", "orders"),
+                ("InheritOnyDbTls", "true"),
+                ("InheritOnyDbTrustCert", "true"),
+                ("InheritOnyDbReadOnly", "true"),
+                ("InheritOnyDbName", "false"),
+            ],
+        ));
+        doc.place(n, Some(folder), None);
+        let text = ony_serializer::serialize(&doc, PASSWORD).unwrap();
+        let back = ony_parser::parse(text.as_bytes(), PASSWORD).unwrap();
+        assert_same_document(&doc, &back, protocol);
+        let n = back.all_nodes().into_iter().find(|&c| back.get(c).unwrap().name() == "one").unwrap();
+        assert_eq!(back.protocol_type(n), protocol);
+        assert_eq!(back.db_name(n), "orders");
+        assert_eq!(back.db_tls(n), "prefer", "inherited from the folder");
+        assert!(back.db_trust_cert(n) && back.db_read_only(n));
+        assert_eq!(default_port(protocol) == 0, protocol == "SQLite");
+    }
+}

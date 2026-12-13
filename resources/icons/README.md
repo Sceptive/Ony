@@ -98,10 +98,15 @@ icons of one's own); it shows a picture for it only if its own Icons folder has 
 
 | File | Icon |
 |---|---|
+| db-database | `mdi:database-outline` |
+| db-schema | `mdi:folder-table-outline` |
+| db-table | `mdi:table` |
+| db-view | `mdi:table-eye` |
 | folder | `mdi:folder` |
 | folder-open | `mdi:folder-open` |
 | group | `mdi:folder-multiple` |
 | protocol-app | `mdi:application-cog` |
+| protocol-db | `mdi:database` |
 | protocol-http | `mdi:web` |
 | protocol-https | `mdi:web-check` |
 | protocol-other | `mdi:lan-connect` |

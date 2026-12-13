@@ -232,9 +232,47 @@ pub(crate) fn open_session(target: &Target) -> Result<Box<dyn Session>, String> 
     }
 }
 
+/// A refused server certificate, said so that whoever reads it knows what to do, instead of
+/// the TLS library's words (tiberius's even give advice on its own API). None when `text` is
+/// some other failure.
+pub(crate) fn untrusted_certificate(text: &str) -> Option<String> {
+    let refused =
+        text.contains("invalid peer certificate") || (text.contains("certificate") && text.contains("rejected"));
+    if !refused {
+        return None;
+    }
+    let why = if text.contains("UnsupportedCertVersion") {
+        "it is an old version 1 certificate, as SQL Server makes for itself"
+    } else if text.contains("UnknownIssuer") {
+        "whoever signed it is not one this computer trusts, as with a self-signed certificate"
+    } else if text.contains("NotValidForName") {
+        "it is made out to another name than the one connected to"
+    } else if text.contains("Expired") {
+        "it has expired"
+    } else if text.contains("NotValidYet") {
+        "it is not valid yet"
+    } else {
+        "this computer does not trust it"
+    };
+    Some(format!(
+        "The server's certificate was refused: {why}. If you know this server, \
+         \"Trust the server's certificate\" connects anyway, still encrypted."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_certificates_say_what_to_do() {
+        let tiberius = "Error forming TLS connection: the server's certificate was rejected during the TLS \
+                        handshake: Other(OtherError(UnsupportedCertVersion)). The SQL Server presented ...";
+        assert!(untrusted_certificate(tiberius).unwrap().contains("version 1"));
+        let postgres = "error performing TLS handshake: invalid peer certificate: UnknownIssuer";
+        assert!(untrusted_certificate(postgres).unwrap().contains("self-signed"));
+        assert_eq!(untrusted_certificate("password authentication failed for user \"x\""), None);
+    }
 
     #[test]
     fn protocol_names_go_both_ways() {

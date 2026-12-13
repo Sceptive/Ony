@@ -12,16 +12,19 @@
 //!
 //! `host` is a name, an IPv4 address, or an IPv6 address — in brackets when a port follows
 //! (`[fe80::1]:2222`), as in a URL. `protocol` is one of [`PROTOCOLS`], in any case, and
-//! `ssh` stands for SSH2. A trailing path (`http://host/page`) is dropped: a connection has
-//! a host and a port, nothing more.
+//! `ssh` stands for SSH2, `postgres` and `postgresql` for PostgreSQL, `mssql` for SQLServer.
+//! A trailing path (`http://host/page`) is dropped: a connection has a host and a port,
+//! nothing more. Ony: to a database, the path names the database to start in
+//! (`postgres://me@db.example.com/shop`); see [`database_in`].
 
 use crate::model::{default_port, make_connection, swift_int, Node};
 
 /// The protocols Quick Connect offers, in the order its menu lists them. IntApp needs an
 /// External Tool to name, SSH1 is gone from OpenSSH, and Telnet is not opened any more, so
 /// none of the three is here. A Telnet connection already in a file keeps its attribute and
-/// its icon; it just does not open.
-pub const PROTOCOLS: [&str; 5] = ["RDP", "VNC", "SSH2", "HTTP", "HTTPS"];
+/// its icon; it just does not open. Ony: the two database servers it opens. SQLite is a file,
+/// with no host to type.
+pub const PROTOCOLS: [&str; 7] = ["RDP", "VNC", "SSH2", "HTTP", "HTTPS", "SQLServer", "PostgreSQL"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Address {
@@ -134,14 +137,28 @@ impl Address {
 /// The protocol a scheme in front of the address names, if it names one Quick Connect has.
 pub fn protocol_for_scheme(scheme: &str) -> Option<&'static str> {
     let s = scheme.to_lowercase();
-    if s == "ssh" {
-        return Some("SSH2");
+    match s.as_str() {
+        "ssh" => return Some("SSH2"),
+        "postgres" | "postgresql" | "pg" => return Some("PostgreSQL"),
+        "mssql" => return Some("SQLServer"),
+        _ => {}
     }
     PROTOCOLS.iter().copied().find(|p| p.to_lowercase() == s)
 }
 
+/// Ony: the database a typed address names after its host, as in
+/// `postgres://me@db.example.com:5432/shop`, the way the servers' own URLs give it. None
+/// without one. Meant for the database protocols; to the others a path means nothing.
+pub fn database_in(text: &str) -> Option<String> {
+    let text = text.trim();
+    let rest = text.find("://").map_or(text, |i| &text[i + 3..]);
+    let path = &rest[rest.find('/')? + 1..];
+    let name = path.split(['/', '?', '#']).next().unwrap_or("");
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// The protocol a standard port stands for: 3389 RDP, 5900 VNC, 22 SSH2, 80 HTTP,
-/// 443 HTTPS. None for any other port, 23 included.
+/// 443 HTTPS, 1433 SQLServer, 5432 PostgreSQL. None for any other port, 23 included.
 pub fn protocol_for_port(port: u16) -> Option<&'static str> {
     PROTOCOLS.iter().copied().find(|p| default_port(p) == i64::from(port))
 }

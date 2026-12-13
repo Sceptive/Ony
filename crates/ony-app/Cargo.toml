@@ -11,8 +11,11 @@ name = "ony"
 path = "src/main.rs"
 
 [dependencies]
-gpui-kit.workspace = true
+# syntect: SQL highlighting in a database tab's query panel. (gpui-kit's tree-sitter-sql
+# would be one grammar only, but its build pins a `cc` older than the rest of Ony's build.)
+gpui-kit = { workspace = true, features = ["syntect"] }
 ony-core.workspace = true
+ony-db.workspace = true
 ony-i18n.workspace = true
 ony-update.workspace = true
 ony-platform.workspace = true

@@ -92,7 +92,15 @@ fn history() {
 
 #[test]
 fn standard_ports() {
-    for (proto, port) in [("RDP", 3389), ("VNC", 5900), ("SSH2", 22), ("HTTP", 80), ("HTTPS", 443)] {
+    for (proto, port) in [
+        ("RDP", 3389),
+        ("VNC", 5900),
+        ("SSH2", 22),
+        ("HTTP", 80),
+        ("HTTPS", 443),
+        ("SQLServer", 1433),
+        ("PostgreSQL", 5432),
+    ] {
         assert_eq!(protocol_for_port(port), Some(proto));
     }
     assert_eq!(protocol_for_port(2222), None);
@@ -140,4 +148,28 @@ fn choosing_a_protocol_fills_the_port() {
     // The scheme goes: the button says the protocol now.
     assert_eq!(choose("ssh2://root@box:2222", "SSH2", None).as_deref(), Some("root@box:2222"));
     assert_eq!(choose("", "RDP", None), None);
+}
+
+#[test]
+fn databases_by_scheme_port_and_path() {
+    for (text, proto) in [
+        ("postgres://db.example.com", "PostgreSQL"),
+        ("postgresql://me@db.example.com/shop", "PostgreSQL"),
+        ("PG://db", "PostgreSQL"),
+        ("mssql://sa@sql01", "SQLServer"),
+        ("sqlserver://sql01:14330", "SQLServer"),
+    ] {
+        assert_eq!(parse(text).and_then(|a| a.protocol), Some(proto.to_owned()), "{text}");
+    }
+    assert_eq!(protocol_to_connect("db.example.com:5432", &[], "RDP").as_deref(), Some("PostgreSQL"));
+    assert_eq!(
+        parse("postgres://me@db.example.com:6543/shop"),
+        Some(addr(Some("PostgreSQL"), "me", "db.example.com", Some(6543)))
+    );
+
+    assert_eq!(database_in("postgres://me@db.example.com:6543/shop").as_deref(), Some("shop"));
+    assert_eq!(database_in("sql01/Sales?x=1").as_deref(), Some("Sales"));
+    assert_eq!(database_in("postgres://db.example.com/"), None);
+    assert_eq!(database_in("postgres://db.example.com"), None);
+    assert_eq!(database_in("db.example.com"), None);
 }
