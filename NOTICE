@@ -12,11 +12,14 @@ The font in crates/ony-app/fonts is IBM Plex Mono, Copyright (c) 2017
 IBM Corp. with Reserved Font Name "Plex", licensed under the SIL Open Font License 1.1
 (crates/ony-app/fonts/OFL.txt). It is built into the ony executable unchanged.
 
-The logo font, Norwester (crates/ony-app/fonts/Norwester-Regular.otf), is Copyright (c) 2013
-Jamie Wilson (jamiewilson.io), with Reserved Font Name Norwester, licensed under the SIL Open
-Font License 1.1 (crates/ony-app/fonts/OFL-Norwester.txt). It is built in unchanged.
+The app icon and the "Ony" wordmark (packaging/icon, and resources/ui-icons/logo-*.svg) are
+Ony's own drawings. The letters "ny" in the wordmark are outlines of Outfit SemiBold,
+Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts), licensed
+under the SIL Open Font License 1.1 (packaging/icon/OFL-Outfit.txt); the font itself is not
+included.
 
-The connection, protocol and folder icons in resources/icons and resources/ui-icons are
+The connection, protocol and folder icons in resources/icons and resources/ui-icons (all but
+logo-*.svg) are
 Material Design Icons by Pictogrammers (https://pictogrammers.com, https://github.com/Templarian/MaterialDesign),
 licensed Apache-2.0 (resources/icons/LICENSE-MDI.txt), taken through Iconify and unchanged
 apart from the SVG wrapper; resources/icons/README.md lists which is which. Brand symbols among

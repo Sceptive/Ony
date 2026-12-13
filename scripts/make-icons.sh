@@ -2,31 +2,28 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Ony
 #
-# Makes the app icons from packaging/icon/source.jpg (the artwork, 1408×1408):
+# Makes the app icons from packaging/icon/ony.svg (the artwork, a full-bleed 1024 square):
 #   packaging/macos/Ony.icns                     macOS 26: a full-bleed opaque square, which
 #                                                the system masks to its own rounded shape
 #   packaging/windows/Ony.ico                    Windows, 16 to 256 pixels
 #   packaging/linux/icons/<n>x<n>/app.ony.Ony.png  Linux (hicolor), 16 to 512 pixels
-# The outputs are kept in git; run this again after changing the artwork. Needs ImageMagick 7,
-# and iconutil (macOS) for the .icns.
+# The outputs are kept in git; run this again after changing the artwork. Needs rsvg-convert
+# (librsvg), ImageMagick 7, and iconutil (macOS) for the .icns.
 #
 #   scripts/make-icons.sh
 
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-src=packaging/icon/source.jpg
+src=packaging/icon/ony.svg
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The crops, around the portal: in the artwork it spans about 860×1047 from (280,168).
-# FLAT_CROP for the rounded tiles (Windows, Linux); MAC_CROP a little wider, for macOS's mask.
-FLAT_CROP=1190x1190+115+96
-MAC_CROP=1300x1300+60+41
 # The tile's faint edge, so that it keeps an outline on a background of its own colour.
 RIM="rgba(60,70,90,0.28)"
 
-magick "$src" -crop "$FLAT_CROP" +repage -resize 1024x1024 "$work/art.png"
+command -v rsvg-convert >/dev/null || { echo "rsvg-convert not found (brew install librsvg)" >&2; exit 1; }
+rsvg-convert -w 1024 -h 1024 "$src" -o "$work/art.png"
 
 # tile SIZE RADIUS OUT: the artwork in a rounded square, with a faint rim (RIM) so that
 # the tile keeps an edge on a background of its own colour.
@@ -46,9 +43,9 @@ tile() {
 
 # macOS 26 masks an app icon to its own rounded shape, and puts one that is not a full
 # opaque square (a rounded square with transparent margins, as before macOS 26) on a grey
-# plate. So the Mac icon fills the square, from a wider crop so that the corners of the
-# mask stay clear of the base.
-magick "$src" -crop "$MAC_CROP" +repage -resize 1024x1024 -alpha off "$work/mac-1024.png"
+# plate. So the Mac icon is the artwork as it is: it fills the square, and its mark sits well
+# inside the mask's corners.
+magick "$work/art.png" -alpha off "$work/mac-1024.png"
 
 # Windows and Linux: the rounded square nearly fills the canvas, as their icons do.
 tile 992 200 "$work/flat-tile.png"

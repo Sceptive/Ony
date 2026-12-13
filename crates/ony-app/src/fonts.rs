@@ -2,7 +2,8 @@
 // Ony
 
 //! The fonts Ony draws with, built into the executable (see `fonts/README.md`): IBM Plex
-//! Mono for the interface and the terminal alike, Norwester for the logo.
+//! Mono for the interface and the terminal alike. The "Ony" wordmark is a drawing
+//! (resources/ui-icons/logo-*.svg), not text.
 
 use std::borrow::Cow;
 
@@ -13,8 +14,6 @@ use gpui_kit::App;
 pub const UI: &str = "IBM Plex Mono";
 /// The terminal's font family.
 pub const MONO: &str = "IBM Plex Mono";
-/// The logo's font family.
-pub const LOGO: &str = "Norwester";
 
 macro_rules! fonts {
     ($($file:literal),* $(,)?) => {
@@ -22,7 +21,7 @@ macro_rules! fonts {
     };
 }
 
-const FILES: [&[u8]; 9] = fonts!(
+const FILES: [&[u8]; 8] = fonts!(
     "IBMPlexMono-Regular.ttf",
     "IBMPlexMono-Italic.ttf",
     "IBMPlexMono-Medium.ttf",
@@ -31,7 +30,6 @@ const FILES: [&[u8]; 9] = fonts!(
     "IBMPlexMono-SemiBoldItalic.ttf",
     "IBMPlexMono-Bold.ttf",
     "IBMPlexMono-BoldItalic.ttf",
-    "Norwester-Regular.otf",
 );
 
 /// Registers the fonts and makes them the theme's. Call right after `gpui_kit::init`: a

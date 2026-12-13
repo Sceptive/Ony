@@ -60,7 +60,7 @@ for d in resources/*.lproj; do
 done
 cp NOTICE LICENSE "$app/Contents/Resources/" 2>/dev/null || true
 cp crates/ony-app/fonts/OFL.txt "$app/Contents/Resources/IBM-Plex-OFL.txt"
-cp crates/ony-app/fonts/OFL-Norwester.txt "$app/Contents/Resources/Norwester-OFL.txt"
+cp packaging/icon/OFL-Outfit.txt "$app/Contents/Resources/Outfit-OFL.txt"
 
 step "Bundling FreeRDP and OpenSSL"
 # The RDP engine links Homebrew's dylibs. They go into Contents/Frameworks with every dylib

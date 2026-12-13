@@ -1885,19 +1885,23 @@ impl Workspace {
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().title_bar)
-            // Left: the logo, "Ony." in Norwester, in the theme's text colour (black on a
-            // light theme, white on a dark one).
-            .child(
-                div().flex_1().min_w_0().flex().items_center().child(
-                    div()
-                        .flex_none()
-                        .font_family(crate::fonts::LOGO)
-                        .text_size(px(20.))
-                        .line_height(ui::HEADER)
-                        .text_color(cx.theme().foreground)
-                        .child("Ony."),
-                ),
-            )
+            // Left: the wordmark (packaging/icon/wordmark-*.svg): the app icon as the O, its ring
+            // in the accent and its node in cyan, then "ny" in the text colour.
+            // Three layers of one drawing, so each takes its colour from the theme.
+            .child(div().flex_1().min_w_0().flex().items_center().child({
+                let layer = |name: &'static str, colour: Hsla| {
+                    svg().path(format!("ui-icons/logo-{name}.svg")).absolute().inset_0().size_full().text_color(colour)
+                };
+                div()
+                    .id("wordmark")
+                    .relative()
+                    .flex_none()
+                    .h(px(WORDMARK_HEIGHT))
+                    .w(px(WORDMARK_HEIGHT * WORDMARK_ASPECT))
+                    .child(layer("ring", cx.theme().primary))
+                    .child(layer("ny", cx.theme().foreground))
+                    .child(layer("node", cx.theme().cyan))
+            }))
             // Centre: the buttons and Quick Connect.
             .child(
                 div()
@@ -2427,6 +2431,11 @@ fn quick_connect_sign_in(node: &mut ony_core::model::Node, auth: &str, identity:
         node.set_attr("InheritOnySSHIdentityFile", "false");
     }
 }
+
+/// The toolbar's wordmark: its height, and the drawing's width over its height
+/// (resources/ui-icons/logo-*.svg share one view box, 279.6 by 139.8).
+const WORDMARK_HEIGHT: f32 = 24.;
+const WORDMARK_ASPECT: f32 = 279.6 / 139.8;
 
 /// A folder as the toolbar shows it: the home folder as `~`.
 fn tilde(dir: &Path) -> String {
