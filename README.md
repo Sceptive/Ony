@@ -138,5 +138,6 @@ share a folder, backups included.
 
 GPL-2.0-or-later; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-The interface uses IBM Plex Sans and the terminal IBM Plex Mono, both built in and under the
-SIL Open Font License 1.1: see [crates/ony-app/fonts](crates/ony-app/fonts/README.md).
+The interface and the terminal use IBM Plex Mono, built in and under the SIL Open Font License
+1.1: see [crates/ony-app/fonts](crates/ony-app/fonts/README.md). The theme is Tokyo Night, dark
+or light as the system is, with colours from enkia's Tokyo Night (MIT).

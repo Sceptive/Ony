@@ -145,7 +145,7 @@ impl TerminalView {
         let p = Prefs::global(cx);
         let wanted = Applied {
             theme: p.terminal_theme(),
-            colors: crate::theme::terminal_colors(),
+            colors: crate::theme::terminal_colors(cx),
             scrollback: p.scrollback_lines(),
             meta: p.option_as_meta(),
         };

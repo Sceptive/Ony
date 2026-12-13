@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 gpui-kit.workspace = true
-gpui-kit-material.workspace = true
 ony-core.workspace = true
 ony-i18n.workspace = true
 ony-update.workspace = true

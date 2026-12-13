@@ -35,13 +35,25 @@ pub fn theme_for(name: &str, background: u32, foreground: u32, cursor: u32) -> T
     }
 }
 
-/// "Implicit" on the interface's colours. The ANSI colours suit the background's brightness.
+/// "Implicit" on the interface's colours. The ANSI colours are those of the interface's
+/// theme, Tokyo Night or Tokyo Night Light, by the background's brightness.
 pub fn implicit(background: u32, foreground: u32, cursor: u32) -> Theme {
     let channel = |shift: u32| ((background >> shift) & 0xff) as f32;
     let luma = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
-    let ansi = if luma < 128. { Theme::default().ansi } else { MACOS_LIGHT_ANSI.map(rgb) };
+    let ansi = if luma < 128. { TOKYO_NIGHT_ANSI } else { TOKYO_NIGHT_LIGHT_ANSI }.map(rgb);
     Theme { background: rgb(background), foreground: rgb(foreground), cursor: rgb(cursor), ansi }
 }
+
+/// Tokyo Night's terminal colours and Tokyo Night Light's, by enkia (MIT,
+/// https://github.com/enkia/tokyo-night-vscode-theme).
+const TOKYO_NIGHT_ANSI: [u32; 16] = [
+    0x363b54, 0xf7768e, 0x73daca, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0x787c99, 0x363b54, 0xf7768e, 0x73daca,
+    0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xacb0d0,
+];
+const TOKYO_NIGHT_LIGHT_ANSI: [u32; 16] = [
+    0x343b58, 0x8c4351, 0x33635c, 0x8f5e15, 0x2959aa, 0x7b43ba, 0x006c86, 0x707280, 0x343b58, 0x8c4351, 0x33635c,
+    0x8f5e15, 0x2959aa, 0x7b43ba, 0x006c86, 0x707280,
+];
 
 const MACOS_LIGHT_ANSI: [u32; 16] = [
     0x000000, 0x990000, 0x00a600, 0x999900, 0x0000b2, 0xb200b2, 0x00a6b2, 0xbfbfbf, 0x666666, 0xe50000, 0x00d900,
@@ -86,11 +98,11 @@ mod tests {
         assert_eq!(theme("Dracula").background, Rgb8(0x28, 0x2a, 0x36));
         assert_eq!(theme("Solarized Light").ansi[1], Rgb8(0xdc, 0x32, 0x2f));
         assert_eq!(theme("No such"), Theme::default());
-        let light = theme_for("Implicit", 0xfdf8fd, 0x1d1b20, 0x65558f);
-        assert_eq!(light.background, Rgb8(0xfd, 0xf8, 0xfd));
-        assert_eq!(light.ansi, MACOS_LIGHT_ANSI.map(rgb), "light background, light-theme colours");
-        let dark = theme_for("Implicit", 0x141218, 0xe6e0e9, 0xd0bcff);
-        assert_eq!(dark.ansi, Theme::default().ansi);
+        let light = theme_for("Implicit", 0xe6e7ed, 0x343b59, 0x343b59);
+        assert_eq!(light.background, Rgb8(0xe6, 0xe7, 0xed));
+        assert_eq!(light.ansi, TOKYO_NIGHT_LIGHT_ANSI.map(rgb), "light background, Tokyo Night Light");
+        let dark = theme_for("Implicit", 0x1a1b26, 0xc0caf5, 0xc0caf5);
+        assert_eq!(dark.ansi, TOKYO_NIGHT_ANSI.map(rgb), "dark background, Tokyo Night");
         assert_eq!(theme_for("Dracula", 0xffffff, 0, 0), theme("Dracula"), "only Implicit follows the interface");
         for n in THEME_NAMES {
             let _ = theme(n);

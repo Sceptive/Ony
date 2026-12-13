@@ -44,6 +44,7 @@ use crate::prefs::{Prefs, SavedItem, SavedSessions};
 use crate::startup::{self, Created, Loaded};
 use crate::strings::{t, tf};
 use crate::terminal_view::{TerminalEvent, TerminalView};
+use crate::theme::ui;
 use crate::tools;
 
 /// The types offered for a new connection: the ones that open. The editor's own list is
@@ -284,12 +285,8 @@ impl Workspace {
                 cx.update(|cx| Prefs::update_quietly(cx, |p| p.set_main_window_frame(&frame)));
             }));
         }));
-        // "As the system": the theme follows the system's light or dark mode as it changes.
-        subs.push(cx.observe_window_appearance(window, |_, window, cx| {
-            if Prefs::global(cx).appearance() == "system" {
-                crate::theme::apply_appearance(Some(window), cx);
-            }
-        }));
+        // Tokyo Night or Tokyo Night Light, as the system's light or dark mode changes.
+        subs.push(cx.observe_window_appearance(window, |_, window, cx| crate::theme::follow_system(window, cx)));
 
         // Autosave, mRemoteNXT's: every so many minutes, when there are changes.
         cx.spawn(async move |this, cx| loop {
@@ -1861,22 +1858,13 @@ impl Workspace {
             }
         };
 
-        // mRemoteNXT's toolbar: icon buttons in rounded groups (the names are in the tooltips),
-        // Quick Connect in a group of its own, the file's name and folder on the right.
-        let group = |id: &'static str| {
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_0p5()
-                .h(px(TOOLBAR_GROUP_HEIGHT))
-                .px_1()
-                .rounded_full()
-                .bg(cx.theme().secondary)
-        };
+        // A flat bar, as OpenMango's: small ghost buttons in groups split by a thin line (the
+        // names of the icon-only ones are in the tooltips), Quick Connect in a group of its
+        // own, the file's name and folder on the right.
+        let group = |id: &'static str| div().id(id).flex().flex_none().items_center().gap_0p5();
+        let rule = || div().flex_none().w(px(1.)).h(px(16.)).bg(cx.theme().border);
         let tool = |id: &'static str, icon: Lucide, tip: &str| {
-            Button::new(id).ghost().rounded(px(TOOLBAR_GROUP_HEIGHT)).icon(icon).tooltip(tip.to_owned())
+            Button::new(id).ghost().small().icon(icon).tooltip(tip.to_owned())
         };
         let protocol_picture = Some(crate::sidebar::protocol_picture(&self.quick_protocol));
         let (file_name, folder) = match &self.path {
@@ -1889,10 +1877,11 @@ impl Workspace {
 
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap_2()
-            .px_3()
-            .py(px(10.))
+            .gap(ui::SM)
+            .h(ui::HEADER + ui::SM)
+            .px(ui::MD)
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().title_bar)
@@ -1903,8 +1892,8 @@ impl Workspace {
                     div()
                         .flex_none()
                         .font_family(crate::fonts::LOGO)
-                        .text_size(px(26.))
-                        .line_height(px(TOOLBAR_GROUP_HEIGHT))
+                        .text_size(px(20.))
+                        .line_height(ui::HEADER)
                         .text_color(cx.theme().foreground)
                         .child("Ony."),
                 ),
@@ -1915,26 +1904,28 @@ impl Workspace {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap_2()
+                    .gap(ui::SM)
                     // A click makes an RDP connection, as it always has; the arrow has the rest.
+                    // The one button with its name beside its icon: the one most used.
                     .child(
                         group("tb-new")
                             .child(
                                 tool("new-connection", Lucide::SquarePlus, t("Toolbar.NewConnection"))
+                                    .label(t("Toolbar.NewConnection"))
                                     .disabled(!editable)
                                     .on_click(cx.listener(|w, _, window, cx| w.add_connection("RDP", window, cx))),
                             )
-                            .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
                             .child(
                                 Button::new("new-connection-type")
                                     .ghost()
-                                    .rounded(px(TOOLBAR_GROUP_HEIGHT))
+                                    .small()
                                     .icon(IconName::ChevronDown)
                                     .tooltip(t("Toolbar.NewConnection"))
                                     .disabled(!editable)
                                     .dropdown_menu(new_types),
                             ),
                     )
+                    .child(rule())
                     .child(
                         group("tb-tree")
                             .child(
@@ -2000,13 +1991,13 @@ impl Workspace {
                                 )),
                         )
                     }))
+                    .child(rule())
                     .child(
                         group("tb-quick")
-                            .pl_2()
                             .gap_1()
                             .child(
                                 div().w(px(260.)).child(
-                                    Input::new(&self.quick_field).suffix(
+                                    Input::new(&self.quick_field).small().suffix(
                                         Button::new("quick-history")
                                             .ghost()
                                             .xsmall()
@@ -2019,7 +2010,7 @@ impl Workspace {
                             .child(
                                 Button::new("quick-protocol")
                                     .ghost()
-                                    .rounded(px(TOOLBAR_GROUP_HEIGHT))
+                                    .small()
                                     .tooltip(t("QuickConnect.Protocol"))
                                     .child(
                                         div()
@@ -2040,7 +2031,7 @@ impl Workspace {
                                 g.child(
                                     Button::new("quick-auth")
                                         .ghost()
-                                        .rounded(px(TOOLBAR_GROUP_HEIGHT))
+                                        .small()
                                         .icon(Lucide::KeyRound)
                                         .tooltip(tf(
                                             "Ony.QuickConnect.SSHAuth",
@@ -2069,9 +2060,10 @@ impl Workspace {
                             .flex_col()
                             .items_end()
                             .overflow_hidden()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(file_name))
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).truncate().child(file_name))
                             .child(div().text_xs().text_color(cx.theme().muted_foreground).truncate().child(folder)),
                     )
+                    .child(rule())
                     .child(
                         group("tb-app")
                             .child(
@@ -2082,13 +2074,7 @@ impl Workspace {
                                 tool("settings", Lucide::Settings, t("Ony.Menu.Settings"))
                                     .on_click(|_, _, cx| crate::settings::show(cx)),
                             )
-                            .child(
-                                Button::new("app-menu")
-                                    .ghost()
-                                    .rounded(px(TOOLBAR_GROUP_HEIGHT))
-                                    .icon(Lucide::Menu)
-                                    .dropdown_menu(app_menu),
-                            ),
+                            .child(Button::new("app-menu").ghost().small().icon(Lucide::Menu).dropdown_menu(app_menu)),
                     ),
             )
     }
@@ -2102,14 +2088,14 @@ impl Workspace {
                 .w_full()
                 .flex()
                 .items_start()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .bg(cx.theme().danger.opacity(0.12))
+                .gap(ui::SM)
+                .px(ui::MD)
+                .py(ui::XS)
+                .bg(cx.theme().danger.opacity(0.10))
                 .border_b_1()
-                .border_color(cx.theme().danger)
-                .child(Icon::new(IconName::TriangleAlert).small().text_color(cx.theme().danger))
-                .child(div().flex_1().min_w_0().text_sm().whitespace_normal().child(error))
+                .border_color(cx.theme().danger.opacity(0.4))
+                .child(Icon::new(IconName::TriangleAlert).size(ui::ICON).mt(px(2.)).text_color(cx.theme().danger))
+                .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(error))
                 .child(Button::new("error-close").ghost().xsmall().flex_none().icon(IconName::Close).on_click(
                     cx.listener(|w, _, _, cx| {
                         w.save_error = None;
@@ -2117,6 +2103,73 @@ impl Workspace {
                     }),
                 )),
         )
+    }
+
+    /// The bar along the bottom, as OpenMango's: the active tab's connection with a dot for
+    /// its state on the left, the file's state and size on the right.
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let cons = self.doc.as_ref().map(|d| d.cons());
+        let (dot, left): (Hsla, String) = match self.active_tab() {
+            Some(tab) => {
+                let node = match tab.source {
+                    Source::File(n) | Source::Quick(n) => Some(n),
+                    Source::Local => None,
+                };
+                let detail = node
+                    .and_then(|n| {
+                        let c = cons?;
+                        let host = c.hostname(n);
+                        Some(if host.is_empty() {
+                            c.protocol_type(n).to_owned()
+                        } else {
+                            format!("{} · {host}", c.protocol_type(n))
+                        })
+                    })
+                    .unwrap_or_default();
+                let colour = if matches!(tab.body, Body::Message(_)) {
+                    theme.danger
+                } else if tab.stale {
+                    theme.warning
+                } else {
+                    theme.success
+                };
+                let text = if detail.is_empty() { tab.name.to_string() } else { format!("{}  {detail}", tab.name) };
+                (colour, text)
+            }
+            None => (theme.muted_foreground.opacity(0.5), t("Ony.Status.NoTab").to_owned()),
+        };
+        let connections = cons
+            .map(|c| c.all_nodes().into_iter().filter(|&n| c.get(n).is_some_and(|x| !x.is_container())).count())
+            .unwrap_or(0);
+        let state = if self.doc.as_ref().is_some_and(|d| d.read_only().is_some()) {
+            Some((t("Ony.Status.ReadOnly"), theme.warning))
+        } else if self.dirty {
+            Some((t("Ony.Unsaved"), theme.warning))
+        } else {
+            None
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(ui::MD)
+            .h(ui::STATUS_BAR)
+            .px(ui::MD)
+            .border_t_1()
+            .border_color(theme.status_bar_border)
+            .bg(theme.status_bar)
+            .text_size(px(11.))
+            .text_color(theme.muted_foreground)
+            .child(div().flex_none().size(ui::DOT).rounded_full().bg(dot))
+            .child(div().flex_1().min_w_0().truncate().child(left))
+            .children(state.map(|(text, colour)| div().flex_none().text_color(colour).child(text)))
+            .when(self.doc.is_some(), |d| {
+                d.child(div().flex_none().child(tf("Ony.Status.Connections", &[&connections.to_string()])))
+            })
+            .when(self.tabs.len() > 1, |d| {
+                d.child(div().flex_none().child(tf("Ony.Status.Tabs", &[&self.tabs.len().to_string()])))
+            })
     }
 
     fn render_prompt(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -2211,6 +2264,7 @@ impl Workspace {
                 })
                 .child(
                     TabBar::new("tabs")
+                        .small()
                         .selected_index(selected)
                         .on_click(cx.listener(move |this, ix: &usize, window, cx| {
                             if let Some(id) = ids.get(*ix) {
@@ -2374,10 +2428,6 @@ fn quick_connect_sign_in(node: &mut ony_core::model::Node, auth: &str, identity:
     }
 }
 
-/// The height of a toolbar group, as mRemoteNXT's ovals (37 points) with room for the
-/// buttons' own padding.
-const TOOLBAR_GROUP_HEIGHT: f32 = 40.;
-
 /// A folder as the toolbar shows it: the home folder as `~`.
 fn tilde(dir: &Path) -> String {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
@@ -2481,6 +2531,7 @@ impl Render for Workspace {
                             .child(div().flex_1().overflow_hidden().child(content)),
                     ),
             )
+            .child(self.render_status_bar(cx))
     }
 }
 

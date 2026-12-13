@@ -2894,40 +2894,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui-kit-material"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44eb54746a400a263f6c02ba8b969efb90702f1e01f5884d25ec340717b89c8e"
-dependencies = [
- "gpui-base",
- "gpui-kit",
- "gpui-kit-material-color",
- "gpui-material-symbols",
- "log",
- "web-time",
-]
-
-[[package]]
-name = "gpui-kit-material-color"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94c4246166376753d28ba209629c4176839820bb8ca4c946dd9c0c2eee565cfc"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "gpui-material-symbols"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09dc901b1ae334c80323600600c25089644d11f14a31dabe39d211e122b0b8e8"
-dependencies = [
- "anyhow",
- "gpui-kit",
- "ttf-parser",
-]
-
-[[package]]
 name = "gpui-pre"
 version = "0.3.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5347,7 +5313,6 @@ dependencies = [
  "anyhow",
  "futures",
  "gpui-kit",
- "gpui-kit-material",
  "image",
  "ony-core",
  "ony-engines-sys",

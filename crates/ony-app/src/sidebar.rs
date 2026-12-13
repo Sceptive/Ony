@@ -77,6 +77,22 @@ pub fn icon_asset(value: &str) -> Option<SharedString> {
     Some(format!("connection-icons/{v}.svg").into())
 }
 
+/// The colour a row's icon takes when the connection has none of its own, as OpenMango
+/// tints its icons by kind: the protocol's colour, folders in the accent.
+pub fn protocol_tint(protocol: &str, folder: bool, theme: &ThemeColor) -> Hsla {
+    if folder {
+        return theme.primary;
+    }
+    match protocol {
+        "SSH1" | "SSH2" => theme.green,
+        "RDP" => theme.blue,
+        "VNC" => theme.cyan,
+        "HTTP" | "HTTPS" => theme.magenta,
+        "Telnet" | "Rlogin" | "RAW" => theme.yellow,
+        _ => theme.muted_foreground,
+    }
+}
+
 /// The protocol's own symbol, for a connection without a picture.
 pub fn protocol_picture(protocol: &str) -> SharedString {
     let name = match protocol {
@@ -516,19 +532,35 @@ impl Workspace {
             .bg(cx.theme().sidebar)
             .when(self.doc.as_ref().and_then(|d| d.read_only()).is_some(), |d| {
                 d.child(
+                    // A muted strip, as OpenMango's notices: the warning colour faint behind
+                    // the text, with its icon and a line under it.
                     div()
                         .flex()
                         .flex_col()
-                        .gap_1()
-                        .px_2()
-                        .py_1()
+                        .gap(crate::theme::ui::XS)
+                        .px(crate::theme::ui::SM)
+                        .py(crate::theme::ui::SM)
                         .text_xs()
-                        .bg(cx.theme().warning)
-                        .text_color(cx.theme().warning_foreground)
-                        .child(t("Ony.ReadOnly"))
+                        .bg(cx.theme().warning.opacity(0.10))
+                        .border_b_1()
+                        .border_color(cx.theme().warning.opacity(0.4))
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(crate::theme::ui::XS)
+                                .child(
+                                    Icon::new(IconName::TriangleAlert)
+                                        .size(crate::theme::ui::ICON)
+                                        .flex_none()
+                                        .text_color(cx.theme().warning),
+                                )
+                                .child(div().flex_1().min_w_0().child(t("Ony.ReadOnly"))),
+                        )
                         .child(
                             gpui_kit::component::button::Button::new("protect-later")
                                 .xsmall()
+                                .outline()
                                 .label(t("Ony.Protect.Action"))
                                 .on_click(cx.listener(|w, _, window, cx| w.ask_protect(window, cx))),
                         ),
@@ -548,7 +580,14 @@ impl Workspace {
             .when_some(self.problem.clone(), |d, p| {
                 d.child(div().p_2().text_sm().text_color(cx.theme().danger).child(p))
             })
-            .when(self.doc.is_some(), |d| d.child(div().p_1().child(Input::new(&self.search).small().cleanable(true))))
+            .when(self.doc.is_some(), |d| {
+                d.child(
+                    div()
+                        .px(crate::theme::ui::SM)
+                        .py(crate::theme::ui::SM)
+                        .child(Input::new(&self.search).small().cleanable(true)),
+                )
+            })
             .child(
                 div().flex_1().child(
                     tree(&self.tree, move |ix, entry, selected, _, cx| {
@@ -567,9 +606,12 @@ impl Workspace {
                             }
                             None => protocol_picture(row.as_ref().map(|r| r.protocol.as_ref()).unwrap_or("")),
                         };
-                        let color = row.as_ref().and_then(|r| r.color);
+                        let folder = entry.is_folder() || row.as_ref().is_some_and(|r| r.folder);
+                        let color = row.as_ref().and_then(|r| r.color).unwrap_or_else(|| {
+                            protocol_tint(row.as_ref().map(|r| r.protocol.as_ref()).unwrap_or(""), folder, cx.theme())
+                        });
                         let picture: AnyElement =
-                            picture(path).small().when_some(color, |i, c| i.text_color(c)).into_any_element();
+                            picture(path).size(crate::theme::ui::ICON).text_color(color).into_any_element();
                         let dragging = node.map(|n| {
                             let group = if marked_list.contains(&n) && marked_list.len() > 1 {
                                 marked_list.clone()
@@ -591,8 +633,8 @@ impl Workspace {
                             .flex_1()
                             .min_w(px(0.))
                             .items_center()
-                            .gap_2()
-                            .child(div().flex_none().child(picture))
+                            .gap(crate::theme::ui::SM)
+                            .child(div().flex_none().flex().items_center().child(picture))
                             // A name too long for the list ends in "…", so the protocol
                             // beside it stays whole.
                             .child(
@@ -624,7 +666,11 @@ impl Workspace {
                                     }
                                 })
                             });
+                        // Compact rows, as OpenMango's: 24 pixels, 13-pixel text.
                         ListItem::new(ix)
+                            .h(crate::theme::ui::ROW)
+                            .py_0()
+                            .text_size(px(13.))
                             .selected(selected)
                             // The tree sets `selected` itself after this, from its one
                             // selected row, so the other rows picked with Cmd or Shift get the

@@ -214,11 +214,6 @@ pub fn set_menus(cx: &mut App) {
     ]);
 }
 
-/// Light, dark, or the system's, as the `appearance` preference says.
-pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
-    crate::theme::apply_appearance(window, cx);
-}
-
 /// The windows to open at start: the file named on the command line; otherwise those open
 /// when Ony last quit (when the setting is on); otherwise the default file.
 pub fn open_at_start(given: Option<PathBuf>, cx: &mut App) {

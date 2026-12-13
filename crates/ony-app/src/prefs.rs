@@ -208,18 +208,6 @@ impl Prefs {
     pub fn backup_keep_count(&self) -> usize {
         self.number("backupKeepCount", ony_platform::files::DEFAULT_BACKUP_KEEP as f64).clamp(0.0, 1000.0) as usize
     }
-    /// "system", "light" or "dark".
-    pub fn appearance(&self) -> String {
-        self.string("appearance", "system")
-    }
-    /// The Material theme of the interface, by its gpui-kit-material name ("baseline", …).
-    pub fn ui_theme(&self) -> String {
-        self.string("uiTheme", crate::theme::DEFAULT_THEME)
-    }
-    /// Its contrast: "standard", "medium" or "high".
-    pub fn ui_contrast(&self) -> String {
-        self.string("uiContrast", "standard")
-    }
     pub fn tab_bars_hidden(&self) -> bool {
         self.bool("tabBarsHidden", false)
     }

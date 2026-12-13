@@ -223,30 +223,6 @@ impl SettingsView {
         let mut languages = vec![(ony_i18n::AUTO.to_owned(), t("Language.Auto").to_owned())];
         languages.extend(ony_i18n::languages().into_iter().map(|l| (l.to_owned(), ony_i18n::display_name(l))));
         let shown = languages.iter().find(|(v, _)| *v == choice_now).map(|(_, l)| l.clone()).unwrap_or_default();
-        let appearance = p.appearance();
-        let appearances = vec![
-            ("system".to_owned(), t("Ony.Settings.Appearance.System").to_owned()),
-            ("light".to_owned(), t("Ony.Settings.Appearance.Light").to_owned()),
-            ("dark".to_owned(), t("Ony.Settings.Appearance.Dark").to_owned()),
-        ];
-        let shown_appearance =
-            appearances.iter().find(|(v, _)| *v == appearance).map(|(_, l)| l.clone()).unwrap_or_default();
-        let ui_theme = p.ui_theme();
-        // The Material themes, then the palette pairs.
-        let mut ui_themes: Vec<(String, String)> =
-            crate::theme::themes().into_iter().map(|(v, n)| (v.to_owned(), n)).collect();
-        ui_themes.push((String::new(), String::new()));
-        ui_themes.extend(crate::theme::palettes().into_iter().map(|(v, n)| (v.to_owned(), n)));
-        let palette = crate::theme::is_palette(&ui_theme);
-        let shown_theme = ui_themes.iter().find(|(v, _)| *v == ui_theme).map(|(_, l)| l.clone()).unwrap_or_default();
-        let ui_contrast = p.ui_contrast();
-        let contrasts = vec![
-            ("standard".to_owned(), t("Ony.Settings.Contrast.Standard").to_owned()),
-            ("medium".to_owned(), t("Ony.Settings.Contrast.Medium").to_owned()),
-            ("high".to_owned(), t("Ony.Settings.Contrast.High").to_owned()),
-        ];
-        let shown_contrast =
-            contrasts.iter().find(|(v, _)| *v == ui_contrast).map(|(_, l)| l.clone()).unwrap_or_default();
         let reopen = if p.reopen_switches_to_tab() { "switch" } else { "new" }.to_owned();
         let reopen_options = vec![
             ("new".to_owned(), t("Settings.ReopenOpenConnection.NewTab").to_owned()),
@@ -268,36 +244,6 @@ impl SettingsView {
                     cx.refresh_windows();
                 }),
                 None,
-                cx,
-            ))
-            .child(row(
-                t("Settings.Appearance"),
-                choice("appearance", shown_appearance, appearances, appearance, |v, window, cx| {
-                    let v = v.to_owned();
-                    Prefs::update(cx, |p| p.set("appearance", v));
-                    crate::app::apply_appearance(Some(window), cx);
-                }),
-                None,
-                cx,
-            ))
-            .child(row(
-                t("Ony.Settings.Theme"),
-                choice("ui-theme", shown_theme, ui_themes, ui_theme, |v, window, cx| {
-                    let v = v.to_owned();
-                    Prefs::update(cx, |p| p.set("uiTheme", v));
-                    crate::app::apply_appearance(Some(window), cx);
-                }),
-                Some(t("Ony.Settings.ThemeNote")),
-                cx,
-            ))
-            .child(row(
-                t("Ony.Settings.Contrast"),
-                choice("ui-contrast", shown_contrast, contrasts, ui_contrast, |v, window, cx| {
-                    let v = v.to_owned();
-                    Prefs::update(cx, |p| p.set("uiContrast", v));
-                    crate::app::apply_appearance(Some(window), cx);
-                }),
-                palette.then(|| t("Ony.Settings.ContrastPaletteNote")),
                 cx,
             ))
             .child(row("", toggle("show-protocol", t("Settings.ShowProtocol"), "showProtocol", false, cx), None, cx))

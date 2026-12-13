@@ -8,9 +8,9 @@ or were made from them.
 
 The connection file format and its encryption are mRemoteNG's (https://mremoteng.org).
 
-The fonts in crates/ony-app/fonts are IBM Plex Sans and IBM Plex Mono, Copyright (c) 2017
+The font in crates/ony-app/fonts is IBM Plex Mono, Copyright (c) 2017
 IBM Corp. with Reserved Font Name "Plex", licensed under the SIL Open Font License 1.1
-(crates/ony-app/fonts/OFL.txt). They are built into the ony executable unchanged.
+(crates/ony-app/fonts/OFL.txt). It is built into the ony executable unchanged.
 
 The logo font, Norwester (crates/ony-app/fonts/Norwester-Regular.otf), is Copyright (c) 2013
 Jamie Wilson (jamiewilson.io), with Reserved Font Name Norwester, licensed under the SIL Open
@@ -26,9 +26,10 @@ Red Hat, FreeBSD, Android, Azure, AWS, Google Cloud) are their owners' trademark
 The interface text in resources/*.lproj/Localizable.strings is mRemoteNXT's, with its
 translators' work, unchanged; Ony's own text is in Ony.strings.
 
-The interface themes come from gpui-kit-material (https://github.com/mizorewww/gpui-kit-material),
-licensed MIT, with parts under Apache-2.0, and its colour crate gpui-kit-material-color; Ony
-uses its Material 3 schemes and theme bridge as a library, unchanged.
+The interface theme (resources/theme/tokyo-night.json) and the terminal's "Implicit" colours
+take their colours from Tokyo Night and Tokyo Night Light by enkia
+(https://github.com/enkia/tokyo-night-vscode-theme), Copyright (c) 2018-present Enkia, licensed
+MIT. A few of the light theme's colours are darkened for contrast.
 
 The RDP engine in crates/ony-engines-sys/c (RDPCore.c, RDPSound.c, and the tests' RDPTestServer.c
 and RDPProbe.c) is mRemoteNXT's, copied from commit c0925dd; each file's header says so and

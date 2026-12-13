@@ -2,7 +2,7 @@
 // Ony
 
 //! The fonts Ony draws with, built into the executable (see `fonts/README.md`): IBM Plex
-//! Sans for the interface, IBM Plex Mono for the terminal, Norwester for the logo.
+//! Mono for the interface and the terminal alike, Norwester for the logo.
 
 use std::borrow::Cow;
 
@@ -10,7 +10,7 @@ use gpui_kit::component::Theme;
 use gpui_kit::App;
 
 /// The interface's font family.
-pub const UI: &str = "IBM Plex Sans";
+pub const UI: &str = "IBM Plex Mono";
 /// The terminal's font family.
 pub const MONO: &str = "IBM Plex Mono";
 /// The logo's font family.
@@ -22,17 +22,13 @@ macro_rules! fonts {
     };
 }
 
-const FILES: [&[u8]; 13] = fonts!(
-    "IBMPlexSans-Regular.ttf",
-    "IBMPlexSans-Italic.ttf",
-    "IBMPlexSans-Medium.ttf",
-    "IBMPlexSans-MediumItalic.ttf",
-    "IBMPlexSans-SemiBold.ttf",
-    "IBMPlexSans-SemiBoldItalic.ttf",
-    "IBMPlexSans-Bold.ttf",
-    "IBMPlexSans-BoldItalic.ttf",
+const FILES: [&[u8]; 9] = fonts!(
     "IBMPlexMono-Regular.ttf",
     "IBMPlexMono-Italic.ttf",
+    "IBMPlexMono-Medium.ttf",
+    "IBMPlexMono-MediumItalic.ttf",
+    "IBMPlexMono-SemiBold.ttf",
+    "IBMPlexMono-SemiBoldItalic.ttf",
     "IBMPlexMono-Bold.ttf",
     "IBMPlexMono-BoldItalic.ttf",
     "Norwester-Regular.otf",

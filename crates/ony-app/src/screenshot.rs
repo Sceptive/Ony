@@ -21,6 +21,8 @@
 //!   unticks "Remember" first.
 //! - ONY_SCREENSHOT_CHANGE: `Name:Attribute=Value`, set on that connection after the tabs
 //!   open, as an edit in the editor would.
+//! - ONY_SCREENSHOT_APPEARANCE: "light" or "dark", over the system's, for Tokyo Night Light or
+//!   Tokyo Night.
 //! - ONY_SCREENSHOT_DELAY_MS: how long to wait before rendering (default 2000).
 
 use std::path::PathBuf;
@@ -42,6 +44,7 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
     let search = std::env::var("ONY_SCREENSHOT_SEARCH").ok();
     let select = std::env::var("ONY_SCREENSHOT_SELECT").ok();
     let dialog = std::env::var("ONY_SCREENSHOT_DIALOG").ok();
+    let appearance = std::env::var("ONY_SCREENSHOT_APPEARANCE").ok();
     if let Ok(language) = std::env::var("ONY_SCREENSHOT_LANGUAGE") {
         ony_i18n::set_language(&language);
         crate::app::set_menus(cx);
@@ -49,6 +52,14 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
     cx.spawn(async move |cx| {
         let result: anyhow::Result<()> = async {
             let (window, view) = opened.await?;
+            if let Some(mode) = appearance.as_deref() {
+                let mode = if mode == "light" {
+                    gpui_kit::component::ThemeMode::Light
+                } else {
+                    gpui_kit::component::ThemeMode::Dark
+                };
+                cx.update(|cx| gpui_kit::component::Theme::change(mode, None, cx));
+            }
             if let Some(names) = open {
                 for name in names.split(',') {
                     window
@@ -166,7 +177,17 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
             }
             window.update(cx, |_, window, _| window.refresh())?;
             cx.background_executor().timer(Duration::from_millis(100)).await;
-            let image = window.update(cx, |_, window, _| window.render_to_image())??;
+            // The last frame on screen may be old: a window in the background is not redrawn
+            // until it is shown again, and animations (a dialog closing) only move on as frames
+            // are drawn. Draw frames for half a second, then capture the last.
+            for _ in 0..10 {
+                window.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+            }
+            let image = window.update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.render_to_image()
+            })??;
             image.save(&path)?;
             eprintln!("screenshot: {} ({}x{})", path.display(), image.width(), image.height());
             Ok(())

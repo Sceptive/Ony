@@ -11,6 +11,10 @@
 "Ony.ReadOnly" = "Read-only: this file uses mRemoteNG's built-in password.";
 "Ony.Saved" = "Saved.";
 "Ony.Unsaved" = "Unsaved changes";
+"Ony.Status.NoTab" = "No open connection";
+"Ony.Status.ReadOnly" = "Read-only";
+"Ony.Status.Connections" = "%@ connections";
+"Ony.Status.Tabs" = "%@ tabs";
 
 /* Menus */
 "Ony.Menu.About" = "About Ony";
@@ -84,9 +88,6 @@
 "Ony.Keygen.Action" = "Generate";
 
 /* Settings */
-"Ony.Settings.Appearance.System" = "As the system";
-"Ony.Settings.Appearance.Light" = "Light";
-"Ony.Settings.Appearance.Dark" = "Dark";
 "Ony.Settings.CopyOnSelect" = "Copy selected text at once";
 "Ony.Settings.CloseTabOnDisconnect" = "Close the tab when the connection ends";
 "Ony.Settings.CtrlShiftWClosesTab" = "Ctrl+Shift+W closes the tab";
@@ -117,8 +118,6 @@
 "Ony.Create.Action" = "Create";
 
 /* Interface theme (Material 3) */
-"Ony.Settings.Theme" = "Theme";
-"Ony.Settings.ThemeNote" = "Material 3 colour themes, then palette pairs; each has a light and a dark scheme, chosen by Appearance. The whole window follows it.";
 "Ony.Web.Back" = "Back";
 "Ony.Web.Forward" = "Forward";
 "Ony.Web.Reload" = "Reload";
@@ -130,11 +129,6 @@
 "Ony.Web.CertChanged" = "THE CERTIFICATE HAS CHANGED since you trusted it. That happens when the device's certificate is renewed, but it is also what an intercepted connection looks like. Previously trusted SHA-256:\n%@";
 "Ony.Settings.QuitAfterLastWindow" = "Quit Ony when its last window closes";
 "Ony.Settings.QuitAfterLastWindowNote" = "Off, Ony stays running with no window open; click its Dock icon for a window.";
-"Ony.Settings.ContrastPaletteNote" = "A palette has one contrast; this applies to the Material themes.";
-"Ony.Settings.Contrast" = "Contrast";
-"Ony.Settings.Contrast.Standard" = "Standard";
-"Ony.Settings.Contrast.Medium" = "Medium";
-"Ony.Settings.Contrast.High" = "High";
 
 /* Quick Connect: how an SSH connection signs in */
 "Ony.QuickConnect.SSHAuth" = "SSH sign-in: %@";

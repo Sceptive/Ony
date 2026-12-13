@@ -221,28 +221,24 @@ async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(c
     cx.run_until_parked();
 }
 
+/// The interface is Tokyo Night in IBM Plex Mono, whatever an older version left in the
+/// preferences: the theme, contrast and appearance it saved are kept in the file, and read
+/// by nothing.
 #[gpui_kit::test]
-fn every_theme_keeps_ibm_plex_and_readable_toolbar_text(cx: &mut TestAppContext) {
+fn the_interface_is_tokyo_night_whatever_the_old_preferences_say(cx: &mut TestAppContext) {
     setup(cx);
-    for (theme, _) in crate::theme::themes() {
-        for appearance in ["light", "dark"] {
-            cx.update(|cx| {
-                crate::prefs::Prefs::update(cx, |p| {
-                    p.set("uiTheme", theme);
-                    p.set("appearance", appearance);
-                    p.set("uiContrast", "high");
-                });
-                crate::theme::apply_appearance(None, cx);
-                let t = gpui_kit::component::Theme::global(cx);
-                assert_eq!(t.font_family.as_ref(), crate::fonts::UI, "{theme} {appearance}");
-                assert_eq!(t.mono_font_family.as_ref(), crate::fonts::MONO);
-                assert_eq!(t.is_dark(), appearance == "dark", "{theme} {appearance}");
-                // Ghost buttons' text is the surface's text, never the colour meant for a
-                // filled button (which vanished in high-contrast dark schemes).
-                assert_eq!(t.secondary_foreground, t.foreground, "{theme} {appearance}");
-            });
-        }
-    }
+    cx.update(|cx| {
+        crate::prefs::Prefs::update(cx, |p| {
+            p.set("uiTheme", "forest");
+            p.set("appearance", "light");
+            p.set("uiContrast", "high");
+        });
+        let t = gpui_kit::component::Theme::global(cx);
+        assert!(t.theme_name().starts_with("Tokyo Night"), "{}", t.theme_name());
+        assert_eq!(t.font_family.as_ref(), crate::fonts::UI);
+        assert_eq!(t.mono_font_family.as_ref(), crate::fonts::MONO);
+        assert_eq!(crate::prefs::Prefs::global(cx).string("uiTheme", ""), "forest", "kept, unread");
+    });
 }
 
 /// A file with one VNC connection (which cannot start yet, so no program runs), its
