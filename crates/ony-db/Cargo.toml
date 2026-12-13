@@ -1,0 +1,21 @@
+[package]
+name = "ony-db"
+description = "Ony's database connections: one session per connection on its own thread, the engines' drivers, and the read-only check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# SQLite, compiled in (`bundled`) so Ony does not depend on the system's library, which is
+# missing or old on some Linux distributions; `column_decltype` for the types a result's columns
+# were declared with. MIT.
+rusqlite = { version = "0.44", features = ["bundled", "column_decltype"] }
+# The read-only check reads the SQL before it is run, in each engine's dialect. Apache-2.0.
+sqlparser = { version = "0.64", default-features = false, features = ["std"] }
+# The channels a session's thread answers on, which the window awaits. Already in the lock
+# through futures, which ony-app uses.
+futures-channel = "0.3"
+
+[dev-dependencies]
+futures-executor = "0.3"

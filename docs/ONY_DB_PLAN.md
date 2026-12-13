@@ -199,7 +199,7 @@ Each new attribute has its `Inherit…` partner, so a folder can set them for ev
 
 ## Phase 1, in order
 
-1. **`ony-db` with SQLite**: the trait, the threading, values, the limit, cancel, and the
+1. **`ony-db` with SQLite** (done on branch `feat/db-sqlite-core`): the trait, the threading, values, the limit, cancel, and the
    read-only check, built and tested on the engine that needs no server.
 2. **PostgreSQL** on the same trait.
 3. **SQL Server** on the same trait.
