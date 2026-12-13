@@ -2,7 +2,7 @@
 // Ony
 
 //! The interface theme, one and fixed: Tokyo Night, in its dark and its light variant, chosen
-//! by the system's appearance. Both are in `resources/theme/tokyo-night.json`, in
+//! by the system's appearance unless Settings picks one (see [`apply`]). Both are in `resources/theme/tokyo-night.json`, in
 //! gpui-component's theme format; the colours are Tokyo Night's and Tokyo Night Light's by
 //! enkia (MIT, https://github.com/enkia/tokyo-night-vscode-theme), a few of the light ones
 //! darkened so that text on every surface is readable (see the contrast test below). The
@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::theme::{ThemeConfig, ThemeSet};
-use gpui_kit::component::{ActiveTheme as _, Theme};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Window};
 
 const THEMES: &str = include_str!("../../../resources/theme/tokyo-night.json");
@@ -41,12 +41,26 @@ pub fn install(cx: &mut App) {
         t.dark_theme = dark;
         t.light_theme = light;
     });
-    Theme::sync_system_appearance(None, cx);
+    apply(None, cx);
 }
 
-/// The system switched between light and dark: the interface follows.
+/// What Settings › Appearance can choose: as the system, light, or dark.
+pub const APPEARANCES: [&str; 3] = ["system", "light", "dark"];
+
+/// Paints the variant the `appearance` setting asks for: the system's, or the one chosen.
+pub fn apply(window: Option<&mut Window>, cx: &mut App) {
+    // No preferences loaded (as in tests): the system's.
+    let chosen = cx.try_global::<crate::prefs::Prefs>().map_or_else(|| "system".to_owned(), |p| p.appearance());
+    match chosen.as_str() {
+        "light" => Theme::change(ThemeMode::Light, window, cx),
+        "dark" => Theme::change(ThemeMode::Dark, window, cx),
+        _ => Theme::sync_system_appearance(window, cx),
+    }
+}
+
+/// The system switched between light and dark: the interface follows, unless Settings chose.
 pub fn follow_system(window: &mut Window, cx: &mut App) {
-    Theme::sync_system_appearance(Some(window), cx);
+    apply(Some(window), cx);
 }
 
 /// A colour as 0xRRGGBB, without its alpha.

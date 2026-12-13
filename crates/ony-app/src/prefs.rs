@@ -146,6 +146,15 @@ impl Prefs {
 
     // MARK: settings, with mRemoteNXT's defaults
 
+    /// "system", "light" or "dark": the interface's variant, Settings › Appearance.
+    pub fn appearance(&self) -> String {
+        let a = self.string("appearance", "system");
+        if crate::theme::APPEARANCES.contains(&a.as_str()) {
+            a
+        } else {
+            "system".to_owned()
+        }
+    }
     pub fn language_choice(&self) -> String {
         self.string("languageChoice", ony_i18n::AUTO)
     }

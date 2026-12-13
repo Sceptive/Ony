@@ -13,6 +13,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::FontWeight;
 use gpui_kit::*;
 
 use crate::prefs::{ExternalTool, Prefs};
@@ -55,7 +56,10 @@ pub fn handle(cx: &App) -> Option<AnyWindowHandle> {
 #[allow(dead_code)]
 pub fn set_page(index: usize, cx: &mut App) {
     let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0) else { return };
-    let page = [Page::General, Page::Terminal, Page::Saving, Page::Tools].get(index).copied().unwrap_or(Page::General);
+    let page = [Page::General, Page::Terminal, Page::Saving, Page::Tools, Page::Advanced]
+        .get(index)
+        .copied()
+        .unwrap_or(Page::General);
     let _ = handle.update(cx, |root, _, cx| {
         if let Ok(view) = root.view().clone().downcast::<SettingsView>() {
             view.update(cx, |v, cx| {
@@ -72,6 +76,7 @@ enum Page {
     Terminal,
     Saving,
     Tools,
+    Advanced,
 }
 
 struct ToolRow {
@@ -230,10 +235,28 @@ impl SettingsView {
         ];
         let reopen_shown =
             reopen_options.iter().find(|(v, _)| *v == reopen).map(|(_, l)| l.clone()).unwrap_or_default();
+        let appearance = p.appearance();
+        let appearances: Vec<(String, String)> = crate::theme::APPEARANCES
+            .iter()
+            .map(|a| (a.to_string(), t(&format!("Ony.Settings.Appearance.{a}")).to_owned()))
+            .collect();
+        let appearance_shown =
+            appearances.iter().find(|(v, _)| *v == appearance).map(|(_, l)| l.clone()).unwrap_or_default();
         div()
             .flex()
             .flex_col()
             .gap_4()
+            .child(row(
+                t("Ony.Settings.Appearance"),
+                choice("appearance", appearance_shown, appearances, appearance, |v, _, cx| {
+                    let v = v.to_owned();
+                    Prefs::update(cx, |p| p.set("appearance", v.clone()));
+                    crate::theme::apply(None, cx);
+                    cx.refresh_windows();
+                }),
+                None,
+                cx,
+            ))
             .child(row(
                 t("Settings.LanguagePicker"),
                 choice("language", shown, languages, choice_now, |v, _, cx| {
@@ -302,6 +325,16 @@ impl SettingsView {
                 Some(t("Ony.Settings.KeepRemoteAwakeNote")),
                 cx,
             ))
+    }
+
+    /// Settings few need: for now, how Quick Connect scans a network.
+    fn render_advanced(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Settings.ScanHeading")))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(t("Ony.Settings.ScanHeadingNote")))
             .child(self.render_scan_pace(cx))
     }
 
@@ -561,12 +594,14 @@ impl Render for SettingsView {
             (Page::Terminal, t("Settings.Page.Terminal")),
             (Page::Saving, t("Settings.Page.Saving")),
             (Page::Tools, t("Settings.Tools")),
+            (Page::Advanced, t("Ony.Settings.Page.Advanced")),
         ];
         let body = match self.page {
             Page::General => self.render_general(cx),
             Page::Terminal => self.render_terminal(cx),
             Page::Saving => self.render_saving(cx),
             Page::Tools => self.render_tools(cx),
+            Page::Advanced => self.render_advanced(cx),
         };
         div()
             .size_full()
