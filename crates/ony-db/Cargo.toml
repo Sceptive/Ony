@@ -15,14 +15,19 @@ rusqlite = { version = "0.44", features = ["bundled", "column_decltype"] }
 sqlparser = { version = "0.64", default-features = false, features = ["std"] }
 # PostgreSQL: tokio-postgres, driven on a single-threaded tokio runtime that each session
 # owns on its own thread, so no tokio future reaches GPUI's executor. TLS through rustls on
-# ring, both already in the lock through the rest of Ony, with the system's trusted
-# certificates. MIT or Apache-2.0, apart from tokio-postgres-rustls (MIT).
-tokio = { version = "1", default-features = false, features = ["rt", "net", "time"] }
+# aws-lc-rs (which tiberius requires anyway), with the system's trusted certificates. MIT or
+# Apache-2.0, apart from tokio-postgres-rustls (MIT); aws-lc is ISC and Apache-2.0.
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "macros", "sync"] }
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
-tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
 futures-util = { version = "0.3", default-features = false }
+# SQL Server: tiberius, on the same kind of runtime, its TLS through rustls. MIT or Apache-2.0.
+# TDS 7.3, which every SQL Server since 2008 speaks: with tiberius's `tds80` the server refused
+# a correct password ("An error occurred while evaluating the password") on SQL Server 2022.
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls", "sql-browser-tokio"] }
+tokio-util = { version = "0.7", features = ["compat"] }
 # The channels a session's thread answers on, which the window awaits. Already in the lock
 # through futures, which ony-app uses.
 futures-channel = "0.3"

@@ -360,14 +360,12 @@ fn describe(e: &tokio_postgres::Error) -> String {
     text
 }
 
-/// rustls on ring, trusting the system's certificates, or any certificate at all when the
+/// rustls on aws-lc-rs, trusting the system's certificates, or any certificate at all when the
 /// connection says to trust the server's.
 fn rustls_config(trust_any: bool) -> Result<ClientConfig, String> {
-    // ring, as elsewhere in Ony. rustls marks its provider deprecated for having no
-    // post-quantum key exchange; aws-lc-rs has one but is a large C build on every platform,
-    // and servers that offer it still agree on X25519 with a client that does not.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // aws-lc-rs, which tiberius brings in for SQL Server anyway, and which unlike ring agrees
+    // on post-quantum key exchange (X25519MLKEM768) with a server that offers it.
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;

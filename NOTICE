@@ -47,3 +47,7 @@ of the Homebrew package it comes from; the app's Contents/Frameworks lists them.
 SQLite (https://sqlite.org), which is in the public domain, is compiled into Ony's database
 connections (crates/ony-db) through the rusqlite crate (MIT); its source comes with the crate,
 unchanged.
+
+AWS-LC (https://github.com/aws/aws-lc), licensed ISC and Apache-2.0 with parts under OpenSSL's
+and other permissive licences, is compiled into the same crate through aws-lc-rs for the TLS
+of PostgreSQL and SQL Server connections; its source comes with the crate, unchanged.

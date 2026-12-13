@@ -47,14 +47,18 @@ fn dialect(engine: Engine) -> Box<dyn Dialect> {
 
 /// Reads `sql` in `engine`'s dialect.
 pub fn verdict(engine: Engine, sql: &str) -> Verdict {
-    let statements = match Parser::parse_sql(dialect(engine).as_ref(), sql) {
-        Ok(s) => s,
-        Err(e) => return Verdict::Unreadable(e.to_string()),
-    };
-    match statements.iter().find(|s| !reads(s)) {
-        Some(s) => Verdict::Changes(s.to_string()),
-        None => Verdict::Reads,
+    // SQL Server's scripts are batches split at `GO` lines, which are not SQL themselves.
+    let batches = if engine == Engine::SqlServer { crate::sqlserver::batches(sql) } else { vec![sql] };
+    for batch in batches {
+        let statements = match Parser::parse_sql(dialect(engine).as_ref(), batch) {
+            Ok(s) => s,
+            Err(e) => return Verdict::Unreadable(e.to_string()),
+        };
+        if let Some(s) = statements.iter().find(|s| !reads(s)) {
+            return Verdict::Changes(s.to_string());
+        }
     }
+    Verdict::Reads
 }
 
 /// Whether a statement only reads.
@@ -175,6 +179,15 @@ mod tests {
         assert!(verdict(Engine::Sqlite, "PRAGMA journal_mode").only_reads());
         assert!(!verdict(Engine::Sqlite, "PRAGMA journal_mode = DELETE").only_reads());
         assert!(!verdict(Engine::Sqlite, "PRAGMA journal_mode(DELETE)").only_reads());
+    }
+
+    #[test]
+    fn sql_server_scripts_are_read_batch_by_batch() {
+        assert!(verdict(Engine::SqlServer, "SELECT 1\nGO\nSELECT 2\nGO\n").only_reads());
+        assert_eq!(
+            verdict(Engine::SqlServer, "SELECT 1\nGO\nDROP TABLE t\nGO"),
+            Verdict::Changes("DROP TABLE t".into())
+        );
     }
 
     #[test]
