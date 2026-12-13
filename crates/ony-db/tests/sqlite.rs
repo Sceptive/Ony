@@ -203,7 +203,7 @@ fn a_long_query_is_cancelled_from_another_thread() {
 
 #[test]
 fn engines_without_a_driver_yet_say_so() {
-    let target = Target { engine: Some(Engine::Postgres), host: "localhost".into(), ..Target::default() };
+    let target = Target { engine: Some(Engine::SqlServer), host: "localhost".into(), ..Target::default() };
     let err = block_on(Connection::open(target)).unwrap().err().unwrap();
-    assert!(err.contains("PostgreSQL"), "{err}");
+    assert!(err.contains("SQLServer"), "{err}");
 }

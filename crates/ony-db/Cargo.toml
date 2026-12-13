@@ -13,6 +13,16 @@ rust-version.workspace = true
 rusqlite = { version = "0.44", features = ["bundled", "column_decltype"] }
 # The read-only check reads the SQL before it is run, in each engine's dialect. Apache-2.0.
 sqlparser = { version = "0.64", default-features = false, features = ["std"] }
+# PostgreSQL: tokio-postgres, driven on a single-threaded tokio runtime that each session
+# owns on its own thread, so no tokio future reaches GPUI's executor. TLS through rustls on
+# ring, both already in the lock through the rest of Ony, with the system's trusted
+# certificates. MIT or Apache-2.0, apart from tokio-postgres-rustls (MIT).
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time"] }
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+futures-util = { version = "0.3", default-features = false }
 # The channels a session's thread answers on, which the window awaits. Already in the lock
 # through futures, which ony-app uses.
 futures-channel = "0.3"

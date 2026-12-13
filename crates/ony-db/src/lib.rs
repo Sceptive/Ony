@@ -14,6 +14,7 @@
 //! the servers only when a test names one.
 
 mod connection;
+mod postgres;
 pub mod readonly;
 mod sqlite;
 mod value;
@@ -223,6 +224,7 @@ pub enum RunError {
 pub(crate) fn open_session(target: &Target) -> Result<Box<dyn Session>, String> {
     match target.engine {
         Some(Engine::Sqlite) => Ok(Box::new(sqlite::SqliteSession::open(target)?)),
+        Some(Engine::Postgres) => Ok(Box::new(postgres::PgSession::open(target)?)),
         Some(engine) => Err(format!("{} is not supported yet", engine.protocol())),
         None => Err("not a database connection".to_owned()),
     }
