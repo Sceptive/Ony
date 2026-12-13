@@ -5308,7 +5308,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "ony-app"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "anyhow",
  "futures",
@@ -5331,7 +5331,7 @@ dependencies = [
 
 [[package]]
 name = "ony-core"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -5349,7 +5349,7 @@ dependencies = [
 
 [[package]]
 name = "ony-engines-sys"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "cc",
  "pkg-config",
@@ -5357,14 +5357,14 @@ dependencies = [
 
 [[package]]
 name = "ony-i18n"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "sys-locale",
 ]
 
 [[package]]
 name = "ony-platform"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "block2 0.6.2",
  "chrono",
@@ -5378,7 +5378,7 @@ dependencies = [
 
 [[package]]
 name = "ony-rdp"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "base64 0.22.1",
  "core-foundation 0.10.1",
@@ -5392,7 +5392,7 @@ dependencies = [
 
 [[package]]
 name = "ony-scan"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
@@ -5400,7 +5400,7 @@ dependencies = [
 
 [[package]]
 name = "ony-ssh"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.2.17",
@@ -5410,14 +5410,14 @@ dependencies = [
 
 [[package]]
 name = "ony-term"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "alacritty_terminal",
 ]
 
 [[package]]
 name = "ony-update"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "libloading",
  "objc2 0.6.5",
@@ -5426,7 +5426,7 @@ dependencies = [
 
 [[package]]
 name = "ony-web"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -5444,7 +5444,7 @@ dependencies = [
 
 [[package]]
 name = "onyprobe"
-version = "0.1.0-dev"
+version = "0.1.0-dev.2"
 dependencies = [
  "ony-core",
 ]
