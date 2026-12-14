@@ -486,20 +486,144 @@ async fn tab_twice_opens_the_switcher_which_switches_and_opens(cx: &mut TestAppC
 
     // Two slow Tabs are two Tabs.
     press(cx, "tab");
-    std::thread::sleep(crate::switcher::DOUBLE_TAB + Duration::from_millis(100));
+    std::thread::sleep(crate::switcher::QUICK_TAB + Duration::from_millis(100));
     press(cx, "tab");
     assert!(shown(cx).is_none());
 
     // The setting off: never.
-    cx.update(|cx| Prefs::update(cx, |p| p.set("doubleTabSwitcher", false)));
+    cx.update(|cx| Prefs::update(cx, |p| p.set("switcherTabs", 0u64)));
     press(cx, "tab");
     press(cx, "tab");
     assert!(shown(cx).is_none());
-    cx.update(|cx| Prefs::update(cx, |p| p.set("doubleTabSwitcher", true)));
+
+    // Set to three: two are not enough, the third opens it; a key between starts again.
+    cx.update(|cx| Prefs::update(cx, |p| p.set("switcherTabs", 3u64)));
+    press(cx, "tab");
+    press(cx, "tab");
+    assert!(shown(cx).is_none());
+    press(cx, "tab");
+    assert!(shown(cx).is_some(), "the third Tab opens it");
+    press(cx, "escape");
+    press(cx, "tab");
+    press(cx, "tab");
+    press(cx, "a");
+    press(cx, "tab");
+    assert!(shown(cx).is_none(), "a key between Tabs breaks the run");
+    cx.update(|cx| Prefs::update(cx, |p| p.remove("switcherTabs")));
 
     drop(view);
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
     cx.run_until_parked();
+}
+
+/// Ctrl-W closes the tab, wherever the keyboard is; Ctrl-R reconnects a tab whose session
+/// ended and leaves a running one's alone; both follow what Settings set them to.
+#[gpui_kit::test]
+async fn ctrl_w_closes_the_tab_and_ctrl_r_reconnects_an_ended_one(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("shortcuts.ony");
+    let db = profile().join("shortcuts.sqlite");
+    let _ = std::fs::remove_file(&db);
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = ws.update(cx, |w, cx| {
+        let c = w.doc.as_ref().unwrap().cons();
+        let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+        w.change(
+            |c| {
+                let x = c.get_mut(n).unwrap();
+                x.set_attr("Protocol", "SQLite");
+                x.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, db.to_string_lossy());
+            },
+            cx,
+        );
+        n
+    });
+    let press = |cx: &mut TestAppContext, key: &str| cx.update_window(window, |_, w, cx| w.press(key, cx)).unwrap();
+    let view = |cx: &mut TestAppContext| {
+        cx.update(|cx| match &ws.read(cx).tabs.first().map(|t| &t.body) {
+            Some(Body::Database(v)) => Some(v.clone()),
+            _ => None,
+        })
+    };
+    let open_it = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    };
+
+    // The file is not there: the tab fails, and Ctrl-R tries again once it is.
+    open_it(cx);
+    let first = view(cx).unwrap();
+    wait_until(cx, window, 10, |cx| first.read(cx).failed());
+    std::fs::write(&db, b"").unwrap();
+    press(cx, "ctrl-r");
+    let second = view(cx).unwrap();
+    assert_ne!(first.entity_id(), second.entity_id(), "Ctrl-R on an ended tab connects again");
+    wait_until(cx, window, 10, |cx| second.read(cx).ready());
+    // Running: Ctrl-R is the session's, the tab stays as it is.
+    press(cx, "ctrl-r");
+    assert_eq!(view(cx).unwrap().entity_id(), second.entity_id());
+
+    // Ctrl-W closes it, from inside the query editor.
+    cx.update_window(window, |_, window, cx| second.update(cx, |v, cx| v.select_in_query("", window, cx))).unwrap();
+    press(cx, "ctrl-w");
+    assert!(cx.update(|cx| ws.read(cx).tabs.is_empty()));
+
+    // Changed in Settings: the old one does nothing, the new one closes; none is none.
+    cx.update(|cx| Prefs::update(cx, |p| p.set("closeTabShortcut", "ctrl-shift-x")));
+    open_it(cx);
+    press(cx, "ctrl-w");
+    assert_eq!(cx.update(|cx| ws.read(cx).tabs.len()), 1);
+    press(cx, "ctrl-shift-x");
+    assert!(cx.update(|cx| ws.read(cx).tabs.is_empty()));
+    cx.update(|cx| Prefs::update(cx, |p| p.set("closeTabShortcut", "")));
+    open_it(cx);
+    press(cx, "ctrl-w");
+    press(cx, "ctrl-shift-x");
+    assert_eq!(cx.update(|cx| ws.read(cx).tabs.len()), 1);
+    cx.update(|cx| Prefs::update(cx, |p| p.remove("closeTabShortcut")));
+
+    drop(first);
+    drop(second);
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// Recording a shortcut in Settings: the keys pressed are its, even those the window binds
+/// (Cmd-W); a plain letter is not taken; Esc keeps the old one, Delete sets none.
+#[gpui_kit::test]
+fn a_shortcut_is_recorded_from_the_keys_pressed(cx: &mut TestAppContext) {
+    setup(cx);
+    let mut view = None;
+    let window: AnyWindowHandle = cx
+        .add_window(|window, cx| {
+            let v = cx.new(|cx| crate::settings::SettingsView::new(window, cx));
+            view = Some(v.clone());
+            Root::new(v, window, cx)
+        })
+        .into();
+    let view = view.unwrap();
+    let press = |cx: &mut TestAppContext, key: &str| cx.update_window(window, |_, w, cx| w.press(key, cx)).unwrap();
+    let kept = |cx: &mut TestAppContext| cx.update(|cx| crate::shortcuts::current(&crate::shortcuts::CLOSE_TAB, cx));
+    let record = |cx: &mut TestAppContext| view.update(cx, |v, _| v.start_recording("closeTabShortcut"));
+
+    assert_eq!(kept(cx), "ctrl-w");
+    record(cx);
+    press(cx, "q");
+    assert_eq!(kept(cx), "ctrl-w", "a letter alone is not a shortcut");
+    press(cx, "cmd-alt-k");
+    assert_eq!(kept(cx), "alt-cmd-k");
+    record(cx);
+    press(cx, "escape");
+    assert_eq!(kept(cx), "alt-cmd-k");
+    record(cx);
+    press(cx, "backspace");
+    assert_eq!(kept(cx), "");
+    record(cx);
+    press(cx, "f5");
+    assert_eq!(kept(cx), "f5");
+    cx.update(|cx| Prefs::update(cx, |p| p.remove("closeTabShortcut")));
+    assert_eq!(kept(cx), "ctrl-w");
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
 }
 
 /// The interface is Tokyo Night in IBM Plex Mono, whatever an older version left in the

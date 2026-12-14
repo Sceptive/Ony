@@ -193,9 +193,15 @@ impl Prefs {
     pub fn show_protocol(&self) -> bool {
         self.bool("showProtocol", false)
     }
-    /// Whether Tab twice quickly opens the connection switcher.
-    pub fn double_tab_switcher(&self) -> bool {
-        self.bool("doubleTabSwitcher", true)
+    /// How many quick Tabs open the connection switcher: 2, 3, or 0 for never. Before there
+    /// was a choice, `doubleTabSwitcher` false meant never.
+    pub fn switcher_tabs(&self) -> u32 {
+        match self.values.get("switcherTabs").and_then(Value::as_u64) {
+            Some(0) => 0,
+            Some(n) => n.clamp(2, 3) as u32,
+            None if !self.bool("doubleTabSwitcher", true) => 0,
+            None => 2,
+        }
     }
     /// Whether a database tab's query tabs are kept with its connection, in the file.
     pub fn save_db_queries(&self) -> bool {

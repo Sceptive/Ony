@@ -455,6 +455,11 @@ impl DbView {
         self.connect(window, cx);
     }
 
+    /// Whether the session could not be opened.
+    pub fn failed(&self) -> bool {
+        matches!(self.phase, Phase::Failed(_))
+    }
+
     /// Whether the form is in place of the tab's work: before signing in, and after failing.
     fn signing_in(&self) -> bool {
         self.sign_in.is_some()

@@ -188,8 +188,8 @@ pub struct Workspace {
     pub(crate) recent: Vec<u64>,
     /// The connection switcher, while it is up (see `switcher`).
     pub(crate) switcher: Option<crate::switcher::Switcher>,
-    /// When the last plain Tab was pressed, to tell a double Tab.
-    pub(crate) last_tab: Option<Instant>,
+    /// The run of quick plain Tabs so far: when the last came, and how many.
+    pub(crate) tab_run: Option<(Instant, u32)>,
 
     paths: Arc<Paths>,
     asks: mpsc::UnboundedSender<(Ask, u64)>,
@@ -291,18 +291,17 @@ impl Workspace {
             }
         }));
         subs.push(cx.observe_global::<Prefs>(|this, cx| this.refresh_tree(cx)));
-        // Tab twice quickly, in this window: the connection switcher. Seen before anything
-        // else sees the key -- a terminal, a remote desktop, a text field's own Tab -- so
-        // the second Tab is taken wherever the keyboard is.
+        // The switcher's Tabs and the shortcuts Settings can change, in this window: seen
+        // before anything else sees the key -- a terminal, a remote desktop, a text field --
+        // so they work wherever the keyboard is (see `shortcuts`).
         let me = cx.entity().downgrade();
         let this_window = window.window_handle();
         subs.push(cx.intercept_keystrokes(move |event, window, cx| {
-            let k = &event.keystroke;
-            if k.key != "tab" || k.modifiers.modified() || window.window_handle() != this_window {
+            if window.window_handle() != this_window {
                 return;
             }
             let _ = me.update(cx, |w, cx| {
-                if w.tab_pressed(Instant::now(), window, cx) {
+                if w.key_intercepted(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 }
             });
@@ -376,7 +375,7 @@ impl Workspace {
             last_in_panel: HashMap::new(),
             recent: Vec::new(),
             switcher: None,
-            last_tab: None,
+            tab_run: None,
             paths: Arc::new(Paths::detect()),
             asks,
             pending: Vec::new(),

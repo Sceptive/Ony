@@ -539,6 +539,11 @@ impl RdpView {
         self.target = target;
     }
 
+    /// Whether the session has ended (and not to be tried again by the engine).
+    pub fn ended(&self) -> bool {
+        matches!(self.state, State::Ended(_))
+    }
+
     /// Connects again in this tab.
     pub fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.session = None;

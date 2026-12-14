@@ -278,5 +278,15 @@
 "Ony.Switcher.NotOpen" = "Not open: Return connects";
 "Ony.Switcher.Nothing" = "Nothing matches.";
 "Ony.Switcher.LocalShell" = "Local shell";
-"Ony.Settings.DoubleTabSwitcher" = "Tab twice quickly opens the connection switcher";
-"Ony.Settings.DoubleTabSwitcherNote" = "Search the open tabs and the file's connections, and switch to one or open it. The first Tab still reaches the terminal or remote desktop; the second is taken, so a shell's Tab-Tab list of completions is not shown while this is on.";
+"Ony.Settings.Switcher" = "Connection switcher";
+"Ony.Settings.Switcher.Two" = "Tab twice quickly";
+"Ony.Settings.Switcher.Three" = "Tab three times quickly";
+"Ony.Settings.Switcher.Off" = "Off";
+"Ony.Settings.SwitcherNote" = "Search the open tabs and the file's connections, and switch to one or open it. The Tabs before the last still reach the terminal or remote desktop; the last is taken, so with two a shell's Tab-Tab list of completions is not shown.";
+"Ony.Settings.CloseTabShortcut" = "Close the tab";
+"Ony.Settings.CloseTabShortcutNote" = "Works in terminals and remote desktops too, where Ctrl-W would otherwise delete a word. Click to press a new shortcut; Delete sets none, Esc keeps it.";
+"Ony.Settings.ReconnectShortcut" = "Reconnect an ended tab";
+"Ony.Settings.ReconnectShortcutNote" = "Only when the tab's session has ended or could not start; while it runs, the key goes to the session (Ctrl-R is a shell's history search).";
+"Ony.Shortcut.Press" = "Press a shortcut…";
+"Ony.Shortcut.Default" = "Default";
+"Ony.Shortcut.None" = "None";

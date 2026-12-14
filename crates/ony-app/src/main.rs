@@ -17,6 +17,7 @@ mod save;
 #[cfg(feature = "screenshot")]
 mod screenshot;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod ssh_import;
 mod startup;

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! The connection switcher, as Windows' Alt-Tab: Tab twice in quick succession, anywhere in
-//! the window, puts a panel over it with the open tabs, the one used last first, and after
+//! The connection switcher, as Windows' Alt-Tab: Tab twice (or three times, as Settings
+//! say) in quick succession, anywhere in the window, puts a panel over it with the open tabs, the one used last first, and after
 //! them the file's connections that are not open. Typing narrows them by name, host,
 //! protocol and folder; Return (or a click) shows the tab, or opens the connection and
 //! shows its new tab. Arrows and Tab move between them, Esc puts the panel away.
 //!
-//! The first Tab of the two goes where it always goes -- the shell's completion, the next
-//! field -- and only the second is taken. A key held down repeats too, so holding Tab opens
-//! the panel as well. Settings turn the double Tab off.
+//! The Tabs before the last go where they always go -- the shell's completion, the next
+//! field -- and only the last is taken. A key held down repeats too, so holding Tab opens
+//! the panel as well. Settings turn it off.
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -30,8 +30,8 @@ actions!(ony_switcher, [SwitcherNext, SwitcherPrevious, SwitcherUp, SwitcherDown
 /// The key context around the panel.
 const KEY_CONTEXT: &str = "OnySwitcher";
 
-/// How soon after the first the second Tab must come.
-pub const DOUBLE_TAB: Duration = Duration::from_millis(400);
+/// How soon after the one before each Tab of a run must come.
+pub const QUICK_TAB: Duration = Duration::from_millis(400);
 
 /// Cards in a row.
 const COLUMNS: usize = 3;
@@ -134,26 +134,31 @@ fn moved(selected: usize, by: isize, count: usize) -> usize {
 }
 
 impl Workspace {
-    /// A plain Tab anywhere in the window: the second of two quick ones opens the panel and
-    /// is taken (true); any other is left to go where it goes.
+    /// A plain Tab anywhere in the window: the last of a quick run of two (or three, as
+    /// Settings say) opens the panel and is taken (true); any other is left to go where it
+    /// goes.
     pub(crate) fn tab_pressed(&mut self, now: Instant, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.switcher.is_some() || !Prefs::global(cx).double_tab_switcher() {
+        let needed = Prefs::global(cx).switcher_tabs();
+        if self.switcher.is_some() || needed == 0 {
+            self.tab_run = None;
             return false;
         }
         // A dialog has the window: its Tab moves between its own buttons.
         if gpui_kit::component::WindowExt::has_active_dialog(window, cx) {
-            self.last_tab = None;
+            self.tab_run = None;
             return false;
         }
-        match self.last_tab.take() {
-            Some(first) if now.duration_since(first) <= DOUBLE_TAB => {
-                self.open_switcher(window, cx);
-                true
-            }
-            _ => {
-                self.last_tab = Some(now);
-                false
-            }
+        let count = match self.tab_run {
+            Some((last, n)) if now.duration_since(last) <= QUICK_TAB => n + 1,
+            _ => 1,
+        };
+        if count >= needed {
+            self.tab_run = None;
+            self.open_switcher(window, cx);
+            true
+        } else {
+            self.tab_run = Some((now, count));
+            false
         }
     }
 

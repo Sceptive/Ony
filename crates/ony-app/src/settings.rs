@@ -89,6 +89,8 @@ pub struct SettingsView {
     page: Page,
     scrollback: Entity<InputState>,
     tools: Vec<ToolRow>,
+    /// The shortcut waiting for its new keys, by preference.
+    recording: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -174,7 +176,7 @@ fn choice(
 }
 
 impl SettingsView {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> SettingsView {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> SettingsView {
         let mut subs = Vec::new();
         let scrollback = cx.new(|cx| InputState::new(window, cx));
         let lines = Prefs::global(cx).scrollback_lines().to_string();
@@ -187,11 +189,91 @@ impl SettingsView {
             }
         }));
         subs.push(cx.observe_global::<Prefs>(|_, cx| cx.notify()));
-        let mut view = SettingsView { page: Page::General, scrollback, tools: Vec::new(), _subs: subs };
+        // While a shortcut is being recorded, the keys pressed are its, before anything
+        // else in the window takes them (Cmd-W would close it).
+        let me = cx.entity().downgrade();
+        let this_window = window.window_handle();
+        subs.push(cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != this_window {
+                return;
+            }
+            let _ = me.update(cx, |v, cx| {
+                if v.record(&event.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        }));
+        let mut view =
+            SettingsView { page: Page::General, scrollback, tools: Vec::new(), recording: None, _subs: subs };
         for tool in Prefs::global(cx).external_tools() {
             view.add_row(tool, window, cx);
         }
         view
+    }
+
+    /// For tests: records the shortcut kept in `pref`, as clicking its button does.
+    #[cfg(test)]
+    pub(crate) fn start_recording(&mut self, pref: &'static str) {
+        self.recording = Some(pref);
+    }
+
+    /// A key pressed while a shortcut is recorded: Esc gives up, Delete (Backspace) sets
+    /// none, a key with Control, Option, Command or Fn (or a function key) is the new one;
+    /// other keys are ignored. True when the key was taken.
+    fn record(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(pref) = self.recording else { return false };
+        if k.is_modifier_key() {
+            return false;
+        }
+        let plain = !k.modifiers.modified();
+        if plain && k.key == "escape" {
+            self.recording = None;
+        } else if plain && (k.key == "backspace" || k.key == "delete") {
+            self.recording = None;
+            Prefs::update(cx, |p| p.set(pref, ""));
+        } else if crate::shortcuts::usable(k) {
+            self.recording = None;
+            let text = crate::shortcuts::text(k);
+            Prefs::update(cx, |p| p.set(pref, text));
+        }
+        cx.notify();
+        true
+    }
+
+    /// A shortcut's row: what it is now (a click records a new one) and Default.
+    fn shortcut_row(
+        &self,
+        label: &str,
+        shortcut: &'static crate::shortcuts::Shortcut,
+        note: &str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let recording = self.recording == Some(shortcut.pref);
+        let now = crate::shortcuts::current(shortcut, cx);
+        let shown = if recording { t("Ony.Shortcut.Press").to_owned() } else { crate::shortcuts::display(&now) };
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(Button::new(shortcut.pref).outline().small().when(recording, |b| b.primary()).label(shown).on_click(
+                cx.listener(move |v, _, _, cx| {
+                    v.recording = if v.recording == Some(shortcut.pref) { None } else { Some(shortcut.pref) };
+                    cx.notify();
+                }),
+            ))
+            .when(now != shortcut.default, |d| {
+                d.child(
+                    Button::new(SharedString::from(format!("{}-default", shortcut.pref)))
+                        .ghost()
+                        .small()
+                        .label(t("Ony.Shortcut.Default"))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.recording = None;
+                            Prefs::update(cx, |p| p.remove(shortcut.pref));
+                        })),
+                )
+            });
+        row(label.to_owned(), control, Some(note), cx)
     }
 
     fn add_row(&mut self, tool: ExternalTool, window: &mut Window, cx: &mut Context<Self>) {
@@ -235,6 +317,17 @@ impl SettingsView {
         ];
         let reopen_shown =
             reopen_options.iter().find(|(v, _)| *v == reopen).map(|(_, l)| l.clone()).unwrap_or_default();
+        let switcher_now = p.switcher_tabs().to_string();
+        let switcher_options: Vec<(String, String)> = [
+            ("2", "Ony.Settings.Switcher.Two"),
+            ("3", "Ony.Settings.Switcher.Three"),
+            ("0", "Ony.Settings.Switcher.Off"),
+        ]
+        .iter()
+        .map(|(v, k)| (v.to_string(), t(k).to_owned()))
+        .collect();
+        let switcher_shown =
+            switcher_options.iter().find(|(v, _)| *v == switcher_now).map(|(_, l)| l.clone()).unwrap_or_default();
         let appearance = p.appearance();
         let appearances: Vec<(String, String)> = crate::theme::APPEARANCES
             .iter()
@@ -326,9 +419,24 @@ impl SettingsView {
                 cx,
             ))
             .child(row(
-                "",
-                toggle("double-tab", t("Ony.Settings.DoubleTabSwitcher"), "doubleTabSwitcher", true, cx),
-                Some(t("Ony.Settings.DoubleTabSwitcherNote")),
+                t("Ony.Settings.Switcher"),
+                choice("switcher-tabs", switcher_shown, switcher_options, switcher_now, |v, _, cx| {
+                    let n: u64 = v.parse().unwrap_or(2);
+                    Prefs::update(cx, |p| p.set("switcherTabs", n));
+                }),
+                Some(t("Ony.Settings.SwitcherNote")),
+                cx,
+            ))
+            .child(self.shortcut_row(
+                t("Ony.Settings.CloseTabShortcut"),
+                &crate::shortcuts::CLOSE_TAB,
+                t("Ony.Settings.CloseTabShortcutNote"),
+                cx,
+            ))
+            .child(self.shortcut_row(
+                t("Ony.Settings.ReconnectShortcut"),
+                &crate::shortcuts::RECONNECT,
+                t("Ony.Settings.ReconnectShortcutNote"),
                 cx,
             ))
             .child(row(
