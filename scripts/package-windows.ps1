@@ -2,7 +2,7 @@
 #
 # Packages the build in dist\<target>\ as an MSI, on Windows, for that machine's architecture.
 # Builds first when dist\ has no release build of the code as it is now (scripts/ensure-build.sh).
-# Needs cargo-wix (cargo install cargo-wix) and the WiX Toolset 3 on PATH.
+# Needs cargo-wix (cargo install cargo-wix) and the WiX Toolset 3 (found through WIX or PATH).
 #
 #   powershell -File scripts\package-windows.ps1
 #
@@ -23,22 +23,20 @@ $target = (rustc -vV | Select-String '^host: ').ToString().Substring(6).Trim()
 $dist = "dist\$target"
 # Never a package of older code: scripts/ensure-build.sh builds first unless dist\ holds a
 # release build of the source as it is now. It is a bash script, like build.sh, so it runs in
-# Git for Windows' bash (or MSYS2's) -- not WSL's, which System32\bash.exe would start.
-$bash = $env:ONY_BASH
-if (-not $bash) {
-    $onPath = Get-Command bash -ErrorAction SilentlyContinue |
-        Where-Object { $_.Source -notlike "$env:SystemRoot\*" } | Select-Object -First 1
-    if ($onPath) { $bash = $onPath.Source }
-}
-if (-not $bash) {
-    $git = Get-Command git -ErrorAction SilentlyContinue
-    if ($git) {
-        # Git\cmd\git.exe -> Git\bin\bash.exe
-        $candidate = Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe'
-        if (Test-Path $candidate) { $bash = $candidate }
+# Git for Windows' bash (or MSYS2's), never WSL's (scripts\windows-bash.ps1).
+. "$PSScriptRoot\windows-bash.ps1"
+$bash = Find-OnyBash
+# The WiX installer sets WIX for new sessions only, and puts nothing on PATH: a shell opened
+# before it was installed, or any shell at all, may not find candle and light.
+if (-not (Get-Command candle -ErrorAction SilentlyContinue)) {
+    $wix = $env:WIX
+    if (-not $wix) { $wix = [Environment]::GetEnvironmentVariable('WIX', 'Machine') }
+    if (-not $wix) { $wix = [Environment]::GetEnvironmentVariable('WIX', 'User') }
+    if ($wix -and (Test-Path -LiteralPath (Join-Path $wix 'bin\candle.exe'))) {
+        $env:WIX = $wix
+        $env:Path = (Join-Path $wix 'bin') + ";$env:Path"
     }
 }
-if (-not $bash) { throw "bash not found: install Git for Windows, or set ONY_BASH to its bash.exe" }
 & $bash scripts/ensure-build.sh
 if ($LASTEXITCODE -ne 0) { throw 'scripts/ensure-build.sh failed' }
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
