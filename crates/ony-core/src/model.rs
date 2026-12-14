@@ -95,6 +95,11 @@ pub const INHERIT_DB_TRUST_CERT_ATTRIBUTE: &str = "InheritOnyDbTrustCert";
 /// "true": the connection only reads.
 pub const DB_READ_ONLY_ATTRIBUTE: &str = "OnyDbReadOnly";
 pub const INHERIT_DB_READ_ONLY_ATTRIBUTE: &str = "InheritOnyDbReadOnly";
+/// The query tabs of a database connection's tab, as it was left: JSON that Ony's database
+/// tab writes and reads back (`{"active":0,"tabs":[{"name":"…","sql":"…","file":"…"}]}`).
+/// Not inherited: queries belong to one connection. Like the other `Ony*` attributes, kept by
+/// mRemoteNXT and dropped when mRemoteNG on Windows saves the file.
+pub const DB_QUERIES_ATTRIBUTE: &str = "OnyDbQueries";
 
 /// `#RRGGBB`, upper case, from a colour written by hand or by another tool: `#rgb`,
 /// `rrggbb` and lower case are accepted. Anything else is not a colour.
@@ -480,6 +485,11 @@ impl ConfCons {
 
     pub fn db_read_only(&self, n: NodeId) -> bool {
         self.resolved(n, DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_READ_ONLY_ATTRIBUTE) == Some("true")
+    }
+
+    /// What [`DB_QUERIES_ATTRIBUTE`] holds for this connection itself, or "".
+    pub fn db_queries(&self, n: NodeId) -> &str {
+        self.get(n).and_then(|x| x.attr(DB_QUERIES_ATTRIBUTE)).unwrap_or("")
     }
 
     pub fn rdp_authentication_level(&self, n: NodeId) -> &str {

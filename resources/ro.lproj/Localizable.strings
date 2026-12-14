@@ -20,7 +20,7 @@
 
 /* Meniuri */
 "Menu.NewFile" = "Configuratie noua...";
-"Menu.OpenFile" = "Deschide confCons.xml...";
+"Menu.OpenFile" = "Deschide configurația...";
 "Menu.CloseFile" = "Inchide configuratia";
 "Menu.NewWindow" = "Fereastra noua";
 "Menu.CloseTab" = "Inchide tab-ul";

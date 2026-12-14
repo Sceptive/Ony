@@ -26,7 +26,7 @@
 "Menu.ReportIssue" = "Sorun Bildir...";
 "Menu.EmailAuthor" = "Geliştiriciye E-posta Gönder";
 "Menu.NewFile" = "Yeni yapılandırma...";
-"Menu.OpenFile" = "confCons.xml Aç...";
+"Menu.OpenFile" = "Yapılandırmayı Aç...";
 "Menu.CloseFile" = "Yapılandırmayı kapat";
 "Menu.NewWindow" = "Yeni pencere";
 "Menu.CloseTab" = "Sekmeyi kapat";

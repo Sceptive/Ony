@@ -26,7 +26,7 @@
 "Menu.ReportIssue" = "Reportar um problema...";
 "Menu.EmailAuthor" = "Enviar email ao Autor";
 "Menu.NewFile" = "Nova Configuração...";
-"Menu.OpenFile" = "Abrir confCons.xml...";
+"Menu.OpenFile" = "Abrir configuração...";
 "Menu.CloseFile" = "Fechar configuração";
 "Menu.NewWindow" = "Nova Janela";
 "Menu.CloseTab" = "Fechar aba";

@@ -19,6 +19,7 @@ gpui_kit::assets::icon_assets!(
     [
         Link,
         Save,
+        SavePlus,
         FolderPlus,
         ClipboardPaste,
         ChevronsDownUp,

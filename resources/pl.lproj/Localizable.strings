@@ -26,7 +26,7 @@
 "Menu.ReportIssue" = "Zgłoś problem...";
 "Menu.EmailAuthor" = "Napisz do autora";
 "Menu.NewFile" = "Nowa konfiguracja...";
-"Menu.OpenFile" = "Otwórz confCons.xml...";
+"Menu.OpenFile" = "Otwórz konfigurację...";
 "Menu.CloseFile" = "Zamknij konfigurację";
 "Menu.NewWindow" = "Nowe okno";
 "Menu.CloseTab" = "Zamknij kartę";

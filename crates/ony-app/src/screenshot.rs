@@ -4,7 +4,6 @@
 //! The `screenshot` feature: renders the window to a PNG and quits.
 //! - ONY_SCREENSHOT_OPEN: the names of connections to open first, separated by commas
 //!   ("Shell" for a local shell).
-//! - ONY_SCREENSHOT_SEARCH: typed into the sidebar's search field.
 //! - ONY_SCREENSHOT_SELECT: names of rows to select together, separated by commas, as
 //!   Cmd-clicks would (folders open so the rows show).
 //! - ONY_SCREENSHOT_LANGUAGE: the interface language (a code such as "ro").
@@ -50,7 +49,6 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
     let save = std::env::var_os("ONY_SCREENSHOT_SAVE").is_some();
     let quick = std::env::var("ONY_SCREENSHOT_QUICK").ok();
     let page = std::env::var("ONY_SCREENSHOT_PAGE").ok().and_then(|p| p.parse::<usize>().ok());
-    let search = std::env::var("ONY_SCREENSHOT_SEARCH").ok();
     let select = std::env::var("ONY_SCREENSHOT_SELECT").ok();
     let dialog = std::env::var("ONY_SCREENSHOT_DIALOG").ok();
     let appearance = std::env::var("ONY_SCREENSHOT_APPEARANCE").ok();
@@ -119,9 +117,6 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                     w.marked = nodes;
                     cx.notify();
                 });
-            }
-            if let Some(text) = search {
-                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.set_search(&text, window, cx)))?;
             }
             if let Some(text) = quick {
                 window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.quick_connect_text(&text, window, cx)))?;

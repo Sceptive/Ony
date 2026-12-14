@@ -171,8 +171,6 @@ pub struct Workspace {
     /// the file.
     pub(crate) expanded: HashSet<String>,
     pub(crate) tree: Entity<TreeState>,
-    pub(crate) search: Entity<InputState>,
-    pub(crate) query: String,
     /// The rows selected together (Cmd- and Shift-clicks), in the order they were picked.
     pub(crate) marked: Vec<NodeId>,
     pub(crate) anchor: Option<NodeId>,
@@ -286,14 +284,6 @@ impl Workspace {
                 this.quick_connect_now(window, cx);
             }
         }));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search.Placeholder")));
-        subs.push(cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
-            if let InputEvent::Change = event {
-                this.query = state.read(cx).value().trim().to_owned();
-                this.refresh_tree(cx);
-                cx.notify();
-            }
-        }));
         subs.push(cx.observe_global::<Prefs>(|this, cx| this.refresh_tree(cx)));
         // The window's place on the screen, for the next one Ony opens.
         subs.push(cx.observe_window_bounds(window, |this, window, cx| {
@@ -311,6 +301,9 @@ impl Workspace {
             cx.background_executor().timer(Duration::from_secs(30)).await;
             let alive = this.update(cx, |w, cx| {
                 let minutes = Prefs::global(cx).autosave_minutes();
+                if minutes > 0 && w.last_save.elapsed() >= Duration::from_secs(minutes * 60) {
+                    w.keep_all_queries(cx);
+                }
                 if minutes > 0 && w.dirty && w.last_save.elapsed() >= Duration::from_secs(minutes * 60) {
                     w.save_now(cx);
                 }
@@ -350,8 +343,6 @@ impl Workspace {
             order: Vec::new(),
             expanded,
             tree,
-            search,
-            query: String::new(),
             marked: Vec::new(),
             anchor: None,
             sidebar_focus: cx.focus_handle(),
@@ -655,6 +646,7 @@ impl Workspace {
     /// Backs the file up and writes it, as mRemoteNXT's Save does. Returns whether the file
     /// is saved (or had nothing to save).
     pub fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        self.keep_all_queries(cx);
         let (Some(doc), Some(path)) = (&self.doc, &self.path) else { return true };
         if !self.dirty {
             return true;
@@ -782,6 +774,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         self.persist_sessions(cx);
+        self.keep_all_queries(cx);
         let sessions = self.session_count();
         if sessions == 0 && !self.dirty {
             app::window_closed(handle, cx);
@@ -867,15 +860,6 @@ impl Workspace {
             self.select(n, cx);
             self.open_editor(n, false, window, cx);
         }
-    }
-
-    /// For the screenshot tool and tests: types into the sidebar's search field.
-    #[allow(dead_code)]
-    pub fn set_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
-        self.query = text.trim().to_owned();
-        self.refresh_tree(cx);
-        cx.notify();
     }
 
     /// For the screenshot tool and tests: Generate key… in the open editor.
@@ -999,7 +983,8 @@ impl Workspace {
         }
         if !sftp && ony_db::Engine::from_protocol(c.protocol_type(node)).is_some() {
             let target = crate::db_view::target(doc, node);
-            let view = cx.new(|cx| crate::db_view::DbView::new(target, window, cx));
+            let saved = self.saved_queries(source, cx);
+            let view = cx.new(|cx| crate::db_view::DbView::new(target, &saved, window, cx));
             return Some((name, panel, Body::Database(view), None));
         }
         if !sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Http {
@@ -1084,6 +1069,7 @@ impl Workspace {
         if t._started.as_ref().and_then(|s| s.tunnel.as_ref()).map(|t| t.port()) != Some(port) {
             return;
         }
+        let saved = self.saved_queries(t.source, cx);
         let body = match result {
             Err(e) => Body::Message(tf("Ony.Tunnel.Failed", &[&e])),
             Ok(()) => match pending {
@@ -1094,7 +1080,7 @@ impl Workspace {
                 }
                 Tunnelled::Database(mut target) => {
                     target.local_port = Some(port);
-                    Body::Database(cx.new(|cx| crate::db_view::DbView::new(target, window, cx)))
+                    Body::Database(cx.new(|cx| crate::db_view::DbView::new(target, &saved, window, cx)))
                 }
             },
         };
@@ -1136,13 +1122,15 @@ impl Workspace {
             self._subscriptions.push(cx.subscribe_in(
                 &view,
                 window,
-                move |w, _, event: &crate::db_view::DbEvent, window, cx| {
-                    let crate::db_view::DbEvent::Close = event;
-                    w.close_id(id, cx);
-                    if let Some(next) = w.active {
-                        w.activate(next, window, cx);
+                move |w, _, event: &crate::db_view::DbEvent, window, cx| match event {
+                    crate::db_view::DbEvent::Queries => w.keep_queries(id, cx),
+                    crate::db_view::DbEvent::Close => {
+                        w.close_id(id, cx);
+                        if let Some(next) = w.active {
+                            w.activate(next, window, cx);
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
                 },
             ));
             return;
@@ -1700,6 +1688,51 @@ impl Workspace {
         }
     }
 
+    /// The query tabs a database connection kept, for its new tab: none when the setting is
+    /// off or the connection is not in the file.
+    fn saved_queries(&self, source: Source, cx: &App) -> String {
+        match (source, &self.doc) {
+            (Source::File(n), Some(doc)) if Prefs::global(cx).save_db_queries() => doc.cons().db_queries(n).to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// Writes a database tab's query tabs into its connection, when they changed: the file
+    /// then has unsaved changes, saved as any other. Not for Quick Connect's connections,
+    /// a file that cannot be changed, or with the setting off.
+    pub(crate) fn keep_queries(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !Prefs::global(cx).save_db_queries() {
+            return;
+        }
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
+        let (Source::File(n), Body::Database(view)) = (tab.source, &tab.body) else { return };
+        let json = view.read(cx).saved_queries(cx);
+        let Some(doc) = &self.doc else { return };
+        if doc.read_only().is_some() || doc.cons().get(n).is_none() || doc.cons().db_queries(n) == json {
+            return;
+        }
+        self.change(
+            |c| {
+                if let Some(node) = c.get_mut(n) {
+                    if json.is_empty() {
+                        node.attributes.remove(ony_core::model::DB_QUERIES_ATTRIBUTE);
+                    } else {
+                        node.set_attr(ony_core::model::DB_QUERIES_ATTRIBUTE, json);
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Every database tab's queries, before the file is saved or the window closes.
+    fn keep_all_queries(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self.tabs.iter().filter(|t| matches!(t.body, Body::Database(_))).map(|t| t.id).collect();
+        for id in ids {
+            self.keep_queries(id, cx);
+        }
+    }
+
     /// After an edit to the file: each tab of it takes its connection's name and panel, an
     /// RDP tab its settings for its own Reconnect, and a tab whose connection now differs
     /// from what it started with says so and offers to connect again.
@@ -1767,6 +1800,8 @@ impl Workspace {
     }
 
     pub(crate) fn close_id(&mut self, id: u64, cx: &mut Context<Self>) {
+        // What was typed in the last moment, before the tab and its text go.
+        self.keep_queries(id, cx);
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
         // Questions from a closed tab's ssh are refused (dropping them does that).
@@ -2690,9 +2725,6 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|w, _: &ChangeMasterPassword, window, cx| w.ask_change_password(window, cx)))
             .on_action(cx.listener(|w, _: &ImportSshConfig, window, cx| w.ask_import_ssh_config(window, cx)))
-            .on_action(cx.listener(|w, _: &Find, window, cx| {
-                w.search.update(cx, |s, cx| s.focus(window, cx));
-            }))
             .size_full()
             .flex()
             .flex_col()
@@ -2746,7 +2778,7 @@ pub(crate) fn settings_fingerprint(doc: &Document, node: NodeId) -> u64 {
     use std::hash::{Hash, Hasher};
     // What an open tab takes without connecting again: the cosmetic attributes, and
     // "keep the desktop awake", which `RdpView::set_target` applies to the session as it is.
-    const IGNORED: [&str; 10] = [
+    const IGNORED: [&str; 11] = [
         "Name",
         "Descr",
         "Icon",
@@ -2757,6 +2789,8 @@ pub(crate) fn settings_fingerprint(doc: &Document, node: NodeId) -> u64 {
         "Expanded",
         ony_core::model::KEEP_AWAKE_ATTRIBUTE,
         ony_core::model::INHERIT_KEEP_AWAKE_ATTRIBUTE,
+        // Written by the database tab itself, as its queries are typed.
+        ony_core::model::DB_QUERIES_ATTRIBUTE,
     ];
     let c = doc.cons();
     let mut nodes = Vec::new();

@@ -14,7 +14,13 @@
 //!
 //! A read-only connection asks before running SQL that is not plainly a query (see
 //! `ony_db::readonly`); where the engine can, the session itself refuses changes as well.
+//!
+//! The query panel has tabs of its own, each with its text and, once opened from or saved
+//! to one, its `.sql` file. Run sends the selected text when there is a selection, else the
+//! whole tab. The tabs are kept with the connection (`OnyDbQueries`, see [`Saved`]) and come
+//! back when it is opened again; the workspace writes them, on `DbEvent::Queries`.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -22,12 +28,14 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::table::{Column as GridColumn, DataTable, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ony_db::readonly::{verdict, Verdict};
 use ony_db::{Column, Connection, Engine, Event, Object, ObjectKind, Run, Target, Value, DEFAULT_LIMIT};
+use serde::{Deserialize, Serialize};
 
 use crate::assets::Lucide;
 use crate::dialogs::{self, Choice, Style};
@@ -104,6 +112,63 @@ struct SignIn {
     trust: bool,
     _subscriptions: Vec<Subscription>,
 }
+
+/// A tab of the query panel.
+struct Query {
+    name: String,
+    /// The `.sql` file it was opened from or last saved to.
+    file: Option<PathBuf>,
+    /// The text as last read from or written to `file`, to tell whether closing loses work.
+    in_file: Option<String>,
+    editor: Entity<EditorState>,
+    _changed: Subscription,
+}
+
+/// A database tab's query tabs as the connection keeps them (`OnyDbQueries`): JSON, so a
+/// later Ony can add to it and an older one still reads what it knows.
+#[derive(Serialize, Deserialize, Default, PartialEq, Debug)]
+pub struct Saved {
+    #[serde(default)]
+    pub active: usize,
+    #[serde(default)]
+    pub tabs: Vec<SavedQuery>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+pub struct SavedQuery {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub sql: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+impl Saved {
+    /// What the connection holds; anything unreadable is no queries, not an error: the tab
+    /// opens with an empty query as it did before there was anything to keep.
+    pub fn read(json: &str) -> Saved {
+        serde_json::from_str(json).unwrap_or_default()
+    }
+
+    /// How it is written. "" for nothing worth keeping, one empty query with no file, so
+    /// opening a connection and closing it again leaves the file as it was.
+    pub fn write(&self) -> String {
+        let nothing = match &self.tabs[..] {
+            [] => true,
+            [only] => only.sql.trim().is_empty() && only.file.is_none(),
+            _ => false,
+        };
+        if nothing {
+            String::new()
+        } else {
+            serde_json::to_string(self).unwrap_or_default()
+        }
+    }
+}
+
+/// How long after the last keystroke the queries are handed to the workspace to keep.
+const QUERIES_SETTLE: Duration = Duration::from_millis(500);
 
 /// One result of a run.
 struct ResultSet {
@@ -217,6 +282,8 @@ impl TableDelegate for Grid {
 pub enum DbEvent {
     /// Esc on the sign-in form: the tab is not wanted after all.
     Close,
+    /// The query tabs changed: [`DbView::saved_queries`] has what to keep.
+    Queries,
 }
 
 impl EventEmitter<DbEvent> for DbView {}
@@ -235,7 +302,11 @@ pub struct DbView {
     databases: Load<Vec<Database>>,
     /// The database a run goes to, and the list marks.
     current: String,
-    editor: Entity<EditorState>,
+    /// The query tabs, never empty, and the one shown.
+    queries: Vec<Query>,
+    active: usize,
+    /// Counts edits, so only the last of a burst hands the queries over.
+    edits: u64,
     grid: Entity<TableState<Grid>>,
     results: Vec<ResultSet>,
     shown: Shown,
@@ -246,15 +317,13 @@ pub struct DbView {
 }
 
 impl DbView {
-    pub fn new(target: Target, window: &mut Window, cx: &mut Context<Self>) -> DbView {
+    /// `saved`: the connection's `OnyDbQueries`, or "" for one empty query.
+    pub fn new(target: Target, saved: &str, window: &mut Window, cx: &mut Context<Self>) -> DbView {
         let engine = target.engine.unwrap_or(Engine::Sqlite);
         let place = place(&target);
         let read_only = target.read_only;
         // The connection's own database first; SQLite's field is the file, its database `main`.
         let current = start_in(&target);
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx).language("sql").line_number(true).placeholder(t("Ony.Db.QueryPlaceholder"))
-        });
         let grid = cx.new(|cx| {
             TableState::new(
                 Grid { columns: Vec::new(), rows: Vec::new(), widths: Vec::new(), numeric: Vec::new() },
@@ -299,7 +368,9 @@ impl DbView {
             phase: Phase::Connecting,
             databases: Load::No,
             current,
-            editor,
+            queries: Vec::new(),
+            active: 0,
+            edits: 0,
             grid,
             results: Vec::new(),
             shown: Shown::Messages,
@@ -308,6 +379,15 @@ impl DbView {
             focus: cx.focus_handle(),
             _tasks: Vec::new(),
         };
+        let saved = Saved::read(saved);
+        for q in &saved.tabs {
+            let file = q.file.as_ref().map(PathBuf::from);
+            view.push_query(Some(q.name.clone()), &q.sql, file, window, cx);
+        }
+        if view.queries.is_empty() {
+            view.push_query(None, "", None, window, cx);
+        }
+        view.active = saved.active.min(view.queries.len() - 1);
         if ask_first {
             view.phase = Phase::SignIn;
         } else {
@@ -330,7 +410,7 @@ impl DbView {
                         v.conn = Some(conn);
                         v.phase = Phase::Up;
                         v.load_databases(cx);
-                        let focus = v.editor.read(cx).focus_handle(cx);
+                        let focus = v.editor().read(cx).focus_handle(cx);
                         window.focus(&focus, cx);
                     }
                     Err(e) => {
@@ -376,7 +456,7 @@ impl DbView {
                 let field = if form.user.read(cx).value().is_empty() { &form.user } else { &form.password };
                 field.read(cx).focus_handle(cx)
             }
-            _ => self.editor.read(cx).focus_handle(cx),
+            _ => self.editor().read(cx).focus_handle(cx),
         }
     }
 
@@ -390,9 +470,275 @@ impl DbView {
         }
     }
 
-    /// Puts SQL in the query panel, as typing it would.
+    /// Puts SQL in the query tab shown, as typing it would.
     pub fn set_query(&mut self, sql: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |e, cx| e.set_value(sql.to_owned(), window, cx));
+        self.editor().clone().update(cx, |e, cx| e.set_value(sql.to_owned(), window, cx));
+    }
+
+    /// Selects `part` of the query tab shown, as dragging over it would.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn select_in_query(&mut self, part: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor().clone();
+        let Some(at) = editor.read(cx).value().find(part) else { return };
+        editor.update(cx, |e, cx| e.set_selected_range(at..at + part.len(), cx));
+        let focus = editor.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    /// Run, as its button does.
+    #[cfg(test)]
+    pub fn run_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run(window, cx);
+    }
+
+    /// The results of the last run: each result's rows, as text.
+    #[cfg(test)]
+    pub fn result_rows(&self) -> Vec<Vec<Vec<String>>> {
+        self.results
+            .iter()
+            .map(|r| r.rows.iter().map(|row| row.iter().map(|v| v.display().into_owned()).collect()).collect())
+            .collect()
+    }
+
+    /// Whether the session is open and its list in, so a run would start.
+    #[cfg(test)]
+    pub fn ready(&self) -> bool {
+        self.conn.is_some() && matches!(self.databases, Load::Done(_))
+    }
+
+    /// Whether a run is going.
+    #[cfg(test)]
+    pub fn running(&self) -> bool {
+        matches!(self.status, Status::Running { .. })
+    }
+
+    /// The query tabs' names, and the one shown.
+    #[cfg(test)]
+    pub fn query_names(&self) -> (Vec<String>, usize) {
+        (self.queries.iter().map(|q| q.name.clone()).collect(), self.active)
+    }
+
+    // MARK: the query tabs
+
+    fn editor(&self) -> &Entity<EditorState> {
+        &self.queries[self.active].editor
+    }
+
+    /// "Query n", with the lowest n no tab has.
+    fn next_name(&self) -> String {
+        (1..)
+            .map(|n| tf("Ony.Db.QueryTab", &[&n.to_string()]))
+            .find(|name| self.queries.iter().all(|q| &q.name != name))
+            .expect("a free number")
+    }
+
+    /// Adds a query tab at the end, without showing it. Its index.
+    fn push_query(
+        &mut self,
+        name: Option<String>,
+        sql: &str,
+        file: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let editor = cx.new(|cx| {
+            let e = EditorState::new(window, cx)
+                .language("sql")
+                .line_number(true)
+                .placeholder(t("Ony.Db.QueryPlaceholder"));
+            e.default_value(sql.to_owned())
+        });
+        let changed = cx.subscribe_in(&editor, window, |v, _, e: &InputEvent, _, cx| {
+            if let InputEvent::Change = e {
+                v.edited(cx);
+            }
+        });
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| self.next_name());
+        // A file's text is what the connection kept; whether it still matches the file is
+        // only known by reading it, which closing a tab does not wait for.
+        let in_file = file.as_ref().map(|_| sql.to_owned());
+        self.queries.push(Query { name, file, in_file, editor, _changed: changed });
+        self.queries.len() - 1
+    }
+
+    /// After typing: the queries are handed over once it stops for a moment.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.edits += 1;
+        let at = self.edits;
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(QUERIES_SETTLE).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.edits == at {
+                    cx.emit(DbEvent::Queries);
+                }
+            });
+        });
+        self._tasks.retain(|t| !t.is_ready());
+        self._tasks.push(task);
+    }
+
+    /// The query tabs as the connection keeps them; see [`Saved::write`].
+    pub fn saved_queries(&self, cx: &App) -> String {
+        Saved {
+            active: self.active,
+            tabs: self
+                .queries
+                .iter()
+                .map(|q| SavedQuery {
+                    name: q.name.clone(),
+                    sql: q.editor.read(cx).value().to_string(),
+                    file: q.file.as_ref().map(|f| f.to_string_lossy().into_owned()),
+                })
+                .collect(),
+        }
+        .write()
+    }
+
+    fn show_query(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.queries.len() {
+            return;
+        }
+        self.active = i;
+        let focus = self.editor().read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.emit(DbEvent::Queries);
+        cx.notify();
+    }
+
+    /// A new, empty query tab, shown.
+    pub fn new_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let i = self.push_query(None, "", None, window, cx);
+        self.show_query(i, window, cx);
+    }
+
+    /// Closes a query tab, asking first when that loses text kept nowhere else: typed and
+    /// never saved to a file, or changed since.
+    pub fn close_query(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(q) = self.queries.get(i) else { return };
+        let text = q.editor.read(cx).value().to_string();
+        if text.trim().is_empty() || q.in_file.as_deref() == Some(text.as_str()) {
+            return self.drop_query(i, window, cx);
+        }
+        let this = cx.entity().downgrade();
+        dialogs::ask(
+            window,
+            cx,
+            tf("Ony.Db.CloseQueryTitle", &[&q.name]),
+            t("Ony.Db.CloseQueryBody").to_owned(),
+            vec![
+                Choice::cancel(t("Delete.Cancel")),
+                Choice::new(t("Ony.Db.CloseQuery"), Style::Danger, move |window, cx| {
+                    let _ = this.update(cx, |v, cx| v.drop_query(i, window, cx));
+                }),
+            ],
+        );
+    }
+
+    fn drop_query(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.queries.len() {
+            return;
+        }
+        self.queries.remove(i);
+        if self.queries.is_empty() {
+            self.push_query(None, "", None, window, cx);
+        }
+        let shown = if self.active > i { self.active - 1 } else { self.active.min(self.queries.len() - 1) };
+        self.show_query(shown, window, cx);
+    }
+
+    /// Opens `.sql` files, each in a query tab of its own; the first goes into the tab shown
+    /// when that one is empty and has no file.
+    pub fn ask_open_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(t("Ony.Db.OpenSql").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let _ = this.update_in(cx, |v, window, cx| {
+                for path in paths {
+                    v.open_sql(&path, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens one `.sql` file in a query tab, shown.
+    pub fn open_sql(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let text = match std::fs::read(path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => return self.file_failed(path, &e, window, cx),
+        };
+        let name = file_name(path);
+        let here = &self.queries[self.active];
+        let reuse = here.file.is_none() && here.editor.read(cx).value().trim().is_empty();
+        let i = if reuse {
+            let i = self.active;
+            let q = &mut self.queries[i];
+            q.name = name;
+            q.file = Some(path.to_owned());
+            q.in_file = Some(text.clone());
+            q.editor.clone().update(cx, |e, cx| e.set_value(text, window, cx));
+            i
+        } else {
+            self.push_query(Some(name), &text, Some(path.to_owned()), window, cx)
+        };
+        self.show_query(i, window, cx);
+    }
+
+    /// Save: to the tab's file, or where the person says when it has none.
+    pub fn save_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.queries[self.active].file.clone() {
+            Some(path) => self.save_sql_to(self.active, &path, window, cx),
+            None => self.ask_save_sql_as(window, cx),
+        }
+    }
+
+    /// Save As: the tab's text to a file the person chooses, which the tab then belongs to.
+    pub fn ask_save_sql_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let i = self.active;
+        let q = &self.queries[i];
+        let dir = q
+            .file
+            .as_ref()
+            .and_then(|f| f.parent().map(Path::to_path_buf))
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(std::env::temp_dir);
+        let suggested = if q.file.is_some() { q.name.clone() } else { format!("{}.sql", q.name) };
+        let chosen = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else { return };
+            let _ = this.update_in(cx, |v, window, cx| v.save_sql_to(i, &path, window, cx));
+        })
+        .detach();
+    }
+
+    /// Writes query tab `i` to `path`, which it then belongs to.
+    pub fn save_sql_to(&mut self, i: usize, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(q) = self.queries.get(i) else { return };
+        let text = q.editor.read(cx).value().to_string();
+        if let Err(e) = std::fs::write(path, &text) {
+            return self.file_failed(path, &e, window, cx);
+        }
+        let q = &mut self.queries[i];
+        q.name = file_name(path);
+        q.file = Some(path.to_owned());
+        q.in_file = Some(text);
+        cx.emit(DbEvent::Queries);
+        cx.notify();
+    }
+
+    fn file_failed(&mut self, path: &Path, e: &std::io::Error, window: &mut Window, cx: &mut Context<Self>) {
+        dialogs::ask(
+            window,
+            cx,
+            t("Ony.Db.SqlFileFailed").to_owned(),
+            format!("{}\n\n{e}", path.display()),
+            vec![Choice::cancel(t("Ony.SshImport.OK"))],
+        );
     }
 
     /// For the screenshots: once connected, puts `sql` in the query panel and runs it.
@@ -410,13 +756,8 @@ impl DbView {
             return false;
         }
         self.set_query(sql, window, cx);
-        match select.and_then(|part| sql.find(part).map(|at| at..at + part.len())) {
-            Some(range) => {
-                let editor = self.editor.clone();
-                editor.update(cx, |e, cx| e.set_selected_range(range, cx));
-                let focus = editor.read(cx).focus_handle(cx);
-                window.focus(&focus, cx);
-            }
+        match select.filter(|part| sql.contains(part)) {
+            Some(part) => self.select_in_query(part, window, cx),
             None => self.run(window, cx),
         }
         true
@@ -683,7 +1024,7 @@ impl DbView {
             return;
         }
         let sql = {
-            let e = self.editor.read(cx);
+            let e = self.editor().read(cx);
             let selected = e.selected_text().to_string();
             if selected.trim().is_empty() {
                 e.value().to_string()
@@ -1016,6 +1357,64 @@ impl DbView {
             .child(div().text_xs().text_color(theme.muted_foreground).child(status))
     }
 
+    /// The query tabs, with New, Open and Save.
+    fn query_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let many = self.queries.len() > 1;
+        TabBar::new("db-queries")
+            .small()
+            .selected_index(self.active)
+            .on_click(cx.listener(|v, ix: &usize, window, cx| v.show_query(*ix, window, cx)))
+            .children(self.queries.iter().enumerate().map(|(i, q)| {
+                Tab::new().label(SharedString::from(q.name.clone())).when(many, |tab| {
+                    tab.suffix(Button::new(("db-query-close", i)).ghost().xsmall().icon(IconName::Close).on_click(
+                        cx.listener(move |v, _, window, cx| {
+                            cx.stop_propagation();
+                            v.close_query(i, window, cx);
+                        }),
+                    ))
+                })
+            }))
+            .suffix(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .px_1()
+                    .child(
+                        Button::new("db-query-new")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Plus)
+                            .tooltip(t("Ony.Db.NewQuery"))
+                            .on_click(cx.listener(|v, _, window, cx| v.new_query(window, cx))),
+                    )
+                    .child(
+                        Button::new("db-query-open")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::FolderOpen)
+                            .tooltip(t("Ony.Db.OpenSql"))
+                            .on_click(cx.listener(|v, _, window, cx| v.ask_open_sql(window, cx))),
+                    )
+                    .child(
+                        Button::new("db-query-save")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::Save)
+                            .tooltip(t("Ony.Db.SaveSql"))
+                            .on_click(cx.listener(|v, _, window, cx| v.save_sql(window, cx))),
+                    )
+                    .child(
+                        Button::new("db-query-save-as")
+                            .ghost()
+                            .xsmall()
+                            .icon(Lucide::SavePlus)
+                            .tooltip(t("Ony.Db.SaveSqlAs"))
+                            .on_click(cx.listener(|v, _, window, cx| v.ask_save_sql_as(window, cx))),
+                    ),
+            )
+    }
+
     fn result_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let tab = |id: SharedString, label: String, selected: bool, error: bool| {
@@ -1200,6 +1599,11 @@ fn numeric_type(name: &str) -> bool {
     )
 }
 
+/// A file's name as its tab shows it.
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
+}
+
 fn duration(d: Duration) -> String {
     let ms = d.as_millis();
     if ms < 1000 {
@@ -1212,12 +1616,12 @@ fn duration(d: Duration) -> String {
 impl Render for DbView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let query = div().size_full().flex().flex_col().child(self.run_bar(cx)).child(
+        let query = div().size_full().flex().flex_col().child(self.run_bar(cx)).child(self.query_tabs(cx)).child(
             div()
                 .flex_1()
                 .min_h_0()
                 .font_family(crate::fonts::MONO)
-                .child(Editor::new(&self.editor).bordered(false).h_full()),
+                .child(Editor::new(self.editor()).bordered(false).h_full()),
         );
         div()
             .id("db-tab")
@@ -1382,7 +1786,31 @@ impl DbView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that brings in gpui's `test` attribute in place of the standard one.
-    use super::{duration, numeric_type, peek_sql, Duration, Engine};
+    use super::{duration, numeric_type, peek_sql, Duration, Engine, Saved, SavedQuery};
+
+    #[test]
+    fn queries_are_kept_only_when_there_is_something_to_keep() {
+        let one = |sql: &str, file: Option<&str>| Saved {
+            active: 0,
+            tabs: vec![SavedQuery { name: "Query 1".into(), sql: sql.into(), file: file.map(Into::into) }],
+        };
+        assert_eq!(Saved::default().write(), "");
+        assert_eq!(one("  \n", None).write(), "", "one empty query leaves the connection as it was");
+        let kept = one("", Some("/tmp/a.sql")).write();
+        assert_eq!(Saved::read(&kept), one("", Some("/tmp/a.sql")));
+        let kept = one("SELECT 1", None).write();
+        assert!(!kept.contains("file"), "no file, no key: {kept}");
+        assert_eq!(Saved::read(&kept), one("SELECT 1", None));
+    }
+
+    #[test]
+    fn unreadable_queries_are_no_queries() {
+        assert_eq!(Saved::read(""), Saved::default());
+        assert_eq!(Saved::read("not json"), Saved::default());
+        // A later Ony's extra keys are passed over.
+        let s = Saved::read(r#"{"active":1,"tabs":[{"sql":"x","pinned":true},{}],"layout":2}"#);
+        assert_eq!((s.active, s.tabs.len(), s.tabs[0].sql.as_str()), (1, 2, "x"));
+    }
 
     #[test]
     fn a_peek_quotes_names_as_each_engine_does() {

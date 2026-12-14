@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! The connection tree, as mRemoteNXT's sidebar: a search field that filters by name, host,
-//! protocol or description; Cmd- (Ctrl-) and Shift-clicks to select several rows; dragging
+//! The connection tree, as mRemoteNXT's sidebar: Cmd- (Ctrl-) and Shift-clicks to select
+//! several rows; dragging
 //! rows onto a folder to move them in, or onto a connection to move them before it; Move to
 //! and Copy to; Return to edit and Delete to delete.
 
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::button::ButtonVariants;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{tree, TreeItem};
@@ -121,8 +120,7 @@ pub fn picture(path: impl Into<SharedString>) -> Icon {
 }
 
 impl Workspace {
-    /// Rebuilds the tree from the file, keeping the folders open and the selection. While
-    /// searching, the rows that match show with the folders above them, open.
+    /// Rebuilds the tree from the file, keeping the folders open and the selection.
     pub(crate) fn refresh_tree(&mut self, cx: &mut Context<Self>) {
         let selected = self.tree.read(cx).selected_item().map(|i| i.id.clone());
         self.nodes.clear();
@@ -130,8 +128,7 @@ impl Workspace {
         let items = match &self.doc {
             Some(d) => {
                 let c = d.cons();
-                let shown = (!self.query.is_empty()).then(|| matching(c, &self.query));
-                tree_items(c, &self.expanded, shown.as_ref(), &mut self.nodes, &mut self.order)
+                tree_items(c, &self.expanded, &mut self.nodes, &mut self.order)
             }
             None => Vec::new(),
         };
@@ -582,14 +579,6 @@ impl Workspace {
             .when_some(self.problem.clone(), |d, p| {
                 d.child(div().p_2().text_sm().text_color(cx.theme().danger).child(p))
             })
-            .when(self.doc.is_some(), |d| {
-                d.child(
-                    div()
-                        .px(crate::theme::ui::SM)
-                        .py(crate::theme::ui::SM)
-                        .child(Input::new(&self.search).small().cleanable(true)),
-                )
-            })
             .child(
                 div().flex_1().child(
                     tree(&self.tree, move |ix, entry, selected, _, cx| {
@@ -877,39 +866,16 @@ impl Workspace {
                         .child(tf("Ony.Sidebar.Selected", &[&self.marked.len().to_string()])),
                 )
             })
-            .when(names.is_empty() && self.doc.is_some() && self.query.is_empty(), |d| {
+            .when(names.is_empty() && self.doc.is_some(), |d| {
                 d.child(div().p_2().text_xs().text_color(cx.theme().muted_foreground).child(t("Ony.Sidebar.Empty")))
             })
     }
-}
-
-/// The rows a search shows: those whose name, host, protocol or description contains the
-/// text (ignoring case), and the folders above them.
-pub(crate) fn matching(c: &ConfCons, query: &str) -> HashSet<NodeId> {
-    let q = query.to_lowercase();
-    let mut shown = HashSet::new();
-    for n in c.all_nodes() {
-        let Some(node) = c.get(n) else { continue };
-        let hit =
-            [node.name(), c.hostname(n), c.protocol_type(n), c.descr(n)].iter().any(|v| v.to_lowercase().contains(&q));
-        if hit {
-            let mut cur = Some(n);
-            while let Some(x) = cur {
-                if !shown.insert(x) {
-                    break;
-                }
-                cur = c.parent(x);
-            }
-        }
-    }
-    shown
 }
 
 /// The file's tree as tree items, keyed by node Id, and the order the rows show in.
 fn tree_items(
     cons: &ConfCons,
     expanded: &HashSet<String>,
-    shown: Option<&HashSet<NodeId>>,
     nodes: &mut HashMap<SharedString, NodeId>,
     order: &mut Vec<NodeId>,
 ) -> Vec<TreeItem> {
@@ -917,7 +883,6 @@ fn tree_items(
         cons: &ConfCons,
         n: NodeId,
         expanded: &HashSet<String>,
-        shown: Option<&HashSet<NodeId>>,
         nodes: &mut HashMap<SharedString, NodeId>,
         order: &mut Vec<NodeId>,
     ) -> TreeItem {
@@ -927,47 +892,19 @@ fn tree_items(
         order.push(n);
         let mut t = TreeItem::new(id, node.name().to_owned());
         if node.is_container() {
-            let open = shown.is_some() || expanded.contains(node.id());
-            let children: Vec<NodeId> =
-                cons.children(n).iter().copied().filter(|c| shown.is_none_or(|s| s.contains(c))).collect();
+            let open = expanded.contains(node.id());
+            let children: Vec<NodeId> = cons.children(n).to_vec();
             let kids: Vec<TreeItem> = if open {
-                children.iter().map(|&c| item(cons, c, expanded, shown, nodes, order)).collect()
+                children.iter().map(|&c| item(cons, c, expanded, nodes, order)).collect()
             } else {
                 // Closed folders still know their rows, for Shift-click ranges they do not
                 // show; those are not in `order`.
                 let mut hidden = Vec::new();
-                children.iter().map(|&c| item(cons, c, expanded, shown, nodes, &mut hidden)).collect()
+                children.iter().map(|&c| item(cons, c, expanded, nodes, &mut hidden)).collect()
             };
             t = t.children(kids).expanded(open);
         }
         t
     }
-    cons.roots()
-        .iter()
-        .filter(|r| shown.is_none_or(|s| s.contains(r)))
-        .map(|&r| item(cons, r, expanded, shown, nodes, order))
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    // Not `super::*`: that brings GPUI's `test` attribute in over the standard one.
-    use super::matching;
-    use ony_core::model::{make_connection, make_container};
-    use std::collections::HashSet;
-
-    #[test]
-    fn search_shows_matches_with_their_folders() {
-        let (mut doc, _) = ony_core::Document::new_empty().unwrap();
-        let c = doc.cons_mut().unwrap();
-        let lab = c.insert(make_container("Lab"));
-        c.place(lab, None, None);
-        let db = c.insert(make_connection("db", "SSH2", "db.internal"));
-        c.place(db, Some(lab), None);
-        let web = c.insert(make_connection("web", "HTTPS", "www.example"));
-        c.place(web, None, None);
-        let s = matching(doc.cons(), "INTERNAL");
-        assert!(s.contains(&db) && s.contains(&lab) && !s.contains(&web));
-        assert_eq!(matching(doc.cons(), "https"), HashSet::from([web]));
-    }
+    cons.roots().iter().map(|&r| item(cons, r, expanded, nodes, order)).collect()
 }

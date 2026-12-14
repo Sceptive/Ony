@@ -26,7 +26,7 @@
 "Menu.ReportIssue" = "Report an Issue...";
 "Menu.EmailAuthor" = "Email the Author";
 "Menu.NewFile" = "New configuration...";
-"Menu.OpenFile" = "Open confCons.xml...";
+"Menu.OpenFile" = "Open configuration...";
 "Menu.CloseFile" = "Close configuration";
 "Menu.NewWindow" = "New window";
 "Menu.CloseTab" = "Close tab";

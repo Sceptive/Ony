@@ -325,6 +325,12 @@ impl SettingsView {
                 Some(t("Ony.Settings.KeepRemoteAwakeNote")),
                 cx,
             ))
+            .child(row(
+                "",
+                toggle("save-db-queries", t("Ony.Settings.SaveDbQueries"), "saveDbQueries", true, cx),
+                Some(t("Ony.Settings.SaveDbQueriesNote")),
+                cx,
+            ))
     }
 
     /// Settings few need: for now, how Quick Connect scans a network.

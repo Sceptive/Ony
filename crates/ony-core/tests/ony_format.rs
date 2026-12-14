@@ -568,3 +568,25 @@ fn database_connections_and_their_settings_come_back_exactly() {
         assert_eq!(doc.db_tls(bare), if protocol == "Oracle" { "prefer" } else { "require" }, "{protocol}");
     }
 }
+
+/// A database tab's queries are JSON with newlines, quotes, `<`, `&` and any script: they
+/// come back as they were from Ony's format and from confCons.xml.
+#[test]
+fn saved_queries_come_back_as_they_were() {
+    let value = r#"{"active":1,"tabs":[{"name":"Query 1","sql":"SELECT '<a & b>'\n  FROM \"t\"\r\n\tWHERE x = 'ş'"},{"name":"q.sql","sql":"","file":"/tmp/q.sql"}]}"#;
+    let back = round_trip_value(ony_core::model::DB_QUERIES_ATTRIBUTE, value);
+    assert_eq!(back.db_queries(back.roots()[0]), value);
+
+    let mut doc = empty();
+    let n = doc.insert(node("one", false, &[(ony_core::model::DB_QUERIES_ATTRIBUTE, value)]));
+    doc.place(n, None, None);
+    // A real line break, as well as the escaped ones JSON writes.
+    let raw = "line one\nline \"two\" <&>\r\n\tthree";
+    doc.get_mut(n).unwrap().set_attr("OnyDbQueries", raw);
+    let xml = ony_core::serializer::serialize(&doc, PASSWORD).unwrap();
+    let back = parser::parse(xml.as_bytes(), PASSWORD).unwrap();
+    assert_eq!(back.db_queries(back.roots()[0]), raw);
+    let text = ony_serializer::serialize(&doc, PASSWORD).unwrap();
+    let back = ony_parser::parse(text.as_bytes(), PASSWORD).unwrap();
+    assert_eq!(back.db_queries(back.roots()[0]), raw);
+}

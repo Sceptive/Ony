@@ -107,6 +107,8 @@
 "Ony.Editor.KeepAwake.No" = "No";
 "Ony.Editor.KeepAwakeNote" = "Whether Ony moves the pointer in this session while nobody is using it, so the remote computer does not lock itself. From Settings follows the box in Settings ▸ General, which is what every connection does unless it says otherwise here.";
 "Ony.Settings.KeepRemoteAwakeNote" = "While an RDP session is open and you have not used it for a minute, Ony moves the pointer in it a few pixels now and then, so the remote computer does not lock itself or go to sleep. Nothing is clicked and no key is sent. Where a lock is your organisation's rule, this defeats it. A connection can say yes or no for itself in its editor.";
+"Ony.Settings.SaveDbQueries" = "Keep database queries with their connections";
+"Ony.Settings.SaveDbQueriesNote" = "A database tab's query tabs are saved in the configuration file with its connection, and come back when it is opened again.";
 "Ony.Settings.MasterPasswordNote" = "For the frontmost window's file. Ony makes a new random password, or takes one with at least 40 bits of entropy; mRemoteNG's built-in password is never used.";
 "Ony.Menu.CheckForUpdates" = "Check for Updates…";
 
@@ -160,7 +162,7 @@
    writes only its own, so opening an XML file converts it and leaves the original alone. */
 "Ony.Menu.SaveAs" = "Save As…";
 /* mRemoteNG's own label names its file; Ony opens either format. */
-"Ony.Menu.OpenFile" = "Open connections…";
+"Ony.Menu.OpenFile" = "Open configuration…";
 "Ony.SaveAs.Refused.Body" = "%@ could not be written: %@";
 "Ony.Import.Converted" = "Converted to %@. %@ was left unchanged.";
 "Ony.Import.Collision.Title" = "A converted file is already there";
@@ -202,6 +204,15 @@
 "Ony.Db.FailedShort" = "Failed: see Messages";
 "Ony.Db.Run" = "Run";
 "Ony.Db.RunTip" = "Run the query, or the selected text (⌘↩)";
+"Ony.Db.QueryTab" = "Query %@";
+"Ony.Db.NewQuery" = "New query tab";
+"Ony.Db.OpenSql" = "Open SQL file…";
+"Ony.Db.SaveSql" = "Save to SQL file";
+"Ony.Db.SaveSqlAs" = "Save to SQL file as…";
+"Ony.Db.SqlFileFailed" = "The SQL file could not be read or written";
+"Ony.Db.CloseQueryTitle" = "Close “%@”?";
+"Ony.Db.CloseQueryBody" = "Its text is not in a file, or has changed since it was saved, and goes with the tab.";
+"Ony.Db.CloseQuery" = "Close";
 "Ony.Db.Stop" = "Stop (Esc)";
 "Ony.Db.ResultTab" = "Result %1$@ · %2$@";
 "Ony.Db.MessagesTab" = "Messages · %@";

@@ -15,7 +15,7 @@ use std::time::Duration;
 use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestAppContextExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, TestAppContext};
 
 use crate::dialogs::{self, Choice, Style};
 use crate::prefs::Prefs;
@@ -260,6 +260,134 @@ async fn cancelling_a_question_closes_the_tab_that_asked(cx: &mut TestAppContext
         assert!(w.tabs.is_empty(), "Cancel closes the tab that asked");
         assert!(w.pending.is_empty());
     });
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// Polls `f` with real waits between frames, for up to `seconds`: for work done on threads
+/// of its own, as a database session's.
+fn wait_until(cx: &mut TestAppContext, window: AnyWindowHandle, seconds: u64, mut f: impl FnMut(&mut App) -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+    loop {
+        cx.executor().advance_clock(Duration::from_millis(10));
+        cx.run_until_parked();
+        let _ = cx.update_window(window, |_, w, cx| TestWindowExt::render_frame(w, cx));
+        if cx.update(|cx| f(cx)) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "waited {seconds} s in vain");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A database tab: Run with text selected runs only that; query tabs are kept with the
+/// connection, as the file saves them, and come back when it is opened again; a query tab
+/// saves to and opens from a `.sql` file.
+#[gpui_kit::test]
+async fn a_database_tab_runs_the_selection_and_keeps_its_query_tabs(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("db-queries.ony");
+    // An empty file is an empty SQLite database.
+    let db = profile().join("db-queries.sqlite");
+    std::fs::write(&db, b"").unwrap();
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+    });
+    ws.update(cx, |w, cx| {
+        w.change(
+            |c| {
+                let n = c.get_mut(node).unwrap();
+                n.set_attr("Protocol", "SQLite");
+                n.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, db.to_string_lossy());
+            },
+            cx,
+        )
+    });
+    let open_tab = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+        let view = cx.update(|cx| match &ws.read(cx).tabs.last().unwrap().body {
+            Body::Database(v) => v.clone(),
+            _ => panic!("a SQLite connection opens a database tab"),
+        });
+        wait_until(cx, window, 10, |cx| view.read(cx).ready());
+        view
+    };
+    let in_window = |cx: &mut TestAppContext,
+                     f: &dyn Fn(
+        &mut crate::db_view::DbView,
+        &mut gpui_kit::Window,
+        &mut gpui_kit::Context<crate::db_view::DbView>,
+    )| {
+        let view = cx.update(|cx| match &ws.read(cx).tabs.last().unwrap().body {
+            Body::Database(v) => v.clone(),
+            _ => unreachable!(),
+        });
+        cx.update_window(window, |_, window, cx| view.update(cx, |v, cx| f(v, window, cx))).unwrap();
+    };
+    let kept =
+        |cx: &mut TestAppContext| cx.update(|cx| ws.read(cx).doc.as_ref().unwrap().cons().db_queries(node).to_owned());
+
+    // Run with a selection: only the selected statement runs.
+    let view = open_tab(cx);
+    in_window(cx, &|v, window, cx| {
+        v.set_query("SELECT 1 AS one;\nSELECT 2 AS two;", window, cx);
+        v.select_in_query("SELECT 2 AS two", window, cx);
+        v.run_now(window, cx);
+    });
+    wait_until(cx, window, 10, |cx| !view.read(cx).running() && !view.read(cx).result_rows().is_empty());
+    assert_eq!(cx.update(|cx| view.read(cx).result_rows()), vec![vec![vec!["2".to_owned()]]]);
+
+    // A second query tab; both are written into the connection once typing stops.
+    in_window(cx, &|v, window, cx| {
+        v.new_query(window, cx);
+        v.set_query("SELECT 'second';", window, cx);
+    });
+    assert_eq!(cx.update(|cx| view.read(cx).query_names()), (vec!["Query 1".to_owned(), "Query 2".to_owned()], 1));
+    wait_until(cx, window, 5, |cx| ws.read(cx).doc.as_ref().unwrap().cons().db_queries(node).contains("second"));
+    let saved = crate::db_view::Saved::read(&kept(cx));
+    assert_eq!(saved.active, 1);
+    assert_eq!(saved.tabs.len(), 2);
+    assert_eq!(saved.tabs[0].sql, "SELECT 1 AS one;\nSELECT 2 AS two;");
+    assert!(cx.update(|cx| ws.read(cx).is_dirty()), "the queries are a change to the file, saved with it");
+    assert!(!cx.update(|cx| ws.read(cx).tabs[0].stale), "keeping queries does not ask to reconnect");
+
+    // To a .sql file: the tab takes the file's name.
+    let sql_file = profile().join("second.sql");
+    in_window(cx, &|v, window, cx| v.save_sql_to(1, &sql_file, window, cx));
+    assert_eq!(std::fs::read_to_string(&sql_file).unwrap(), "SELECT 'second';");
+    assert_eq!(cx.update(|cx| view.read(cx).query_names()).0[1], "second.sql");
+
+    // Closing the tab and opening the connection again brings both query tabs back.
+    let first = cx.update(|cx| ws.read(cx).tabs[0].id);
+    ws.update(cx, |w, cx| w.close_id(first, cx));
+    let view = open_tab(cx);
+    assert_eq!(cx.update(|cx| view.read(cx).query_names()), (vec!["Query 1".to_owned(), "second.sql".to_owned()], 1));
+    assert!(kept(cx).contains("second.sql"), "the file is kept with its tab");
+
+    // Opening a .sql file adds a tab with its text.
+    let other = profile().join("other.sql");
+    std::fs::write(&other, "SELECT 3;").unwrap();
+    in_window(cx, &|v, window, cx| v.open_sql(&other, window, cx));
+    assert_eq!(cx.update(|cx| view.read(cx).query_names()).0, vec!["Query 1", "second.sql", "other.sql"]);
+    // Closing a tab whose text is in its file asks nothing.
+    in_window(cx, &|v, window, cx| v.close_query(2, window, cx));
+    assert_eq!(cx.update(|cx| view.read(cx).query_names()).0.len(), 2);
+
+    // With the setting off, nothing is written and nothing comes back.
+    cx.update(|cx| Prefs::update(cx, |p| p.set("saveDbQueries", false)));
+    let before = kept(cx);
+    in_window(cx, &|v, window, cx| v.new_query(window, cx));
+    let tab = cx.update(|cx| ws.read(cx).tabs[0].id);
+    ws.update(cx, |w, cx| w.close_id(tab, cx));
+    assert_eq!(kept(cx), before);
+    let view = open_tab(cx);
+    assert_eq!(cx.update(|cx| view.read(cx).query_names()).0, vec!["Query 1"]);
+    cx.update(|cx| Prefs::update(cx, |p| p.set("saveDbQueries", true)));
+
+    drop(view);
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
     cx.run_until_parked();
 }
