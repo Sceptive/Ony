@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Where Ony has no web view yet (Windows, Linux): the same interface, with no web view to
+//! Where Ony has no web view yet (Linux): the same interface, with no web view to
 //! make, so the tab says so.
 
 use std::convert::Infallible;
@@ -15,6 +15,7 @@ pub enum Event {
     Changed,
     Failed(String),
     Certificate(CertificateQuestion),
+    Key(usize),
 }
 
 pub struct CertificateQuestion {

@@ -2,19 +2,20 @@
 // Ony
 
 //! The web view against a local server: HTTPS with a self-signed certificate, and plain
-//! HTTP. WKWebView only works on the main thread, so this test is its own `main`
-//! (`harness = false`) and turns the main run loop itself.
+//! HTTP. WKWebView and WebView2 only work on the thread that turns their run loop (the main
+//! thread on macOS, a COM single-threaded apartment on Windows), so this test is its own
+//! `main` (`harness = false`) and turns that loop itself.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn main() {}
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn main() {
-    mac::run();
+    web::run();
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
+#[cfg(any(target_os = "macos", windows))]
+mod web {
     use std::cell::RefCell;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -23,7 +24,6 @@ mod mac {
     use std::time::{Duration, Instant};
 
     use base64::Engine;
-    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
     use ony_web::{CertificateQuestion, Event, Logon, Storage, WebView};
 
     const USER: &str = "alice";
@@ -124,20 +124,44 @@ mod mac {
         (port, der)
     }
 
-    /// Turns the main run loop until `done`, or for `limit`.
+    /// Turns the thread's run loop until `done`, or for `limit`.
     fn spin_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
         let start = Instant::now();
         while start.elapsed() < limit {
             if done() {
                 return true;
             }
-            // SAFETY: on the main thread, with Foundation's own mode.
-            unsafe {
-                NSRunLoop::currentRunLoop()
-                    .runMode_beforeDate(NSDefaultRunLoopMode, &NSDate::dateWithTimeIntervalSinceNow(0.02));
-            }
+            turn_run_loop();
         }
         done()
+    }
+
+    /// About 20 ms of the main run loop.
+    #[cfg(target_os = "macos")]
+    fn turn_run_loop() {
+        use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
+        // SAFETY: on the main thread, with Foundation's own mode.
+        unsafe {
+            NSRunLoop::currentRunLoop()
+                .runMode_beforeDate(NSDefaultRunLoopMode, &NSDate::dateWithTimeIntervalSinceNow(0.02));
+        }
+    }
+
+    /// The thread's messages, waiting up to 20 ms for the first: WebView2 answers through them.
+    #[cfg(windows)]
+    fn turn_run_loop() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MsgWaitForMultipleObjects, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, QS_ALLINPUT,
+        };
+        // SAFETY: the thread's own message queue.
+        unsafe {
+            MsgWaitForMultipleObjects(None, false, 20, QS_ALLINPUT);
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
     }
 
     #[derive(Default)]
@@ -162,7 +186,7 @@ mod mac {
                 h.questions.push(q);
             }
             Event::Failed(why) => sink.borrow_mut().failures.push(why),
-            Event::Started | Event::Changed => {}
+            Event::Started | Event::Changed | Event::Key(_) => {}
         })
         .expect("a web view on the main thread");
         (view, heard)

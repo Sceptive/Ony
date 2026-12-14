@@ -7,7 +7,7 @@ mRemoteNXT is a macOS-only Swift client for SSH, RDP, VNC, Telnet, SFTP and HTTP
 - **Platforms:** macOS, Linux (X11 and Wayland) and Windows.
 - **Stack:** all Rust. The interface is **GPUI** (Zed's UI framework) with **gpui-component** for the widgets.
 - **Terminal:** **alacritty_terminal** (Alacritty's terminal engine), drawn by a GPUI element of Ony's own.
-- **HTTP/HTTPS:** the system's own web view in the GPUI window. On macOS (done) WKWebView, driven directly through objc2 and composited by GPUI's `NativeView`; wry remains the plan for WebView2 and WebKitGTK.
+- **HTTP/HTTPS:** the system's own web view in the GPUI window. On macOS (done) WKWebView, driven directly through objc2 and composited by GPUI's `NativeView`; on Windows (done) WebView2, driven directly through webview2-com as a child window; wry remains the plan for WebKitGTK.
 - **New SSH key login.**
 - **No built-in default password.**
 - **OculiX GUI tests from the start.**
@@ -139,7 +139,7 @@ Phase 2 (RDP), in progress; macOS first, and since 2026-12-10 built on Linux as 
    - On Linux, GTK's main loop has to run alongside GPUI's, for example `gtk::main_iteration_do` called from a GPUI timer.
    - The web view is a native child window drawn above GPUI. Popovers and menus can't cover it, so it is hidden while they are open.
    - **Certificate prompts:**
-     - Windows: WebView2's `ServerCertificateErrorDetected`, through `WebViewExtWindows::webview()`.
+     - Windows: WebView2's `ServerCertificateErrorDetected`, on a WebView2 Ony drives itself (done, Phase 3; see there for why not wry).
      - Linux: WebKitGTK's `load-failed-with-tls-errors` plus `webkit_web_context_allow_tls_certificate_for_host`, through `WebViewExtUnix::webview()`.
      - macOS: wry's navigation delegate doesn't implement the authentication challenge (checked in wry 0.58.2), so Ony drives WKWebView itself with its own delegate (done, Phase 3). WebKit passes a `WKNSURLAuthenticationChallenge` wrapper that forwards to the Foundation challenge; objc2's debug message checks don't see forwarded methods, so Ony messages the wrapper's forwarding target.
 3. **Keys for RDP.** GPUI's key events carry the key name and the typed character, but no physical scan code (checked in gpui 0.2.2 and gpui-pre 0.3.16). RDP needs scan codes, so that the Windows server applies its own keyboard layout.
@@ -353,7 +353,7 @@ ony/
   crates/ony-scan           the address ranges Quick Connect takes, and the TCP connects that find what answers. std only   [done, tested]
   crates/ony-i18n           loads resources/<lang>.lproj/Localizable.strings; %@ %d %1$d formatter; t()
   crates/ony-term           alacritty_terminal and its PTY (ConPTY on Windows); keys to bytes; screen snapshots. No GPUI   [done, tested]
-  crates/ony-web            the system web view (WKWebView on macOS), certificate and logon handling, form fill-in (Phase 3)
+  crates/ony-web            the system web view (WKWebView on macOS, WebView2 on Windows), certificate and logon handling, form fill-in (Phase 3)
   crates/ony-engines-sys    cc + bindgen: RDPCore.c (Phase 2), VNCCore.c + libvncclient (Phase 4); FreeRDP via pkg-config/vcpkg
   crates/ony-rdp, ony-sound, ony-vnc   safe engine wrappers (added in their phases)
   crates/ony-ui             GPUI views: main window, sidebar tree, tabs/panels, connection editor, settings,
@@ -460,7 +460,28 @@ ony/
   local HTTPS (self-signed) and HTTP servers: the prompt and its fingerprint, trusted load,
   form fill-in, HTTP Basic, history, another host's certificate and credentials left alone, a
   refused certificate. The UI test checks the tab, its address and its logon following edits.
-- Left: Windows and Linux (wry with WebView2 and WebKitGTK, as below); the OculiX suite.
+- Left: Linux (wry with WebKitGTK, as below); the OculiX suite.
+
+**Status (Windows): done**, also without wry. wry 0.58.2 creates WebView2's environment and
+controller with `webview2_com::wait_with_pump`, a message loop of its own inside the call; made
+from a GPUI update, that loop runs GPUI's window procedure again while GPUI is in the middle of
+it. So `ony-web/src/win.rs` creates them asynchronously through webview2-com 0.39.1 and the page
+appears when WebView2 answers.
+
+- The page is a child window of Ony's, above GPUI's content: the tab places it where its page
+  element paints (physical pixels), and hides it while a dialog or sheet is open, while the tab
+  switcher is up, and when its tab is not shown or the window is locked. GPUI's popovers and
+  menus cannot be told from the rest, so one reaching over the page is drawn behind it.
+- The tab and window shortcuts, as the window binds them, are taken from the page
+  (`AcceleratorKeyPressed`) and done by the tab.
+- Certificates, logon and form fill-in as on macOS: `ServerCertificateErrorDetected` (with a
+  deferral while Ony asks), `BasicAuthenticationRequested` once per navigation, the same script.
+- Website data per connection file: a WebView2 user data folder under
+  `%LOCALAPPDATA%\Ony\WebView2\<id>`; Quick Connect's is InPrivate.
+- A failed load is reported as a key of Ony's strings (`Ony.Web.Error.*`); a missing WebView2
+  Runtime says so (`Ony.Web.NoRuntime`).
+- Tests: the same `tests/web_view.rs`, its run loop being the thread's Win32 messages; all nine
+  checks pass on Windows.
 
 The first plan:
 

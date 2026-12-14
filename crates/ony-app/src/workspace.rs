@@ -2689,6 +2689,25 @@ impl Workspace {
         )
     }
 
+    /// Windows: a web page is a window of its own over this one's content, so it shows only
+    /// for the tab shown, and not while the window is locked or the tab switcher is over it;
+    /// every other page is hidden here, on every render (the shown tab's page element places
+    /// its own when it paints).
+    #[cfg(windows)]
+    fn place_web_pages(&self, switcher_open: bool, cx: &mut Context<Self>) {
+        let shown = if self.locked_over_sessions() { None } else { self.active };
+        for tab in &self.tabs {
+            if let Body::Web(view) = &tab.body {
+                let page = view.read(cx);
+                if Some(tab.id) == shown {
+                    page.set_covered(switcher_open);
+                } else {
+                    page.hide_page();
+                }
+            }
+        }
+    }
+
     fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.locked_over_sessions() {
             return self.render_lock_pane(cx);
@@ -2916,6 +2935,8 @@ impl Render for Workspace {
         let content = self.render_content(cx);
 
         let switcher = self.render_switcher(cx);
+        #[cfg(windows)]
+        self.place_web_pages(switcher.is_some(), cx);
         div()
             .key_context("Workspace")
             .relative()
