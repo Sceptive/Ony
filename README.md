@@ -16,8 +16,8 @@ Phase 1 (foundation and SSH) has started. Done so far:
 
 - **`ony-core`**: reads mRemoteNG's `confCons.xml`, schemas 2.5 to 2.9, and reads and writes
   Ony's own `.ony` ([docs/ONY_FORMAT.md](docs/ONY_FORMAT.md)). It also handles mRemoteNG's
-  encryption (AES-GCM with PBKDF2-SHA1, and reading the AES-CBC scheme of 1.75 and older) and
-  Ony's master-password rules.
+  encryption (AES-GCM with PBKDF2-SHA1, and reading the AES-CBC scheme of 1.75 and older),
+  ChaCha20-Poly1305 as an alternative for a `.ony`, and Ony's master-password rules.
 - **`onyprobe`**: reads a file in either format and says what Ony makes of it.
 - **`ony-ssh`**: the ssh and sftp commands for a connection, through its jump hosts;
   SSH key and agent login (`OnySSHAuth`, `OnySSHIdentityFile`, inheritable); and the askpass

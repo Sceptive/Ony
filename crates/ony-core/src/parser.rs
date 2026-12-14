@@ -38,8 +38,9 @@ pub enum ConfConsError {
 /// What a candidate master password has to open, for a file encrypted as a whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PasswordCheck {
-    /// The root `Protected` value of a file in the AES-GCM scheme.
-    Sealed { protected: String, iterations: i64 },
+    /// The root `Protected` value of a file in the AES-GCM scheme, or in ChaCha20-Poly1305
+    /// (a `.ony` that says so).
+    Sealed { protected: String, iterations: i64, scheme: crypto::Scheme },
     /// The root `Protected` value of a file from mRemoteNG 1.75 or older.
     LegacySealed { protected: String },
     /// A whole file encrypted by mRemoteNG 1.75 or older: one legacy blob, no XML.
@@ -49,8 +50,8 @@ pub enum PasswordCheck {
 impl PasswordCheck {
     pub fn accepts(&self, password: &str) -> bool {
         match self {
-            PasswordCheck::Sealed { protected, iterations } => {
-                crypto::password_is_correct(protected, password, *iterations)
+            PasswordCheck::Sealed { protected, iterations, scheme } => {
+                crypto::password_is_correct_in(*scheme, protected, password, *iterations)
             }
             PasswordCheck::LegacySealed { protected } => crypto::legacy_password_is_correct(protected, password),
             PasswordCheck::LegacyFile { blob } => open_legacy_file(blob, password).is_some(),
@@ -86,6 +87,7 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
                 ConfConsError::PasswordRequired(PasswordCheck::Sealed {
                     protected: content.protected.clone(),
                     iterations: content.kdf_iterations,
+                    scheme: crypto::Scheme::AesGcm,
                 })
             })?;
             let wrapped = format!(

@@ -7,7 +7,8 @@
 //! - ONY_SCREENSHOT_SELECT: names of rows to select together, separated by commas, as
 //!   Cmd-clicks would (folders open so the rows show).
 //! - ONY_SCREENSHOT_LANGUAGE: the interface language (a code such as "ro").
-//! - ONY_SCREENSHOT_DIALOG: "change" (master password), "keygen" (with the editor open),
+//! - ONY_SCREENSHOT_DIALOG: "change" (master password), "encryption" (Change encryption),
+//!   "keygen" (with the editor open),
 //!   "protect", "look" (Icon and colour, for the rows of ONY_SCREENSHOT_SELECT),
 //!   "import-ssh" (which SSH configuration to import), "import-ssh:<path>" (imports it),
 //!   "switcher" (the connection switcher, as Tab twice puts it up), "switcher:<text>" (with
@@ -133,6 +134,9 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
             match dialog.as_deref() {
                 Some("change") => {
                     window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_change_password(window, cx)))?;
+                }
+                Some("encryption") => {
+                    window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_change_encryption(window, cx)))?;
                 }
                 Some("create") => {
                     // Accepts the new-file dialog as it is, with its random password.

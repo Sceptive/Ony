@@ -516,6 +516,50 @@ async fn tab_twice_opens_the_switcher_which_switches_and_opens(cx: &mut TestAppC
     cx.run_until_parked();
 }
 
+/// Change encryption…: the menu's action opens the dialog, and a change seals every stored
+/// password again in the other cipher under the same master password, and saves the file.
+#[gpui_kit::test]
+async fn changing_the_encryption_reseals_and_saves_the_file(cx: &mut TestAppContext) {
+    use ony_core::crypto::{self, Scheme};
+    setup(cx);
+    let (path, _) = file_with_connection("encryption.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = ws.update(cx, |w, cx| {
+        let n = w.doc.as_ref().unwrap().cons().roots()[0];
+        let sealed = w.doc.as_ref().unwrap().encrypt_secret("s3cret").unwrap();
+        w.change(|c| c.get_mut(n).unwrap().set_attr("Password", sealed), cx);
+        n
+    });
+
+    // As from the menu bar, with the keyboard in the window.
+    cx.update_window(window, |_, window, cx| {
+        let focus = ws.read(cx).sidebar_focus.clone();
+        window.focus(&focus, cx);
+        window.dispatch_action(Box::new(crate::app::ChangeEncryption), cx)
+    })
+    .unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+
+    cx.update_window(window, |_, window, cx| {
+        ws.update(cx, |w, cx| w.change_encryption(Scheme::ChaCha20Poly1305, window, cx)).unwrap()
+    })
+    .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("encryptionEngine: ChaCha20\n") && text.contains("blockCipherMode: Poly1305\n"));
+    let back = match ony_core::Document::open(text.as_bytes(), Some(PASSWORD)).unwrap() {
+        ony_core::Opened::Ready(d) => d,
+        ony_core::Opened::NeedsPassword(_) => panic!("the master password changed"),
+    };
+    let sealed = back.cons().encrypted_password(node).to_owned();
+    assert_eq!(crypto::decrypt_in(Scheme::ChaCha20Poly1305, &sealed, PASSWORD, 1000).as_deref(), Some("s3cret"));
+    assert!(cx.update(|cx| !ws.read(cx).dirty), "saved");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// Ctrl-W closes the tab, wherever the keyboard is; Ctrl-R reconnects a tab whose session
 /// ended and leaves a running one's alone; both follow what Settings set them to.
 #[gpui_kit::test]

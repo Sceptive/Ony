@@ -102,7 +102,7 @@ fn report(doc: &ConfCons, password: &str, found: Format) {
             if doc.uses_legacy_encryption() {
                 crypto::legacy_decrypt(sealed, key).is_some()
             } else {
-                crypto::decrypt(sealed, key, doc.kdf_iterations).is_some()
+                crypto::decrypt_in(doc.scheme(), sealed, key, doc.kdf_iterations).is_some()
             }
         })
         .count();

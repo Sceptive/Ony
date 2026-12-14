@@ -4,7 +4,8 @@
 //! The master password: unlocking a protected file (mRemoteNXT's `UnlockSheet`), the
 //! question for a file under mRemoteNG's built-in password, changing the password
 //! (`ChangeMasterPasswordSheet`, without "Remove protection": Ony never writes a file the
-//! built-in password opens), and the notice that shows a new password once.
+//! built-in password opens), changing the cipher the passwords are sealed with, and the
+//! notice that shows a new password once.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -13,6 +14,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use ony_core::crypto::Scheme;
 use ony_core::document::ProtectError;
 use ony_core::master_password::{self, PolicyError};
 use ony_platform::secrets;
@@ -180,6 +182,39 @@ impl Workspace {
             Err(ProtectError::Policy(e)) => Err(policy_text(&e)),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// Opens the dialog to change the cipher the stored passwords are sealed with.
+    pub(crate) fn ask_change_encryption(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editable() || window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(current) = self.doc.as_ref().map(|d| d.scheme()) else { return };
+        let ws = cx.entity().downgrade();
+        let form = cx.new(|_| EncryptionForm { ws, current, chosen: current, error: None });
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.w(px(480.)).close_button(false).overlay_closable(false).child(form.clone())
+        });
+    }
+
+    /// Seals every stored password again in `scheme`, under the same master password, and
+    /// saves the file.
+    pub(crate) fn change_encryption(
+        &mut self,
+        scheme: Scheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(doc) = self.doc.as_mut() else { return Ok(()) };
+        let unreadable = doc.change_scheme(scheme).map_err(|e| e.to_string())?;
+        self.dirty = true;
+        self.save_now(cx);
+        if !unreadable.is_empty() {
+            self.report_unreadable(window, cx);
+        }
+        self.refresh_tree(cx);
+        cx.notify();
+        Ok(())
     }
 
     /// After the passwords moved to a new master password: keep it, save, and show it.
@@ -492,6 +527,83 @@ impl Render for ChangeForm {
                                 let chosen = this.new.read(cx).value().to_string();
                                 this.apply(Some(chosen), window, cx)
                             })),
+                    ),
+            )
+    }
+}
+
+/// The name a scheme goes by in the dialog.
+pub(crate) fn scheme_name(s: Scheme) -> &'static str {
+    match s {
+        Scheme::AesGcm => "AES-256-GCM",
+        Scheme::ChaCha20Poly1305 => "ChaCha20-Poly1305",
+    }
+}
+
+/// The dialog to change the cipher: the two schemes, the one in use marked.
+pub struct EncryptionForm {
+    ws: WeakEntity<Workspace>,
+    current: Scheme,
+    chosen: Scheme,
+    error: Option<String>,
+}
+
+impl EncryptionForm {
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let scheme = self.chosen;
+        let result = self.ws.update(cx, |w, cx| w.change_encryption(scheme, window, cx)).unwrap_or(Ok(()));
+        match result {
+            Ok(()) => window.close_dialog(cx),
+            Err(e) => {
+                self.error = Some(e);
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl Render for EncryptionForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = Scheme::ALL.into_iter().map(|s| {
+            let (key, note) = match s {
+                Scheme::AesGcm => ("aes", t("Ony.Encryption.AesNote")),
+                Scheme::ChaCha20Poly1305 => ("chacha", t("Ony.Encryption.ChaChaNote")),
+            };
+            let label = if s == self.current {
+                tf("Ony.Encryption.InUse", &[scheme_name(s)])
+            } else {
+                scheme_name(s).to_owned()
+            };
+            let button = Button::new(key).label(label).w_full().on_click(cx.listener(move |this, _, _, cx| {
+                this.chosen = s;
+                cx.notify();
+            }));
+            let button = if s == self.chosen { button.primary() } else { button.outline() };
+            div().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Title")))
+            .child(Label::new(t("Ony.Encryption.Body")).text_sm())
+            .children(options)
+            .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(cx.theme().danger).child(e)))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("encryption-cancel")
+                            .label(t("Delete.Cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("encryption-apply")
+                            .label(t("Master.Apply"))
+                            .disabled(self.chosen == self.current)
+                            .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
                     ),
             )
     }

@@ -11,7 +11,7 @@
 //! - A file from mRemoteNG 1.75 or older is moved to the current scheme in memory once its
 //!   password is known; the file on disk changes only when it is saved.
 
-use crate::crypto::{self, DEFAULT_PASSWORD};
+use crate::crypto::{self, Scheme, DEFAULT_PASSWORD};
 use crate::format::Format;
 use crate::master_password::{self, PolicyError};
 use crate::model::{ConfCons, NodeId};
@@ -98,7 +98,11 @@ impl Document {
             _ => Ok(Opened::NeedsPassword(if cons.uses_legacy_encryption() {
                 PasswordCheck::LegacySealed { protected: cons.protected.clone() }
             } else {
-                PasswordCheck::Sealed { protected: cons.protected.clone(), iterations: cons.kdf_iterations }
+                PasswordCheck::Sealed {
+                    protected: cons.protected.clone(),
+                    iterations: cons.kdf_iterations,
+                    scheme: cons.scheme(),
+                }
             })),
         }
     }
@@ -167,7 +171,7 @@ impl Document {
         if self.cons.uses_legacy_encryption() {
             crypto::legacy_decrypt(sealed, &self.master)
         } else {
-            crypto::decrypt(sealed, &self.master, self.cons.kdf_iterations)
+            crypto::decrypt_in(self.cons.scheme(), sealed, &self.master, self.cons.kdf_iterations)
         }
     }
 
@@ -176,7 +180,7 @@ impl Document {
         if let Some(reason) = self.read_only {
             return Err(SaveError::ReadOnly(reason));
         }
-        crypto::encrypt(plain, &self.master, self.cons.kdf_iterations)
+        crypto::encrypt_in(self.cons.scheme(), plain, &self.master, self.cons.kdf_iterations)
             .ok_or(SaveError::Serialize(SerializeError::EncryptionFailed))
     }
 
@@ -194,11 +198,35 @@ impl Document {
         self.rekey(password)
     }
 
+    /// The cipher the file's secrets are sealed with. A file of mRemoteNG 1.75 or older counts
+    /// as AES-GCM, which is what it moves to on its first change.
+    pub fn scheme(&self) -> Scheme {
+        if self.cons.uses_legacy_encryption() {
+            Scheme::AesGcm
+        } else {
+            self.cons.scheme()
+        }
+    }
+
+    /// Seals every stored secret, and the password check, again in `scheme` under the same
+    /// master password, and makes the file editable. Returns the secrets that did not open,
+    /// which are emptied; nothing changes when encrypting fails.
+    pub fn change_scheme(&mut self, scheme: Scheme) -> Result<Unreadable, ProtectError> {
+        let master = self.master.clone();
+        self.rekey_in(&master, scheme)
+    }
+
     fn rekey(&mut self, new: &str) -> Result<Unreadable, ProtectError> {
+        let scheme = self.scheme();
+        self.rekey_in(new, scheme)
+    }
+
+    fn rekey_in(&mut self, new: &str, scheme: Scheme) -> Result<Unreadable, ProtectError> {
         let legacy = self.cons.uses_legacy_encryption();
         let iterations = if legacy { 1000 } else { self.cons.kdf_iterations };
         let old = self.master.clone();
-        let unreadable = self.cons.move_secrets(&old, new, iterations, legacy).ok_or(ProtectError::EncryptionFailed)?;
+        let unreadable =
+            self.cons.move_secrets(&old, new, iterations, legacy, scheme).ok_or(ProtectError::EncryptionFailed)?;
         self.master = new.to_owned();
         self.read_only = None;
         self.unreadable.extend(unreadable.iter().copied());

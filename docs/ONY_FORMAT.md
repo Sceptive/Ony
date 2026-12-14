@@ -51,8 +51,8 @@ nodes:
 |---|---|---|---|
 | `ony` | yes | refused | The format revision. `1` is this document. |
 | `confVersion` | no | empty | The confCons schema the tree follows: `2.5` to `2.9`. Governs attribute order on write and whether encryption is the legacy scheme (below `2.6`). An empty or unknown value is treated as `2.6` for ordering, and is **written back as it stands**, never filled in. |
-| `encryptionEngine` | no | empty | `AES`. Carried as written. |
-| `blockCipherMode` | no | empty | `GCM`. Carried as written. |
+| `encryptionEngine` | no | empty | `AES`, or `ChaCha20` with `blockCipherMode: Poly1305`. Carried as written. |
+| `blockCipherMode` | no | empty | `GCM`, or `Poly1305`. Carried as written. |
 | `kdfIterations` | no | `1000` | PBKDF2 iteration count, 1 to 50000 inclusive. A value outside that range is refused; the default matches the XML reader's. |
 | `fullFileEncryption` | no | `false` | `true` or `false`, compared as lowercase. |
 | `protected` | no | empty | The sealed marker that the master password opens. Empty means the file is unprotected, which Ony opens read-only. |
@@ -196,6 +196,14 @@ Two independent layers, both unchanged from `confCons.xml`.
 `RDGatewayAccessToken` hold base64 of `[salt 16][nonce 16][ciphertext][tag 16]`, AES-GCM with a
 PBKDF2-HMAC-SHA1 key. They are ordinary attribute values, so they cross between the formats
 untouched and nothing about them is specific to YAML.
+
+**ChaCha20-Poly1305.** A `.ony` whose header says `encryptionEngine: ChaCha20` and
+`blockCipherMode: Poly1305` seals the same values, the root `protected` and the `sealed` nodes
+with ChaCha20-Poly1305 (RFC 8439) instead: base64 of `[salt 16][nonce 12][ciphertext][tag 16]`,
+the key derived from the master password in the same way (PBKDF2-HMAC-SHA1, `kdfIterations`,
+32 bytes) and the salt again the associated data. Any other pair of values means AES-GCM.
+mRemoteNG does not read this scheme. Ony moves a file between the two with *Change
+encryption…*, which seals every value again under the same master password.
 
 **Whole-file encryption.** When `fullFileEncryption` is `true`, the `nodes` sequence is not
 written. Instead `sealed` holds one single-line base64 scalar: the same encryption applied to the

@@ -182,7 +182,8 @@ mod reseal {
         }
         let id = doc.insert(node);
         doc.place(id, None, None);
-        let plan = doc.reseal_secrets(|e| crypto::decrypt(e, "old", 1000), "new", 1000).unwrap();
+        let plan =
+            doc.reseal_secrets(|e| crypto::decrypt(e, "old", 1000), "new", 1000, crypto::Scheme::AesGcm).unwrap();
         assert!(plan.unreadable.is_empty());
         plan.apply(&mut doc);
         for (k, v) in SECRETS {
@@ -200,7 +201,8 @@ mod reseal {
         let before = node.attr("Password").unwrap().to_owned();
         let id = doc.insert(node);
         doc.place(id, None, None);
-        let plan = doc.reseal_secrets(|e| crypto::decrypt(e, "old", 1000), "new", 1000).unwrap();
+        let plan =
+            doc.reseal_secrets(|e| crypto::decrypt(e, "old", 1000), "new", 1000, crypto::Scheme::AesGcm).unwrap();
         assert_eq!(plan.unreadable.iter().map(|u| u.1).collect::<Vec<_>>(), ["RDGatewayPassword"]);
         assert_eq!(doc.get(id).unwrap().attr("Password"), Some(before.as_str()));
     }

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony. Ported from mRemoteNXT's Crypto.swift, Copyright (c) 2026 Razvan Cremenescu.
 
-//! mRemoteNG's encryption (EncryptionEngine="AES", BlockCipherMode="GCM"), and reading the
-//! scheme of mRemoteNG 1.75 and older.
+//! mRemoteNG's encryption (EncryptionEngine="AES", BlockCipherMode="GCM"), Ony's
+//! ChaCha20-Poly1305 for its own files, and reading the scheme of mRemoteNG 1.75 and older.
 //!
-//! Blob layout after base64: `[salt 16][nonce 16][ciphertext][tag 16]`. The key is
+//! AES-GCM blob layout after base64: `[salt 16][nonce 16][ciphertext][tag 16]`. The key is
 //! PBKDF2-HMAC-SHA1 of the password's UTF-8 bytes over the salt, 32 bytes; the AAD is the salt.
 //! The nonce is 16 bytes, not GCM's usual 12, because that is what mRemoteNG (BouncyCastle)
 //! writes.
+//!
+//! ChaCha20-Poly1305 (RFC 8439), Ony's alternative (`encryptionEngine: ChaCha20`,
+//! `blockCipherMode: Poly1305` in a `.ony`): `[salt 16][nonce 12][ciphertext][tag 16]`, the
+//! key derived and the salt bound in the same way. It needs no AES hardware to be fast and
+//! constant-time. mRemoteNG cannot read it, which matters nowhere: Ony writes only `.ony`.
 
 use std::ops::RangeInclusive;
 
@@ -21,10 +26,58 @@ use base64::engine::DecodePaddingMode;
 use base64::{alphabet, Engine};
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit};
+use chacha20poly1305::ChaCha20Poly1305;
 use md5::{Digest, Md5};
 use sha1::Sha1;
 
 type Gcm16 = AesGcm<Aes256, U16>;
+
+/// The cipher a file's secrets are sealed with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scheme {
+    /// AES-256-GCM, mRemoteNG's: what every file has unless it says otherwise.
+    AesGcm,
+    /// ChaCha20-Poly1305, Ony's own.
+    ChaCha20Poly1305,
+}
+
+impl Scheme {
+    pub const ALL: [Scheme; 2] = [Scheme::AesGcm, Scheme::ChaCha20Poly1305];
+
+    /// The scheme a file's `EncryptionEngine` and `BlockCipherMode` name. Anything but
+    /// ChaCha20-Poly1305 reads as AES-GCM, as it always has (mRemoteNG's Serpent and Twofish
+    /// included, which Ony has never read).
+    pub fn of(engine: &str, mode: &str) -> Scheme {
+        if engine.trim().eq_ignore_ascii_case("ChaCha20") && mode.trim().eq_ignore_ascii_case("Poly1305") {
+            Scheme::ChaCha20Poly1305
+        } else {
+            Scheme::AesGcm
+        }
+    }
+
+    /// `EncryptionEngine`, as written.
+    pub fn engine(self) -> &'static str {
+        match self {
+            Scheme::AesGcm => "AES",
+            Scheme::ChaCha20Poly1305 => "ChaCha20",
+        }
+    }
+
+    /// `BlockCipherMode`, as written.
+    pub fn mode(self) -> &'static str {
+        match self {
+            Scheme::AesGcm => "GCM",
+            Scheme::ChaCha20Poly1305 => "Poly1305",
+        }
+    }
+
+    fn nonce_len(self) -> usize {
+        match self {
+            Scheme::AesGcm => NONCE_LEN,
+            Scheme::ChaCha20Poly1305 => CHACHA_NONCE_LEN,
+        }
+    }
+}
 
 /// The passphrase mRemoteNG uses when a file has no master password of its own. Ony reads
 /// files sealed with it, as it has to, but never writes one: see `crate::master_password`.
@@ -43,6 +96,7 @@ pub const KDF_ITERATIONS_RANGE: RangeInclusive<i64> = 1..=50_000;
 
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 16;
+const CHACHA_NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 
 /// Strict base64 as Foundation's `Data(base64Encoded:)` reads it: padding required, no
@@ -65,30 +119,47 @@ pub fn pbkdf2_sha1(password: &str, salt: &[u8], iterations: i64, key_len: usize)
     Some(key)
 }
 
-/// Decrypts one encrypted value. `None` when the password is wrong (the GCM tag does not
-/// match), the blob is malformed, the plaintext is not UTF-8, or `iterations` is out of range.
+/// Decrypts one AES-GCM value, mRemoteNG's; see [`decrypt_in`].
 pub fn decrypt(base64: &str, password: &str, iterations: i64) -> Option<String> {
+    decrypt_in(Scheme::AesGcm, base64, password, iterations)
+}
+
+/// Decrypts one encrypted value. `None` when the password is wrong (the tag does not
+/// match), the blob is malformed or of the other scheme, the plaintext is not UTF-8, or
+/// `iterations` is out of range.
+pub fn decrypt_in(scheme: Scheme, base64: &str, password: &str, iterations: i64) -> Option<String> {
     let blob = STRICT.decode(base64).ok()?;
-    if blob.len() <= SALT_LEN + NONCE_LEN + TAG_LEN {
+    let nonce_len = scheme.nonce_len();
+    if blob.len() <= SALT_LEN + nonce_len + TAG_LEN {
         return None;
     }
     let (salt, rest) = blob.split_at(SALT_LEN);
-    let (nonce, sealed) = rest.split_at(NONCE_LEN);
+    let (nonce, sealed) = rest.split_at(nonce_len);
     let key = pbkdf2_sha1(password, salt, iterations, 32)?;
-    let cipher = Gcm16::new_from_slice(&key).ok()?;
-    let plain = cipher.decrypt(GenericArray::from_slice(nonce), Payload { msg: sealed, aad: salt }).ok()?;
+    let payload = Payload { msg: sealed, aad: salt };
+    let plain = match scheme {
+        Scheme::AesGcm => Gcm16::new_from_slice(&key).ok()?.decrypt(GenericArray::from_slice(nonce), payload).ok()?,
+        Scheme::ChaCha20Poly1305 => {
+            ChaCha20Poly1305::new_from_slice(&key).ok()?.decrypt(GenericArray::from_slice(nonce), payload).ok()?
+        }
+    };
     String::from_utf8(plain).ok()
 }
 
-/// Encrypts a value in mRemoteNG's format, with a fresh random salt and nonce. `None` when
+/// Encrypts a value in mRemoteNG's AES-GCM; see [`encrypt_in`].
+pub fn encrypt(plaintext: &str, password: &str, iterations: i64) -> Option<String> {
+    encrypt_in(Scheme::AesGcm, plaintext, password, iterations)
+}
+
+/// Encrypts a value in `scheme`, with a fresh random salt and nonce. `None` when
 /// `iterations` is out of range, or the system has no randomness to give: never an empty
 /// string, which a caller could store over a real password.
-pub fn encrypt(plaintext: &str, password: &str, iterations: i64) -> Option<String> {
+pub fn encrypt_in(scheme: Scheme, plaintext: &str, password: &str, iterations: i64) -> Option<String> {
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
     getrandom::getrandom(&mut salt).ok()?;
     getrandom::getrandom(&mut nonce).ok()?;
-    encrypt_with(plaintext, password, iterations, &salt, &nonce)
+    seal(scheme, plaintext, password, iterations, &salt, &nonce[..scheme.nonce_len()])
 }
 
 /// [`encrypt`] with the salt and nonce given, for tests that need the same bytes every run.
@@ -99,26 +170,55 @@ pub fn encrypt_with(
     salt: &[u8; SALT_LEN],
     nonce: &[u8; NONCE_LEN],
 ) -> Option<String> {
+    seal(Scheme::AesGcm, plaintext, password, iterations, salt, nonce)
+}
+
+/// [`encrypt_in`] for ChaCha20-Poly1305 with the salt and nonce given, for tests.
+pub fn encrypt_chacha_with(
+    plaintext: &str,
+    password: &str,
+    iterations: i64,
+    salt: &[u8; SALT_LEN],
+    nonce: &[u8; CHACHA_NONCE_LEN],
+) -> Option<String> {
+    seal(Scheme::ChaCha20Poly1305, plaintext, password, iterations, salt, nonce)
+}
+
+fn seal(scheme: Scheme, plaintext: &str, password: &str, iterations: i64, salt: &[u8], nonce: &[u8]) -> Option<String> {
     let key = pbkdf2_sha1(password, salt, iterations, 32)?;
-    let cipher = Gcm16::new_from_slice(&key).ok()?;
-    let sealed =
-        cipher.encrypt(GenericArray::from_slice(nonce), Payload { msg: plaintext.as_bytes(), aad: salt }).ok()?;
-    let mut out = Vec::with_capacity(SALT_LEN + NONCE_LEN + sealed.len());
+    let payload = Payload { msg: plaintext.as_bytes(), aad: salt };
+    let sealed = match scheme {
+        Scheme::AesGcm => Gcm16::new_from_slice(&key).ok()?.encrypt(GenericArray::from_slice(nonce), payload).ok()?,
+        Scheme::ChaCha20Poly1305 => {
+            ChaCha20Poly1305::new_from_slice(&key).ok()?.encrypt(GenericArray::from_slice(nonce), payload).ok()?
+        }
+    };
+    let mut out = Vec::with_capacity(salt.len() + nonce.len() + sealed.len());
     out.extend_from_slice(salt);
     out.extend_from_slice(nonce);
     out.extend_from_slice(&sealed);
     Some(STRICT.encode(out))
 }
 
-/// The root `Protected` blob for a master password, with the marker mRemoteNG would pick.
+/// The root `Protected` blob for a master password, in AES-GCM; see [`make_protected_in`].
 pub fn make_protected(password: &str, iterations: i64) -> Option<String> {
-    let marker = if password == DEFAULT_PASSWORD { UNPROTECTED_MARKER } else { PROTECTED_MARKER };
-    encrypt(marker, password, iterations)
+    make_protected_in(Scheme::AesGcm, password, iterations)
 }
 
-/// Whether `password` opens the root `Protected` value.
+/// The root `Protected` blob for a master password, with the marker mRemoteNG would pick.
+pub fn make_protected_in(scheme: Scheme, password: &str, iterations: i64) -> Option<String> {
+    let marker = if password == DEFAULT_PASSWORD { UNPROTECTED_MARKER } else { PROTECTED_MARKER };
+    encrypt_in(scheme, marker, password, iterations)
+}
+
+/// Whether `password` opens the root `Protected` value of an AES-GCM file.
 pub fn password_is_correct(protected_base64: &str, password: &str, iterations: i64) -> bool {
     decrypt(protected_base64, password, iterations).is_some()
+}
+
+/// Whether `password` opens the root `Protected` value in `scheme`.
+pub fn password_is_correct_in(scheme: Scheme, protected_base64: &str, password: &str, iterations: i64) -> bool {
+    decrypt_in(scheme, protected_base64, password, iterations).is_some()
 }
 
 /// Decrypts a value written by mRemoteNG 1.75 or older: AES-128-CBC with PKCS7 padding, the

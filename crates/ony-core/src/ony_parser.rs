@@ -58,10 +58,12 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
         // `sealed` holds a whole YAML document that carries only `nodes`, so reading it back is
         // the same work as reading a plain file.
         let sealed = header.sealed.clone().unwrap_or_default();
-        let inner = crypto::decrypt(&sealed, password, header.kdf_iterations).ok_or_else(|| {
+        let scheme = crypto::Scheme::of(&header.encryption_engine, &header.block_cipher_mode);
+        let inner = crypto::decrypt_in(scheme, &sealed, password, header.kdf_iterations).ok_or_else(|| {
             ConfConsError::PasswordRequired(PasswordCheck::Sealed {
                 protected: header.protected.clone(),
                 iterations: header.kdf_iterations,
+                scheme,
             })
         })?;
         let within = match build(&inner)? {

@@ -52,7 +52,8 @@ pub fn serialize(doc: &ConfCons, password: &str) -> Result<String, SerializeErro
         // same work as reading a plain file. It is YAML, so it is not interchangeable with the
         // blob in a whole-file-encrypted confCons.xml, whose plaintext is XML.
         let plain = nodes_document(&nodes);
-        let sealed = crypto::encrypt(&plain, password, doc.kdf_iterations).ok_or(SerializeError::EncryptionFailed)?;
+        let sealed = crypto::encrypt_in(doc.scheme(), &plain, password, doc.kdf_iterations)
+            .ok_or(SerializeError::EncryptionFailed)?;
         s.push_str(&format!("sealed: {}\n", scalar(&sealed)));
     } else {
         s.push_str(&nodes_document(&nodes));

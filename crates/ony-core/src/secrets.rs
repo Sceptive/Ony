@@ -4,7 +4,7 @@
 //! The secrets a document keeps under its master password, and moving them to a new
 //! password or out of the scheme of mRemoteNG 1.75 and older.
 
-use crate::crypto;
+use crate::crypto::{self, Scheme};
 use crate::model::{ConfCons, NodeId};
 
 /// The node attributes mRemoteNG keeps encrypted (the four its deserializer decrypts).
@@ -48,22 +48,30 @@ impl ConfCons {
         v.replace(',', ".").parse::<f64>().is_ok_and(|n| n < 2.6)
     }
 
+    /// The cipher the file's secrets are sealed with, from its `EncryptionEngine` and
+    /// `BlockCipherMode`. (A file of mRemoteNG 1.75 or older is neither; see
+    /// [`uses_legacy_encryption`](Self::uses_legacy_encryption).)
+    pub fn scheme(&self) -> Scheme {
+        Scheme::of(&self.encryption_engine, &self.block_cipher_mode)
+    }
+
     /// Whether `candidate` opens the root `Protected` value, in whichever scheme the file is.
     pub fn accepts_master_password(&self, candidate: &str) -> bool {
         if self.uses_legacy_encryption() {
             crypto::legacy_password_is_correct(&self.protected, candidate)
         } else {
-            crypto::password_is_correct(&self.protected, candidate, self.kdf_iterations)
+            crypto::password_is_correct_in(self.scheme(), &self.protected, candidate, self.kdf_iterations)
         }
     }
 
-    /// Every stored secret, opened with `open` and sealed under `new_password` in the AES-GCM
-    /// scheme. Nothing changes here; `None` when encrypting failed.
+    /// Every stored secret, opened with `open` and sealed under `new_password` in `scheme`.
+    /// Nothing changes here; `None` when encrypting failed.
     pub fn reseal_secrets(
         &self,
         open: impl Fn(&str) -> Option<String>,
         new_password: &str,
         iterations: i64,
+        scheme: Scheme,
     ) -> Option<ResealPlan> {
         let mut plan = ResealPlan::default();
         for node in self.all_nodes() {
@@ -75,7 +83,7 @@ impl ConfCons {
                     Some(plain) => plan.resealed.push(Resealed {
                         node,
                         attribute: key,
-                        sealed: crypto::encrypt(&plain, new_password, iterations)?,
+                        sealed: crypto::encrypt_in(scheme, &plain, new_password, iterations)?,
                     }),
                     None => plan.unreadable.push((node, key)),
                 }
@@ -90,19 +98,22 @@ impl ConfCons {
     /// AES-GCM file makes mRemoteNG stop reading that connection. `None`, with nothing
     /// changed, when encrypting failed.
     pub fn upgrade_legacy_encryption(&mut self, password: &str) -> Option<Vec<(NodeId, &'static str)>> {
-        self.move_secrets(password, password, 1000, true)
+        self.move_secrets(password, password, 1000, true, Scheme::AesGcm)
     }
 
-    /// Opens every secret with `old` and seals it, and the `Protected` marker, under `new`.
-    /// Secrets that do not open are emptied and returned.
+    /// Opens every secret with `old`, in the file's scheme, and seals it, and the
+    /// `Protected` marker, under `new` in `scheme`. Secrets that do not open are emptied and
+    /// returned.
     pub(crate) fn move_secrets(
         &mut self,
         old: &str,
         new: &str,
         iterations: i64,
         legacy: bool,
+        scheme: Scheme,
     ) -> Option<Vec<(NodeId, &'static str)>> {
         let current = self.kdf_iterations;
+        let current_scheme = self.scheme();
         let open = |enc: &str| -> Option<String> {
             if legacy {
                 // mRemoteNG 1.75 stored a value that is only white space as it was.
@@ -111,19 +122,19 @@ impl ConfCons {
                 }
                 crypto::legacy_decrypt(enc, old)
             } else {
-                crypto::decrypt(enc, old, current)
+                crypto::decrypt_in(current_scheme, enc, old, current)
             }
         };
-        let plan = self.reseal_secrets(open, new, iterations)?;
-        let protected = crypto::make_protected(new, iterations)?;
+        let plan = self.reseal_secrets(open, new, iterations, scheme)?;
+        let protected = crypto::make_protected_in(scheme, new, iterations)?;
         plan.apply(self);
         for (node, key) in &plan.unreadable {
             if let Some(n) = self.get_mut(*node) {
                 n.set_attr(*key, "");
             }
         }
-        self.encryption_engine = "AES".into();
-        self.block_cipher_mode = "GCM".into();
+        self.encryption_engine = scheme.engine().into();
+        self.block_cipher_mode = scheme.mode().into();
         self.kdf_iterations = iterations;
         self.protected = protected;
         if legacy {

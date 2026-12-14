@@ -28,6 +28,12 @@
 "Ony.Menu.ZoomReset" = "Actual size terminal text";
 "Ony.Menu.ToggleTabBars" = "Show or hide the tab bars";
 "Ony.Menu.ChangeMasterPassword" = "Change master password…";
+"Ony.Menu.ChangeEncryption" = "Change encryption…";
+"Ony.Encryption.Title" = "Change encryption";
+"Ony.Encryption.Body" = "Every stored password is sealed again with the chosen cipher, under the same master password, and the file is saved. The key is derived from the master password in the same way for both.";
+"Ony.Encryption.InUse" = "%@ (in use)";
+"Ony.Encryption.AesNote" = "What mRemoteNG uses. Fast on processors with AES instructions, which every Apple silicon and current Intel or AMD chip has.";
+"Ony.Encryption.ChaChaNote" = "Fast and constant-time without AES instructions. mRemoteNG cannot read it; Ony on every platform can.";
 "Ony.Open.Prompt" = "Open";
 "Ony.Quit.Title" = "Quit Ony?";
 "Ony.About.Version" = "Version %@";

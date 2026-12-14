@@ -11,6 +11,7 @@ aes = "0.8"
 aes-gcm = "0.10"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }
+chacha20poly1305 = "0.10"
 getrandom = "0.2"
 # A pure-Rust YAML 1.2 event parser for the .ony reader. Its Scalar event carries the
 # string and the style it was written in, so every value can stay a string: no serde, no
