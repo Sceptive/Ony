@@ -11,3 +11,7 @@ base64 = "0.22"
 getrandom = "0.2"
 ony-core.workspace = true
 thiserror = "2"
+
+# The askpass broker's named pipe, readable only by its user.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }

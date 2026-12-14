@@ -8,3 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 alacritty_terminal.workspace = true
+
+# The terminal tests' own program on Windows, which turns on VT input (tests/terminal.rs).
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console"] }

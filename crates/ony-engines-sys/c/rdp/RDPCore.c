@@ -44,7 +44,12 @@
 
 #include <openssl/provider.h>
 
+// Ony: on Windows the few pthread and POSIX calls below come from OnyWin32.h.
+#ifdef _WIN32
+#include "OnyWin32.h"
+#else
 #include <pthread.h>
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,11 +57,15 @@
 #include <limits.h>                   // PATH_MAX
 #include <stdio.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>                   // unlink
+#endif
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>        // the diagnostic log's compressor runs on a queue
 #endif
+#ifndef _WIN32
 #include <fcntl.h>                    // AT_FDCWD
+#endif
 #include <time.h>                     // clock_gettime_nsec_np
 #include <zlib.h>                     // gzip for the rotated diagnostic log
 
@@ -214,6 +223,11 @@ static void mrng_log_compress(void *context) {
         fclose(in);
         if (ok) {
             // The date stays the one of the last line in it, not the one of the compression.
+#if defined(_WIN32)
+            // Ony: Windows has no utimensat; _utime sets the same two dates, to the second.
+            struct _utimbuf times = { .actime = st.st_atime, .modtime = st.st_mtime };
+            _utime(part, &times);
+#else
 #ifdef __APPLE__
             struct timespec times[2] = { st.st_atimespec, st.st_mtimespec };
 #else
@@ -221,7 +235,14 @@ static void mrng_log_compress(void *context) {
             struct timespec times[2] = { st.st_atim, st.st_mtim };
 #endif
             utimensat(AT_FDCWD, part, times, 0);
+#endif
+#ifdef _WIN32
+            // Ony: Windows' rename never replaces a file, and a .gz may be there already (see
+            // above); MoveFileEx replaces it, as POSIX's rename does.
+            if (MoveFileExA(part, gz, MOVEFILE_REPLACE_EXISTING)) unlink(plain);
+#else
             if (rename(part, gz) == 0) unlink(plain);
+#endif
         } else {
             unlink(part);
         }
@@ -1163,17 +1184,42 @@ static char *dupstr(const char *s) {
     return p;
 }
 
+// Ony: see rdpcore_create.
+static pthread_mutex_t fileContextLock = PTHREAD_MUTEX_INITIALIZER;
+
+#ifdef _WIN32
+// Ony: every socket call fails on Windows until Winsock is started, and FreeRDP leaves that
+// to the program (its own client does it in main). Without it the first lookup failed, and
+// even an address such as 127.0.0.1 came back as a host name that could not be found. Once
+// for the process, never given back: sessions come and go until the app quits.
+static void start_winsock(void) {
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        WLog_ERR("com.mrng.core", "WSAStartup failed: %d", WSAGetLastError());
+    }
+}
+#endif
+
 RDPCore *rdpcore_create(const char *host, int port, const char *user,
                         const char *domain, const char *pass,
                         int width, int height, int scalePercent,
                         const char *sharePath, int useLegacyGraphics,
                         RDPCoreCallbacks cb, void *ctx) {
+#ifdef _WIN32
+    static pthread_once_t winsock = PTHREAD_ONCE_INIT;
+    pthread_once(&winsock, start_winsock);
+#endif
     RDPCore *core = calloc(1, sizeof(RDPCore));
     if (!core) return NULL;
     atomic_init(&core->stopRequested, false);
     pthread_mutex_init(&core->chanLock, NULL);
     core->clip = ClipboardCreate();
+    // Ony: one at a time. The helper makes a temp folder for the whole process the first
+    // time (com.freerdp.client.cliprdr.<pid>), and on Windows two sessions created together
+    // both find it missing; the one that loses fails, and so its session does not open.
+    pthread_mutex_lock(&fileContextLock);
     core->fileCtx = cliprdr_file_context_new(core);
+    pthread_mutex_unlock(&fileContextLock);
     if (!core->clip || !core->fileCtx) {
         // Without both there is no clipboard at all: the helper owns cliprdr->custom, so
         // the text and image paths would have nothing to find the core through.

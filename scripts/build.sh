@@ -96,6 +96,21 @@ else
         || die "missing prerequisites (above); run scripts/build.sh --install-deps, or set ONY_SKIP_DEPS_CHECK=1 to build anyway"
 fi
 
+# --- Windows: the RDP engine's C libraries (vcpkg.json) --------------------------------------
+
+if [ "$os" = windows ]; then
+    step "C libraries (vcpkg)"
+    # shellcheck source=../build/deps.env
+    . build/deps.env
+    vcpkg="${VCPKG_ROOT:+$VCPKG_ROOT/vcpkg.exe}"
+    [ -n "$vcpkg" ] && [ -x "$vcpkg" ] || vcpkg=$(command -v vcpkg 2>/dev/null || true)
+    [ -n "$vcpkg" ] || die "vcpkg not found: set VCPKG_ROOT (see build/deps.env)"
+    # Quick when nothing changed; the first time it builds FreeRDP and OpenSSL.
+    "$vcpkg" install --triplet "$WINDOWS_VCPKG_TRIPLET" --x-install-root=vcpkg_installed --no-print-usage
+    # Where crates/ony-engines-sys/build.rs finds them.
+    export ONY_VCPKG_INSTALLED="$root/vcpkg_installed/$WINDOWS_VCPKG_TRIPLET"
+fi
+
 cargo_flags=()
 [ "$profile" = release ] && cargo_flags+=(--release)
 
@@ -135,6 +150,11 @@ case "$os" in
 esac
 if printf '%s' "$links" | grep -q freerdp-server; then
     die "dist/$target/ony links the RDP test server: a test build was collected"
+fi
+# On Windows FreeRDP is inside ony.exe, so there is no library to see: the test server's
+# own message is looked for instead (c/test/RDPTestServer.c).
+if [ "$os" = windows ] && grep -aq 'rdptest: could not make the certificate' "$out/ony$exe"; then
+    die "dist/$target/ony$exe contains the RDP test server: a test build was collected"
 fi
 
 # --- Checks ----------------------------------------------------------------------------------

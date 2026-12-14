@@ -79,8 +79,9 @@ pub fn places(os: Os, env: impl Fn(&str) -> Option<PathBuf>) -> Option<Places> {
             Some(Places { config: dir.clone(), data: dir })
         }
         Os::Other => {
-            // XDG: relative values are invalid and ignored.
-            let absolute = |p: PathBuf| p.is_absolute().then_some(p);
+            // XDG: relative values are invalid and ignored. Absolute in XDG's sense, a POSIX
+            // path from the root, whatever system the code runs on.
+            let absolute = |p: PathBuf| p.has_root().then_some(p);
             let config =
                 env("XDG_CONFIG_HOME").and_then(absolute).or_else(|| home.as_ref().map(|h| h.join(".config")))?;
             let data =

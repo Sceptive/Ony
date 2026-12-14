@@ -161,6 +161,23 @@ case "$target" in
             say "WebView2" "MISSING: the Microsoft Edge WebView2 Runtime (Evergreen)"
             missing=1
         fi
+        # vcpkg builds FreeRDP, OpenSSL and zlib from vcpkg.json; scripts/build.sh installs
+        # them before each build, which is quick once they are there.
+        vcpkg="${VCPKG_ROOT:+$VCPKG_ROOT/vcpkg.exe}"
+        [ -n "$vcpkg" ] && [ -x "$vcpkg" ] || vcpkg=$(command -v vcpkg 2>/dev/null || true)
+        if [ -z "$vcpkg" ]; then
+            say "vcpkg" "MISSING: clone github.com/microsoft/vcpkg, run its bootstrap-vcpkg.bat, set VCPKG_ROOT"
+            missing=1
+        elif [ "$check_only" = 1 ]; then
+            if [ -f "vcpkg_installed/$WINDOWS_VCPKG_TRIPLET/lib/freerdp3.lib" ]; then
+                say "vcpkg" "$vcpkg; FreeRDP installed ($WINDOWS_VCPKG_TRIPLET)"
+            else
+                say "vcpkg" "$vcpkg; FreeRDP not installed yet (scripts/build.sh does it)"
+            fi
+        else
+            say "vcpkg" "$vcpkg: installing vcpkg.json ($WINDOWS_VCPKG_TRIPLET)"
+            "$vcpkg" install --triplet "$WINDOWS_VCPKG_TRIPLET" --x-install-root=vcpkg_installed --no-print-usage
+        fi
         ;;
     *) die "unsupported host $target" ;;
 esac

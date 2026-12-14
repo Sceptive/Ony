@@ -8,7 +8,7 @@
 //! Prints the port it listens on (127.0.0.1, TLS, a self-signed certificate, any account),
 //! paints a test picture on every desktop that comes up, and prints the input it receives.
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn main() {
     use ony_engines_sys::test_server::*;
     let seconds: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(120);
@@ -45,7 +45,7 @@ fn main() {
 }
 
 /// Bands of colour with a grid over them, in 32-pixel tiles (the most one update carries).
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 unsafe fn paint(server: *mut ony_engines_sys::test_server::RDPTestServer, w: i32, h: i32) {
     use ony_engines_sys::test_server::rdptest_paint;
     let mut tile = vec![0u8; 32 * 32 * 4];
@@ -80,7 +80,7 @@ unsafe fn paint(server: *mut ony_engines_sys::test_server::RDPTestServer, w: i32
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn main() {
     eprintln!("the RDP test server is built on macOS and Linux only");
 }

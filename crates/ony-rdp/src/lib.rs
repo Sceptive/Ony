@@ -20,9 +20,9 @@ pub mod trust;
 mod types;
 pub use types::*;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod session;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 #[path = "session_stub.rs"]
 mod session;
 pub use session::*;

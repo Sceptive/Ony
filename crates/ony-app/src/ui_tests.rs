@@ -184,13 +184,19 @@ async fn escape_in_a_question_is_its_cancel(cx: &mut TestAppContext) {
 /// Root binds Tab and Shift+Tab to step through the controls, and GPUI dispatches an action
 /// before any key listener, so without Ony's unbinding in the "Terminal" context the key
 /// moved the keyboard to a toolbar button and the shell never saw it.
-#[cfg(unix)]
 #[gpui_kit::test]
 async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(cx: &mut TestAppContext) {
     setup(cx);
     // `cat` holds the pseudo-terminal open and types nothing of its own; the terminal's own
-    // echo puts what is sent on the screen, so the cursor says a tab arrived.
-    let command = ony_term::Command { program: "/bin/cat".into(), ..Default::default() };
+    // echo puts what is sent on the screen, so the cursor says a tab arrived. On Windows
+    // `sort`, which reads to the end of its input before it writes, and the console echoes.
+    let program = if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        root.join("System32").join("sort.exe")
+    } else {
+        PathBuf::from("/bin/cat")
+    };
+    let command = ony_term::Command { program, ..Default::default() };
     let mut view = None;
     let window: AnyWindowHandle = cx
         .add_window(|window, cx| {
@@ -214,7 +220,7 @@ async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(c
         assert!(view.read(cx).focus_handle().is_focused(w), "Tab moved the keyboard out of the terminal");
     })
     .unwrap();
-    // Closed here, so `cat` and the thread reading it end with this test rather than in the
+    // Closed here, so the program and the thread reading it end with this test rather than in the
     // middle of another one.
     drop(view);
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
@@ -1045,7 +1051,7 @@ fn the_same_password_sealed_again_is_the_same_setting() {
 }
 
 /// An RDP tab against the tests' RDP server, in real time: the engine runs on its own thread.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod rdp {
     use std::sync::Arc;
     use std::time::Instant;

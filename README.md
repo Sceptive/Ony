@@ -100,6 +100,13 @@ scripts/build.sh --package       # plus the packages for this OS, in dist/
 scripts/build.sh --help          # all options
 ```
 
+On Windows, `scripts\build.ps1` runs the same `build.sh` from PowerShell or cmd, with the same
+options, in Git for Windows' bash (or MSYS2's, never WSL's):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 --debug --test
+```
+
 The package scripts read their signing and update settings from the environment. The settings are listed at the top of each script:
 
 - `scripts/package-macos.sh`: .app and DMG; Developer ID signing, notarization, Sparkle;

@@ -32,6 +32,10 @@ pub struct Command {
     /// Added to the environment the app was started with.
     pub env: Vec<(String, String)>,
     pub working_directory: Option<PathBuf>,
+    /// Windows: the arguments go on the command line as they are, not quoted for the C
+    /// runtime. For `cmd.exe /C <line>`, which parses its command line itself and would take
+    /// that quoting's `\"` as part of the line. No effect elsewhere.
+    pub verbatim_args: bool,
 }
 
 /// The size of the terminal in cells, and of one cell in pixels (programs may ask).
@@ -124,7 +128,7 @@ impl Session {
             drain_on_exit: true,
             env,
             #[cfg(windows)]
-            escape_args: true,
+            escape_args: !command.verbatim_args,
         };
         let pty = tty::new(&options, size.into(), 0)?;
         let (tx, events) = channel();

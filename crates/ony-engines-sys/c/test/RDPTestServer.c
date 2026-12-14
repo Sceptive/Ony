@@ -27,15 +27,25 @@
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
 
+// Ony: on Windows, Winsock for the sockets and OnyWin32.h for the pthread calls; a socket
+// is closed with closesocket there, and socklen_t is an int.
+#ifdef _WIN32
+#include "OnyWin32.h"
+#include <ws2tcpip.h>
+#define close_socket closesocket
+typedef int socklen_t;
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#define close_socket close
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <time.h>
-#include <unistd.h>
 
 // How long a session stays after the server ended it, for the client to read the last PDUs
 // and hang up first: closing on unread data would reset the connection under them.
@@ -86,6 +96,9 @@ struct RDPTestServer {
     RDPTestServerOptions options;
     int port;
     freerdp_listener *listener;
+#ifdef _WIN32
+    SOCKET socket;              // Ony: accepted from here; see listener_main
+#endif
     pthread_t listenerThread;
     atomic_bool stopping;
     atomic_bool listenerFinished;
@@ -446,6 +459,36 @@ static BOOL on_peer_accepted(freerdp_listener *listener, freerdp_peer *peer) {
 static void *listener_main(void *arg) {
     RDPTestServer *server = arg;
     freerdp_listener *listener = server->listener;
+#ifdef _WIN32
+    // Ony: FreeRDP's listener cannot take a socket it did not open on Windows
+    // (OpenFromSocket is FALSE there), and its Open does not say which port the system
+    // chose. So the server accepts here and hands each connection over the way FreeRDP's
+    // own listener does (libfreerdp/core/listener.c, freerdp_check_and_create_client).
+    while (!atomic_load(&server->stopping)) {
+        fd_set ready;
+        FD_ZERO(&ready);
+        FD_SET(server->socket, &ready);
+        const struct timeval wait = { .tv_sec = 0, .tv_usec = 50000 };
+        const int n = select(0, &ready, NULL, NULL, &wait);
+        if (n < 0) break;
+        if (n == 0) continue;
+        struct sockaddr_storage from = {0};
+        int length = sizeof from;
+        SOCKET client = accept(server->socket, (struct sockaddr *)&from, &length);
+        if (client == INVALID_SOCKET) {
+            if (WSAGetLastError() == WSAEWOULDBLOCK) continue;
+            break;
+        }
+        freerdp_peer *peer = freerdp_peer_new((int)client);
+        if (!peer) {
+            closesocket(client);
+            continue;
+        }
+        if (!freerdp_peer_set_local_and_hostname(peer, &from) || !on_peer_accepted(listener, peer)) {
+            freerdp_peer_free(peer);   // which closes the socket
+        }
+    }
+#else
     while (!atomic_load(&server->stopping)) {
         HANDLE handles[32];
         const DWORD count = listener->GetEventHandles(listener, handles, 32);
@@ -453,11 +496,20 @@ static void *listener_main(void *arg) {
         if (WaitForMultipleObjects(count, handles, FALSE, 50) == WAIT_FAILED) break;
         if (!listener->CheckFileDescriptor(listener)) break;
     }
+#endif
     atomic_store(&server->listenerFinished, true);
     return NULL;
 }
 
 // MARK: - Starting and stopping
+
+static void close_listener(RDPTestServer *server) {
+#ifdef _WIN32
+    closesocket(server->socket);   // Ony: the server's own (listener_main)
+#else
+    server->listener->Close(server->listener);
+#endif
+}
 
 RDPTestServer *rdptest_start(RDPTestServerOptions options) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
@@ -469,7 +521,17 @@ RDPTestServer *rdptest_start(RDPTestServerOptions options) {
     server->options = options;
     pthread_mutex_init(&server->lock, NULL);
 
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+#ifdef _WIN32
+    // Ony: Winsock counts its users; one more for each server, which is never given back,
+    // costs nothing in a test process.
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        pthread_mutex_destroy(&server->lock);
+        free(server);
+        return NULL;
+    }
+#endif
+    int fd = (int)socket(AF_INET, SOCK_STREAM, 0);
     // Ony: sin_len is the BSDs' own field; elsewhere the struct has no length in it.
 #ifdef __APPLE__
     struct sockaddr_in addr = { .sin_len = sizeof addr, .sin_family = AF_INET };
@@ -480,7 +542,7 @@ RDPTestServer *rdptest_start(RDPTestServerOptions options) {
     socklen_t length = sizeof addr;
     if (fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(fd, 16) != 0 ||
         getsockname(fd, (struct sockaddr *)&addr, &length) != 0) {
-        if (fd >= 0) close(fd);
+        if (fd >= 0) close_socket(fd);
         pthread_mutex_destroy(&server->lock);
         free(server);
         return NULL;
@@ -489,23 +551,29 @@ RDPTestServer *rdptest_start(RDPTestServerOptions options) {
 
     server->listener = freerdp_listener_new();
     if (!server->listener) {
-        close(fd);
+        close_socket(fd);
         pthread_mutex_destroy(&server->lock);
         free(server);
         return NULL;
     }
     server->listener->info = server;
     server->listener->PeerAccepted = on_peer_accepted;
+#ifdef _WIN32
+    // Ony: the server keeps the socket and accepts on it itself (listener_main).
+    server->socket = (SOCKET)fd;
+    if (false) {
+#else
     // The listener owns the socket from here, and closes it in Close.
     if (!server->listener->OpenFromSocket(server->listener, fd)) {
-        close(fd);
+#endif
+        close_socket(fd);
         freerdp_listener_free(server->listener);
         pthread_mutex_destroy(&server->lock);
         free(server);
         return NULL;
     }
     if (pthread_create(&server->listenerThread, NULL, listener_main, server) != 0) {
-        server->listener->Close(server->listener);
+        close_listener(server);
         freerdp_listener_free(server->listener);
         pthread_mutex_destroy(&server->lock);
         free(server);
@@ -529,7 +597,7 @@ void rdptest_free(RDPTestServer *server) {
     poll_until(&server->listenerFinished, 10);
     if (!atomic_load(&server->listenerFinished)) return;   // stuck: leaked, not freed under it
     pthread_join(server->listenerThread, NULL);
-    server->listener->Close(server->listener);
+    close_listener(server);
     freerdp_listener_free(server->listener);
 
     // No new session can start now. The running ones leave their loops within one turn.
