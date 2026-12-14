@@ -78,6 +78,7 @@ pub fn init(cx: &mut App) {
     ony_i18n::set_language(&Prefs::global(cx).language_choice());
     crate::theme::install(cx);
     crate::rdp_view::init(cx);
+    crate::db_view::init(cx);
 
     let ws = Some("Workspace");
     cx.bind_keys([

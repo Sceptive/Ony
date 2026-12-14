@@ -42,6 +42,18 @@ use crate::dialogs::{self, Choice, Style};
 use crate::sidebar::picture;
 use crate::strings::{t, tf};
 
+actions!(ony_db, [RunQuery]);
+
+/// The key context around a database tab.
+const KEY_CONTEXT: &str = "OnyDatabase";
+
+/// Shift-Return in the query panel runs, as Cmd-Return does. The binding names the editor
+/// inside a database tab, so it is as deep as the editor's own Shift-Return (a new line)
+/// and, bound after it, wins there; anywhere else Shift-Return is left alone.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("shift-enter", RunQuery, Some(&format!("{KEY_CONTEXT} > Input")))]);
+}
+
 /// What a tab connects to, from its connection.
 pub fn target(doc: &ony_core::Document, node: ony_core::NodeId) -> Target {
     let c = doc.cons();
@@ -510,6 +522,12 @@ impl DbView {
     #[cfg(test)]
     pub fn running(&self) -> bool {
         matches!(self.status, Status::Running { .. })
+    }
+
+    /// The text of the query tab shown.
+    #[cfg(test)]
+    pub fn query_text(&self, cx: &App) -> String {
+        self.editor().read(cx).value().to_string()
     }
 
     /// The query tabs' names, and the one shown.
@@ -1626,7 +1644,9 @@ impl Render for DbView {
         div()
             .id("db-tab")
             .test_support()
+            .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
+            .on_action(cx.listener(|v, _: &RunQuery, window, cx| v.run(window, cx)))
             .size_full()
             .min_w_0()
             .overflow_hidden()

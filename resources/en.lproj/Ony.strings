@@ -189,7 +189,7 @@
 "Ony.Editor.Db.No" = "No";
 
 /* A database tab */
-"Ony.Db.QueryPlaceholder" = "Type SQL here, then Run (⌘↩). With text selected, only that runs.";
+"Ony.Db.QueryPlaceholder" = "Type SQL here, then Run (⌘↩ or ⇧↩). With text selected, only that runs.";
 "Ony.Db.ThreadGone" = "The connection's thread stopped.";
 "Ony.Db.Loading" = "Loading…";
 "Ony.Db.NoObjects" = "No tables or views";
@@ -197,13 +197,13 @@
 "Ony.Db.Refresh" = "Reload the list";
 "Ony.Db.Connecting" = "Connecting…";
 "Ony.Db.ConnectFailed" = "Could not connect";
-"Ony.Db.RunHint" = "⌘↩ runs the query, Esc stops it";
+"Ony.Db.RunHint" = "⌘↩ or ⇧↩ runs the query, Esc stops it";
 "Ony.Db.Running" = "Running… %@";
 "Ony.Db.Finished" = "%1$@ rows in %2$@";
 "Ony.Db.Cancelled" = "Stopped.";
 "Ony.Db.FailedShort" = "Failed: see Messages";
 "Ony.Db.Run" = "Run";
-"Ony.Db.RunTip" = "Run the query, or the selected text (⌘↩)";
+"Ony.Db.RunTip" = "Run the query, or the selected text (⌘↩ or ⇧↩)";
 "Ony.Db.QueryTab" = "Query %@";
 "Ony.Db.NewQuery" = "New query tab";
 "Ony.Db.OpenSql" = "Open SQL file…";

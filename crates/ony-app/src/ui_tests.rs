@@ -340,6 +340,12 @@ async fn a_database_tab_runs_the_selection_and_keeps_its_query_tabs(cx: &mut Tes
     wait_until(cx, window, 10, |cx| !view.read(cx).running() && !view.read(cx).result_rows().is_empty());
     assert_eq!(cx.update(|cx| view.read(cx).result_rows()), vec![vec![vec!["2".to_owned()]]]);
 
+    // Shift-Return in the editor runs too, and types no new line over the selection.
+    in_window(cx, &|v, window, cx| v.select_in_query("SELECT 1 AS one;", window, cx));
+    cx.update_window(window, |_, w, cx| w.press("shift-enter", cx)).unwrap();
+    wait_until(cx, window, 10, |cx| view.read(cx).result_rows() == vec![vec![vec!["1".to_owned()]]]);
+    assert_eq!(cx.update(|cx| view.read(cx).query_text(cx)), "SELECT 1 AS one;\nSELECT 2 AS two;");
+
     // A second query tab; both are written into the connection once typing stops.
     in_window(cx, &|v, window, cx| {
         v.new_query(window, cx);
