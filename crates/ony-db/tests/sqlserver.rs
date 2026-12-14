@@ -32,6 +32,7 @@ fn server(test: &str) -> Option<Target> {
         database: database.to_owned(),
         tls: Tls::Require,
         trust_server_certificate: true,
+        pinned_certificate: None,
         read_only: false,
         local_port: None,
     })

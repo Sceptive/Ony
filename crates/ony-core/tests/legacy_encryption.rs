@@ -99,7 +99,9 @@ fn upgrades_a_file_from_175() {
     assert_eq!(doc.conf_version, "2.6");
     assert_eq!(doc.kdf_iterations, 1000);
     assert!(doc.accepts_master_password(PASSWORD));
-    assert_eq!(crypto::decrypt(&doc.protected, PASSWORD, 1000).as_deref(), Some(PROTECTED_MARKER));
+    // Signed from here on: the marker says so, and the file key's salt is new.
+    assert_eq!(crypto::decrypt(&doc.protected, PASSWORD, 1000).as_deref(), Some(crypto::SIGNED_MARKER));
+    assert!(doc.key_salt.is_some());
 
     let saved = serializer::serialize(&doc, PASSWORD).unwrap();
     assert!(saved.contains("ConfVersion=\"2.6\""));
@@ -182,8 +184,21 @@ mod reseal {
         }
         let id = doc.insert(node);
         doc.place(id, None, None);
-        let plan =
-            doc.reseal_secrets(|e| crypto::decrypt(e, "old", 1000), "new", 1000, crypto::Scheme::AesGcm).unwrap();
+        let plan = doc
+            .reseal_secrets(
+                |e| crypto::decrypt(e, "old", 1000),
+                &ony_core::keys::Keys::derive(
+                    &ony_core::keys::KeySpec {
+                        scheme: crypto::Scheme::AesGcm,
+                        kdf: ony_core::keys::Kdf::Pbkdf2Sha1,
+                        iterations: 1000,
+                        key_salt: None,
+                    },
+                    "new",
+                )
+                .unwrap(),
+            )
+            .unwrap();
         assert!(plan.unreadable.is_empty());
         plan.apply(&mut doc);
         for (k, v) in SECRETS {
@@ -201,8 +216,21 @@ mod reseal {
         let before = node.attr("Password").unwrap().to_owned();
         let id = doc.insert(node);
         doc.place(id, None, None);
-        let plan =
-            doc.reseal_secrets(|e| crypto::decrypt(e, "old", 1000), "new", 1000, crypto::Scheme::AesGcm).unwrap();
+        let plan = doc
+            .reseal_secrets(
+                |e| crypto::decrypt(e, "old", 1000),
+                &ony_core::keys::Keys::derive(
+                    &ony_core::keys::KeySpec {
+                        scheme: crypto::Scheme::AesGcm,
+                        kdf: ony_core::keys::Kdf::Pbkdf2Sha1,
+                        iterations: 1000,
+                        key_salt: None,
+                    },
+                    "new",
+                )
+                .unwrap(),
+            )
+            .unwrap();
         assert_eq!(plan.unreadable.iter().map(|u| u.1).collect::<Vec<_>>(), ["RDGatewayPassword"]);
         assert_eq!(doc.get(id).unwrap().attr("Password"), Some(before.as_str()));
     }

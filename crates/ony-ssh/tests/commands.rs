@@ -46,7 +46,7 @@ fn plain_ssh_matches_mremotenxt_but_quotes_the_known_hosts_path() {
             "-o",
             "UserKnownHostsFile=\"/Users/u/Library/Application Support/Ony/known_hosts\"",
             "-o",
-            "StrictHostKeyChecking=accept-new",
+            "StrictHostKeyChecking=ask",
             "root@db1",
         ]
     );
@@ -97,7 +97,7 @@ fn jump_hosts_get_the_apps_known_hosts_through_the_configuration() {
     assert_eq!(
         l.files[0].1,
         "Match all\n  UserKnownHostsFile \"/Users/u/Library/Application Support/Ony/known_hosts\"\n  \
-         StrictHostKeyChecking accept-new\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n"
+         StrictHostKeyChecking ask\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n"
     );
 }
 
@@ -118,7 +118,7 @@ fn jump_hosts_with_their_own_key_get_a_configuration() {
         "Host outer\n  IdentityFile \"/k/outer\"\n  IdentitiesOnly yes\n\n\
          Host inner\n  PubkeyAuthentication no\n\n\
          Match all\n  UserKnownHostsFile \"/Users/u/Library/Application Support/Ony/known_hosts\"\n  \
-         StrictHostKeyChecking accept-new\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n"
+         StrictHostKeyChecking ask\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n"
     );
     // The same chain gives the same file name.
     let again = command::ssh(&env(), &ep("u", "t", 22, SshAuth::Auto), &hops).unwrap();

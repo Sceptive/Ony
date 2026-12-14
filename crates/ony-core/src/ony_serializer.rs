@@ -7,7 +7,8 @@
 //! This is the raw writer. The app saves through `Document::save`, which adds Ony's rule that a
 //! file is never written under mRemoteNG's default password.
 
-use crate::crypto::{self, DEFAULT_PASSWORD};
+use crate::crypto::DEFAULT_PASSWORD;
+use crate::keys::{Kdf, KeySpec, Keys};
 use crate::model::{ConfCons, NodeId};
 use crate::schema::{self, Schema};
 use crate::serializer::SerializeError;
@@ -27,8 +28,25 @@ pub(crate) const MOST_DEPTH: usize = 512;
 const BANNER: &str = "# Written by Ony. Comments and formatting are not preserved when Ony saves.\n";
 
 /// Writes a document. `password` encrypts the nodes when the document uses whole-file
-/// encryption, and is unused otherwise.
+/// encryption, and is unused otherwise. Not signed: `Document::save` adds the `integrity`
+/// line, with keys it made once.
 pub fn serialize(doc: &ConfCons, password: &str) -> Result<String, SerializeError> {
+    if doc.full_file_encryption && password == DEFAULT_PASSWORD {
+        return Err(SerializeError::DefaultPasswordRefused);
+    }
+    if !doc.full_file_encryption {
+        return write(doc, None);
+    }
+    let keys = Keys::derive(&doc.key_spec(), password).ok_or(SerializeError::EncryptionFailed)?;
+    write(doc, Some(&keys))
+}
+
+/// [`serialize`] with the file's keys already made.
+pub fn serialize_with(doc: &ConfCons, keys: &Keys) -> Result<String, SerializeError> {
+    write(doc, Some(keys))
+}
+
+fn write(doc: &ConfCons, keys: Option<&Keys>) -> Result<String, SerializeError> {
     // No substituting 2.6 for an empty version, which is what the XML writer does: here the
     // field is written as it stands, or a confCons.xml with no ConfVersion would come back from
     // a save as 2.6. schema() falls back on its own for a version it does not know.
@@ -42,18 +60,22 @@ pub fn serialize(doc: &ConfCons, password: &str) -> Result<String, SerializeErro
     s.push_str(&format!("encryptionEngine: {}\n", scalar(&doc.encryption_engine)));
     s.push_str(&format!("blockCipherMode: {}\n", scalar(&doc.block_cipher_mode)));
     s.push_str(&format!("kdfIterations: {}\n", doc.kdf_iterations));
+    if let Kdf::Argon2id(params) = doc.kdf {
+        s.push_str("kdf: argon2id\n");
+        s.push_str(&format!("kdfParameters: {params}\n"));
+    }
+    if let Some(salt) = &doc.key_salt {
+        s.push_str(&format!("keySalt: {}\n", KeySpec::salt_text(salt)));
+    }
     s.push_str(&format!("fullFileEncryption: {}\n", doc.full_file_encryption));
     s.push_str(&format!("protected: {}\n", scalar(&doc.protected)));
     if doc.full_file_encryption {
-        if password == DEFAULT_PASSWORD {
-            return Err(SerializeError::DefaultPasswordRefused);
-        }
         // The plaintext is a whole YAML document holding only `nodes`, so reading it back is the
         // same work as reading a plain file. It is YAML, so it is not interchangeable with the
         // blob in a whole-file-encrypted confCons.xml, whose plaintext is XML.
         let plain = nodes_document(&nodes);
-        let sealed = crypto::encrypt_in(doc.scheme(), &plain, password, doc.kdf_iterations)
-            .ok_or(SerializeError::EncryptionFailed)?;
+        let sealed =
+            keys.ok_or(SerializeError::EncryptionFailed)?.seal(&plain).ok_or(SerializeError::EncryptionFailed)?;
         s.push_str(&format!("sealed: {}\n", scalar(&sealed)));
     } else {
         s.push_str(&nodes_document(&nodes));

@@ -41,7 +41,7 @@ fn profile() -> &'static PathBuf {
     })
 }
 
-fn setup(cx: &mut TestAppContext) {
+pub(crate) fn setup(cx: &mut TestAppContext) {
     profile();
     // Ony does real work on threads of its own -- the terminal's PTY reader, the RDP engine,
     // a scan's connects -- and they wake the interface from there. GPUI's test scheduler
@@ -520,7 +520,7 @@ async fn tab_twice_opens_the_switcher_which_switches_and_opens(cx: &mut TestAppC
 /// password again in the other cipher under the same master password, and saves the file.
 #[gpui_kit::test]
 async fn changing_the_encryption_reseals_and_saves_the_file(cx: &mut TestAppContext) {
-    use ony_core::crypto::{self, Scheme};
+    use ony_core::crypto::Scheme;
     setup(cx);
     let (path, _) = file_with_connection("encryption.ony");
     let (window, ws) = open(cx, &path);
@@ -543,7 +543,8 @@ async fn changing_the_encryption_reseals_and_saves_the_file(cx: &mut TestAppCont
     cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
 
     cx.update_window(window, |_, window, cx| {
-        ws.update(cx, |w, cx| w.change_encryption(Scheme::ChaCha20Poly1305, window, cx)).unwrap()
+        ws.update(cx, |w, cx| w.change_encryption(Scheme::ChaCha20Poly1305, ony_core::keys::Kdf::DEFAULT, window, cx))
+            .unwrap()
     })
     .unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
@@ -553,8 +554,167 @@ async fn changing_the_encryption_reseals_and_saves_the_file(cx: &mut TestAppCont
         ony_core::Opened::NeedsPassword(_) => panic!("the master password changed"),
     };
     let sealed = back.cons().encrypted_password(node).to_owned();
-    assert_eq!(crypto::decrypt_in(Scheme::ChaCha20Poly1305, &sealed, PASSWORD, 1000).as_deref(), Some("s3cret"));
+    let keys = ony_core::keys::Keys::derive(&back.cons().key_spec(), PASSWORD).unwrap();
+    assert_eq!(keys.scheme(), Scheme::ChaCha20Poly1305);
+    assert_eq!(keys.open(&sealed).as_deref(), Some("s3cret"));
     assert!(cx.update(|cx| !ws.read(cx).dirty), "saved");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// A file changed without its password (here, a host name) opens read-only with the question;
+/// accepting it makes it editable and saves it signed again.
+#[gpui_kit::test]
+async fn a_file_changed_outside_ony_opens_read_only_until_accepted(cx: &mut TestAppContext) {
+    use ony_core::document::Integrity;
+    use ony_core::ReadOnlyReason;
+    setup(cx);
+    let (path, _) = file_with_connection("tampered.ony");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("old.example.test", "evil.example.test")).unwrap();
+
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert_eq!(w.read_only_because(), Some(ReadOnlyReason::Tampered));
+        assert!(!w.editable());
+        assert!(w.tabs.is_empty(), "nothing is reopened from it");
+    });
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.accept_tampered(window, cx))).unwrap();
+    assert!(cx.update(|cx| ws.read(cx).editable()));
+    let saved = std::fs::read(&path).unwrap();
+    match ony_core::Document::open(&saved, Some(PASSWORD)).unwrap() {
+        ony_core::Opened::Ready(d) => assert_eq!(d.integrity(), Integrity::Verified),
+        ony_core::Opened::NeedsPassword(_) => panic!("the password changed"),
+    }
+    assert!(String::from_utf8_lossy(&saved).contains("evil.example.test"), "accepted as it was");
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// Locking: unsaved changes are saved first, the editor closes, the document goes, the tabs
+/// stay behind the lock pane; Reconnect asks for the password; unlocking shows the same tabs
+/// without reopening anything; being idle long enough locks it too.
+#[gpui_kit::test]
+async fn a_locked_file_keeps_its_tabs_and_forgets_its_password(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _) = file_with_connection("lock.ony");
+    let db = profile().join("lock.sqlite");
+    std::fs::write(&db, b"").unwrap();
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = ws.update(cx, |w, cx| {
+        let n = w.doc.as_ref().unwrap().cons().roots()[0];
+        w.change(
+            |c| {
+                let x = c.get_mut(n).unwrap();
+                x.set_attr("Protocol", "SQLite");
+                x.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, db.to_string_lossy());
+            },
+            cx,
+        );
+        n
+    });
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    assert!(cx.update(|cx| ws.read(cx).dirty), "an unsaved change");
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+
+    assert!(cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.lock_now(window, cx))).unwrap());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        assert!(!window.has_active_dialog(cx), "the editor closed");
+        let w = ws.read(cx);
+        assert!(w.doc.is_none() && w.locked.is_some() && w.locked_over_sessions());
+        assert!(!w.dirty && !w.editor_open);
+        assert_eq!(w.tabs.len(), 1, "the session stays open");
+    })
+    .unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("SQLite"), "the change was saved before locking");
+
+    // Reconnect wants the password first.
+    let id = cx.update(|cx| ws.read(cx).tabs[0].id);
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.reconnect(id, window, cx))).unwrap();
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    assert_eq!(cx.update(|cx| ws.read(cx).tabs[0].id), id, "nothing was reconnected");
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+
+    assert!(cx
+        .update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.try_unlock(PASSWORD, false, window, cx)))
+        .unwrap());
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert!(w.doc.is_some() && w.locked.is_none() && !w.relocked);
+        assert_eq!(w.tabs.len(), 1, "the same tab, nothing reopened");
+        assert_eq!(w.tabs[0].id, id);
+    });
+
+    // Idle past the setting (15 minutes by default) locks it; less does not.
+    let look = |cx: &mut TestAppContext, minutes: u64| {
+        let seen = crate::security::Watch { idle: Duration::from_secs(minutes * 60), ..Default::default() };
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.check_lock(&seen, window, cx))).unwrap();
+    };
+    look(cx, 14);
+    assert!(cx.update(|cx| ws.read(cx).locked.is_none()));
+    look(cx, 15);
+    assert!(cx.update(|cx| ws.read(cx).locked.is_some()));
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// S7: the window counts as showing a password while the connection editor (a dialog) is open,
+/// and not once it has closed.
+#[gpui_kit::test]
+async fn the_editor_keeps_the_window_from_capture(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("capture.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let shows = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.may_show_password(window, cx))).unwrap()
+    };
+    assert!(!shows(cx), "nothing secret on screen");
+    let node = cx.update(|cx| ws.read(cx).doc.as_ref().unwrap().cons().find_by_id(&id).unwrap());
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open_editor(node, false, window, cx))).unwrap();
+    cx.run_until_parked();
+    assert!(shows(cx), "the editor is open");
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+    cx.run_until_parked();
+    assert!(!shows(cx), "the editor closed");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// Touch ID: declined, the file stays locked; proved, the master password kept for the file is
+/// read and unlocks it. (The system is stood in for; the gate itself is a global flag the
+/// other tests must not see, so the unlock is asked for directly.)
+#[gpui_kit::test]
+async fn touch_id_unlocks_with_the_kept_password_only_when_proved(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _) = file_with_connection("owner.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    assert!(cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.lock_now(window, cx))).unwrap());
+
+    ony_platform::owner::set_test_answer(Some(false));
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.unlock_as_owner(window, cx))).unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| ws.read(cx).locked.is_some()), "declined: still locked");
+
+    ony_platform::owner::set_test_answer(Some(true));
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.unlock_as_owner(window, cx))).unwrap();
+    cx.run_until_parked();
+    ony_platform::owner::set_test_answer(None);
+    assert!(cx.update(|cx| ws.read(cx).doc.is_some()), "proved: unlocked with the kept password");
 
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
     cx.run_until_parked();
@@ -1615,6 +1775,8 @@ fn confcons_xml(name: &str, password: &str) -> (PathBuf, Vec<u8>) {
         let n = cons.insert(ony_core::model::Node::new("imported-1", "Imported", false, attributes));
         assert!(cons.place(n, None, None));
     }
+    // As mRemoteNG makes it: PBKDF2, which is all a confCons.xml can say.
+    doc.change_encryption(ony_core::crypto::Scheme::AesGcm, ony_core::keys::Kdf::Pbkdf2Sha1).expect("moved");
     // The XML writer, which only tests and onyprobe may use.
     let xml = ony_core::serializer::serialize(doc.cons(), password).expect("serialised");
     std::fs::write(&path, &xml).expect("written");

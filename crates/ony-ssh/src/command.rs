@@ -69,8 +69,8 @@ pub struct Launch {
 pub struct Environment {
     pub ssh: PathBuf,
     pub sftp: PathBuf,
-    /// The app's known_hosts, kept apart from `~/.ssh/known_hosts` so that a first connection
-    /// can be accepted without touching the person's own list.
+    /// The app's known_hosts, kept apart from `~/.ssh/known_hosts` so that a key the person
+    /// accepts in Ony does not touch their own list.
     pub known_hosts: PathBuf,
     /// Where generated ssh configurations go.
     pub config_dir: PathBuf,
@@ -140,7 +140,8 @@ pub(crate) fn common_args(
     args.push("-o".into());
     args.push(format!("UserKnownHostsFile={}", quoted(&env.known_hosts)?));
     args.push("-o".into());
-    args.push("StrictHostKeyChecking=accept-new".into());
+    // A machine's first key is a question (see `host_keys`), not taken on trust.
+    args.push("StrictHostKeyChecking=ask".into());
     Ok(files)
 }
 
@@ -180,7 +181,7 @@ pub fn jump_configuration(hops: &[Endpoint], known_hosts: &Path, system_config: 
         out.push('\n');
     }
     out.push_str(&format!(
-        "Match all\n  UserKnownHostsFile {}\n  StrictHostKeyChecking accept-new\n  Include ~/.ssh/config\n  Include {system_config}\n",
+        "Match all\n  UserKnownHostsFile {}\n  StrictHostKeyChecking ask\n  Include ~/.ssh/config\n  Include {system_config}\n",
         quoted(known_hosts)?
     ));
     Ok(out)

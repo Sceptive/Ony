@@ -24,6 +24,8 @@ pub struct Created {
 }
 
 /// What opening a file gave.
+// Made once per window opened and unpacked at once: boxing the document would only add a step.
+#[allow(clippy::large_enum_variant)]
 pub enum Loaded {
     Ready(Document),
     /// The file has a master password Ony does not have: the window asks for it.
@@ -70,8 +72,21 @@ pub fn open_default() -> Startup {
     create(&path)
 }
 
+/// Whether a master password is read from the secret store only after the person has proved
+/// they own the computer (Touch ID; see `ony_platform::owner`). Set at launch and from Settings.
+static OWNER_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_owner_gate(on: bool) {
+    OWNER_GATE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether unlocking goes through the owner check first: asked for, and possible here.
+pub fn owner_gate() -> bool {
+    OWNER_GATE.load(std::sync::atomic::Ordering::Relaxed) && secrets::enabled() && ony_platform::owner::available()
+}
+
 /// Opens a file, with its master password from ONY_PASSWORD or the secret store when
-/// there is one.
+/// there is one. With the owner check on, the store is not read here: the window asks first.
 pub fn open(path: &Path) -> Startup {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let loaded = match std::fs::read(&path) {
@@ -79,6 +94,7 @@ pub fn open(path: &Path) -> Startup {
         Ok(data) => {
             let password = match std::env::var("ONY_PASSWORD") {
                 Ok(p) => Some(p),
+                Err(_) if owner_gate() => None,
                 Err(_) => secrets::master_password(&path).unwrap_or_else(|e| {
                     eprintln!("ony: {e}");
                     None
@@ -101,7 +117,9 @@ pub fn unlock(data: &[u8], password: &str) -> Option<Document> {
     let ungrouped = ony_core::master_password::ungroup(typed);
     for candidate in [typed, ungrouped.as_str()] {
         if let Ok(Opened::Ready(doc)) = Document::open(data, Some(candidate)) {
-            if doc.read_only().is_none() {
+            // A file under the built-in password is not unlocked by it; one whose signature
+            // failed is, and says so once it is open.
+            if doc.read_only() != Some(ony_core::ReadOnlyReason::BuiltInPassword) {
                 return Some(doc);
             }
         }

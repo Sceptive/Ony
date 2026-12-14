@@ -17,7 +17,8 @@ Phase 1 (foundation and SSH) has started. Done so far:
 - **`ony-core`**: reads mRemoteNG's `confCons.xml`, schemas 2.5 to 2.9, and reads and writes
   Ony's own `.ony` ([docs/ONY_FORMAT.md](docs/ONY_FORMAT.md)). It also handles mRemoteNG's
   encryption (AES-GCM with PBKDF2-SHA1, and reading the AES-CBC scheme of 1.75 and older),
-  ChaCha20-Poly1305 as an alternative for a `.ony`, and Ony's master-password rules.
+  ChaCha20-Poly1305 as an alternative for a `.ony`, Argon2id keys and a tamper signature for a
+  `.ony`, and Ony's master-password rules.
 - **`onyprobe`**: reads a file in either format and says what Ony makes of it.
 - **`ony-ssh`**: the ssh and sftp commands for a connection, through its jump hosts;
   SSH key and agent login (`OnySSHAuth`, `OnySSHIdentityFile`, inheritable); and the askpass
@@ -43,6 +44,20 @@ anyone with the file can read every stored password. Ony reads those files but n
 - `mR3m` is refused as a new password.
 
 A file Ony protects still opens in mRemoteNG and mRemoteNXT: they ask for the password.
+
+## Security
+
+What Ony does beyond the master password is planned in
+[docs/ONY_SEC_PLAN.md](docs/ONY_SEC_PLAN.md), and set in **Settings › Security**:
+
+- new `.ony` files derive their keys with **Argon2id**, and every save is **signed**, so a file
+  changed outside Ony opens read-only until it is accepted;
+- an open file **locks** after a time without input, when the screen locks, or with File › Lock,
+  and can be **unlocked with Touch ID** when its password is kept in the Keychain;
+- a copied password is marked as concealed and **cleared from the clipboard** after 30 seconds;
+- ssh asks before trusting a machine's **first host key** and explains a changed one; a trusted
+  PostgreSQL certificate is **pinned** to the first one seen;
+- windows are **kept out of screen capture** while a password may be on screen.
 
 ## The connection file
 

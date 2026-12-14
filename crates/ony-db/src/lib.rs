@@ -17,6 +17,7 @@ mod connection;
 #[cfg(feature = "oracle")]
 mod oracle;
 mod postgres;
+pub use postgres::CHANGED_CERTIFICATE;
 pub mod readonly;
 mod sqlite;
 mod sqlserver;
@@ -94,6 +95,10 @@ pub struct Target {
     pub tls: Tls,
     /// Accept a server certificate that does not verify.
     pub trust_server_certificate: bool,
+    /// PostgreSQL, with the certificate trusted: the SHA-256 of the one to accept, in lower-case
+    /// hex; another is refused. None: whatever the server shows, which
+    /// [`Connection::certificate`](crate::Connection::certificate) then names, to remember.
+    pub pinned_certificate: Option<String>,
     /// The session is opened read-only where the engine can enforce that.
     pub read_only: bool,
     /// Reach the server at 127.0.0.1 on this port, an SSH tunnel's local end, while `host`
@@ -115,6 +120,7 @@ impl fmt::Debug for Target {
             .field("database", &self.database)
             .field("tls", &self.tls)
             .field("trust_server_certificate", &self.trust_server_certificate)
+            .field("pinned_certificate", &self.pinned_certificate)
             .field("read_only", &self.read_only)
             .finish()
     }
@@ -219,6 +225,11 @@ pub trait Session: Send {
     fn run(&mut self, run: &Run, out: &mut dyn FnMut(Event)) -> Result<(), RunError>;
     /// What stops a run of this session from another thread.
     fn cancel_handle(&self) -> CancelHandle;
+    /// The SHA-256, in lower-case hex, of the certificate the server showed, when the engine
+    /// lets Ony see it.
+    fn certificate(&self) -> Option<String> {
+        None
+    }
 }
 
 /// How a run ends early.

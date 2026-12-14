@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 aes = "0.8"
 aes-gcm = "0.10"
+argon2 = "0.5"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }
 chacha20poly1305 = "0.10"
@@ -17,9 +18,12 @@ getrandom = "0.2"
 # string and the style it was written in, so every value can stay a string: no serde, no
 # type coercion. It parses only; the writer is Ony's own (docs/ONY_FORMAT.md).
 granit-parser = "1.3"
+hmac = "0.12"
 md-5 = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 quick-xml = "0.37"
 sha1 = "0.10"
+sha2 = "0.10"
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1"

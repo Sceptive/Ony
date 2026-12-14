@@ -29,7 +29,10 @@ fn a_new_file_gets_a_random_password_and_never_the_builtin_one() {
     let back = format::read(saved.as_bytes(), DEFAULT_PASSWORD).unwrap();
     assert!(!back.accepts_master_password(DEFAULT_PASSWORD));
     assert!(back.accepts_master_password(&password));
-    assert_eq!(crypto::decrypt(&back.protected, &password, 1000).as_deref(), Some(PROTECTED_MARKER));
+    // Argon2id and signed: see tests/integrity.rs.
+    let keys = ony_core::keys::Keys::derive(&back.key_spec(), &password).unwrap();
+    assert_eq!(keys.open(&back.protected).as_deref(), Some(crypto::SIGNED_MARKER));
+    assert_eq!(back.kdf, ony_core::keys::Kdf::DEFAULT);
     assert_eq!(back.conf_version, "2.6");
 }
 
@@ -291,7 +294,10 @@ fn a_ony_file_under_the_builtin_password_is_read_only() {
     let mut doc = Document::new_empty_with("a real master password").unwrap();
     let text = doc.save().unwrap();
     // Reseal it under the built-in password, which is what an mR3m file is.
+    // An mR3m file is mRemoteNG's: PBKDF2, no file key.
     let cons = doc.cons_mut().unwrap();
+    cons.kdf = ony_core::keys::Kdf::Pbkdf2Sha1;
+    cons.key_salt = None;
     cons.protected = crypto::make_protected(DEFAULT_PASSWORD, cons.kdf_iterations).unwrap();
     let sealed = ony_core::ony_serializer::serialize(doc.cons(), DEFAULT_PASSWORD).unwrap();
     assert_eq!(Format::detect(text.as_bytes()), Format::Ony);

@@ -19,10 +19,10 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ony_core::model::{
-    default_port, DATABASE_PROTOCOLS, DB_NAME_ATTRIBUTE, DB_READ_ONLY_ATTRIBUTE, DB_TLS_ATTRIBUTE,
-    DB_TRUST_CERT_ATTRIBUTE, ICON_COLOR_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE, INHERIT_DB_READ_ONLY_ATTRIBUTE,
-    INHERIT_DB_TLS_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE,
-    INHERIT_KEEP_AWAKE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
+    default_port, DATABASE_PROTOCOLS, DB_CERTIFICATE_ATTRIBUTE, DB_NAME_ATTRIBUTE, DB_READ_ONLY_ATTRIBUTE,
+    DB_TLS_ATTRIBUTE, DB_TRUST_CERT_ATTRIBUTE, ICON_COLOR_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE,
+    INHERIT_DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE,
+    INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
 };
 use ony_core::{ConfCons, Document, NodeId};
 use ony_ssh::auth::{AUTH_ATTRIBUTE, IDENTITY_FILE_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE};
@@ -69,7 +69,7 @@ struct Field {
     inherit: Option<&'static str>,
 }
 
-const FIELDS: [Field; 9] = [
+const FIELDS: [Field; 10] = [
     Field { key: "Name", inherit: None },
     Field { key: "Descr", inherit: Some("InheritDescription") },
     Field { key: "Panel", inherit: Some("InheritPanel") },
@@ -80,6 +80,7 @@ const FIELDS: [Field; 9] = [
     Field { key: "Domain", inherit: Some("InheritDomain") },
     Field { key: IDENTITY_FILE_ATTRIBUTE, inherit: Some(INHERIT_IDENTITY_FILE_ATTRIBUTE) },
     Field { key: DB_NAME_ATTRIBUTE, inherit: Some(INHERIT_DB_NAME_ATTRIBUTE) },
+    Field { key: DB_CERTIFICATE_ATTRIBUTE, inherit: None },
 ];
 
 /// mRemoteNG's default `Icon` value: its own app icon. Ony shows the protocol's icon.
@@ -996,6 +997,19 @@ impl Editor {
                 cx,
             ));
         }
+        // The certificate a trusted PostgreSQL server is held to; emptied, the next is kept.
+        if s.protocol == "PostgreSQL" && !s.container && s.db_trust_cert {
+            let input =
+                Input::new(&self.input(DB_CERTIFICATE_ATTRIBUTE)).font_family(crate::fonts::MONO).into_any_element();
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.Db.Certificate"),
+                None,
+                input,
+                vec![t("Ony.Editor.Db.CertificateHint").to_owned()],
+                cx,
+            ));
+        }
         let (options, shown, current) = yes_no(s.db_read_only);
         let picker = self.menu_button(
             "db-read-only",
@@ -1038,7 +1052,7 @@ impl Editor {
                     move |_, _, cx| {
                         let text = copy_from.read(cx).value().to_string();
                         if !text.is_empty() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            crate::security::copy_secret(text, cx);
                         }
                     },
                 ),

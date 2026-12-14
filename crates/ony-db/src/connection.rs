@@ -27,6 +27,7 @@ enum Request {
 pub struct Connection {
     requests: mpsc::Sender<Request>,
     cancel: CancelHandle,
+    certificate: Option<String>,
 }
 
 impl Connection {
@@ -44,7 +45,8 @@ impl Connection {
                 }
             };
             let (requests, incoming) = mpsc::channel();
-            let connection = Connection { requests, cancel: session.cancel_handle() };
+            let connection =
+                Connection { requests, cancel: session.cancel_handle(), certificate: session.certificate() };
             if answer.send(Ok(connection)).is_err() {
                 return;
             }
@@ -54,6 +56,11 @@ impl Connection {
         // caller sees the channel close, and reports that as the failure.
         drop(spawned);
         opened
+    }
+
+    /// The SHA-256 of the server's certificate, in lower-case hex (see [`Session::certificate`]).
+    pub fn certificate(&self) -> Option<&str> {
+        self.certificate.as_deref()
     }
 
     /// The databases the session can see (see [`Session::databases`]).

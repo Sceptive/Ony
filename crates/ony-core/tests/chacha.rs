@@ -4,7 +4,8 @@
 //! ChaCha20-Poly1305, Ony's alternative to AES-GCM: the blob, a file sealed with it, and
 //! moving a file between the two.
 
-use ony_core::crypto::{self, Scheme, PROTECTED_MARKER};
+use ony_core::crypto::{self, Scheme, PROTECTED_MARKER, SIGNED_MARKER};
+use ony_core::keys::{KeySpec, Keys};
 use ony_core::model::make_connection;
 use ony_core::{Document, Opened, PasswordCheck};
 
@@ -92,7 +93,8 @@ fn changing_the_scheme_reseals_everything_and_back() {
     assert_eq!(doc.master_password(), password, "the master password stays");
     let sealed = doc.cons().encrypted_password(doc.cons().roots()[0]).to_owned();
     assert_ne!(sealed, before);
-    assert!(crypto::decrypt(&sealed, &password, 1000).is_none(), "no AES-GCM blob is left");
+    let aes = Keys::derive(&KeySpec { scheme: Scheme::AesGcm, ..doc.cons().key_spec() }, &password).unwrap();
+    assert!(aes.open(&sealed).is_none(), "no AES-GCM blob is left");
     assert_eq!(secret(&doc).as_deref(), Some("s3cret"));
 
     let saved = doc.save().unwrap();
@@ -102,7 +104,10 @@ fn changing_the_scheme_reseals_everything_and_back() {
         Opened::NeedsPassword(check) => check,
         Opened::Ready(_) => panic!("opened without its password"),
     };
-    assert!(matches!(check, PasswordCheck::Sealed { scheme: Scheme::ChaCha20Poly1305, .. }));
+    assert!(matches!(
+        check,
+        PasswordCheck::Sealed { spec: ony_core::keys::KeySpec { scheme: Scheme::ChaCha20Poly1305, .. }, .. }
+    ));
     assert!(check.accepts(&password));
     assert!(!check.accepts("wrong password 1"));
     let mut back = ready(Document::open(saved.as_bytes(), Some(&password)).unwrap());
@@ -110,14 +115,17 @@ fn changing_the_scheme_reseals_everything_and_back() {
     assert_eq!(secret(&back).as_deref(), Some("s3cret"));
     // A secret set afterwards is sealed in the file's scheme.
     let fresh = back.encrypt_secret("new one").unwrap();
-    assert_eq!(crypto::decrypt_in(Scheme::ChaCha20Poly1305, &fresh, &password, 1000).as_deref(), Some("new one"));
+    let keys = Keys::derive(&back.cons().key_spec(), &password).unwrap();
+    assert_eq!(keys.scheme(), Scheme::ChaCha20Poly1305);
+    assert_eq!(keys.open(&fresh).as_deref(), Some("new one"));
 
     // And back to AES-GCM, as mRemoteNG writes it.
     back.change_scheme(Scheme::AesGcm).unwrap();
     let saved = back.save().unwrap();
     assert!(saved.contains("encryptionEngine: AES\n") && saved.contains("blockCipherMode: GCM\n"));
     let again = ready(Document::open(saved.as_bytes(), Some(&password)).unwrap());
-    assert_eq!(crypto::decrypt(&again.cons().protected, &password, 1000).as_deref(), Some(PROTECTED_MARKER));
+    let keys = Keys::derive(&again.cons().key_spec(), &password).unwrap();
+    assert_eq!(keys.open(&again.cons().protected).as_deref(), Some(SIGNED_MARKER));
     assert_eq!(secret(&again).as_deref(), Some("s3cret"));
 }
 
@@ -143,7 +151,10 @@ fn a_whole_file_sealed_with_chacha_opens_with_its_password_only() {
     assert!(!saved.contains("192.0.2.40"), "the nodes are sealed");
     assert!(matches!(
         Document::open(saved.as_bytes(), Some("wrong password 1")).unwrap(),
-        Opened::NeedsPassword(PasswordCheck::Sealed { scheme: Scheme::ChaCha20Poly1305, .. })
+        Opened::NeedsPassword(PasswordCheck::Sealed {
+            spec: ony_core::keys::KeySpec { scheme: Scheme::ChaCha20Poly1305, .. },
+            ..
+        })
     ));
     let back = ready(Document::open(saved.as_bytes(), Some(&password)).unwrap());
     assert_eq!(back.cons().all_nodes().len(), 1);

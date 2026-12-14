@@ -34,6 +34,7 @@ fn server(test: &str) -> Option<Target> {
         database: database.to_owned(),
         tls: Tls::Require,
         trust_server_certificate: true,
+        pinned_certificate: None,
         read_only: false,
         local_port: None,
     })
@@ -235,6 +236,15 @@ fn tls_is_checked_unless_the_certificate_is_trusted() {
         rows(&run(&conn, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")),
         vec![vec![vec![text("t")]]]
     );
+    // Trusted as it is, the certificate is named, to remember; remembered, only it is accepted.
+    let sha = conn.certificate().expect("the certificate is named").to_owned();
+    assert_eq!(sha.len(), 64, "{sha}");
+    target.pinned_certificate = Some(sha.to_uppercase());
+    open(target.clone());
+    target.pinned_certificate = Some("00".repeat(32));
+    let refused = block_on(Connection::open(target.clone())).unwrap().err().expect("another is refused");
+    assert!(refused.contains(ony_db::CHANGED_CERTIFICATE) && refused.contains(&sha), "{refused}");
+    target.pinned_certificate = None;
     // The test server's certificate is self-signed: checked, it is refused.
     target.trust_server_certificate = false;
     let refused = block_on(Connection::open(target.clone())).unwrap().err().expect("refused");

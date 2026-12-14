@@ -29,6 +29,7 @@ use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use chacha20poly1305::ChaCha20Poly1305;
 use md5::{Digest, Md5};
 use sha1::Sha1;
+use zeroize::Zeroizing;
 
 type Gcm16 = AesGcm<Aes256, U16>;
 
@@ -71,7 +72,7 @@ impl Scheme {
         }
     }
 
-    fn nonce_len(self) -> usize {
+    pub(crate) fn nonce_len(self) -> usize {
         match self {
             Scheme::AesGcm => NONCE_LEN,
             Scheme::ChaCha20Poly1305 => CHACHA_NONCE_LEN,
@@ -86,6 +87,10 @@ pub const DEFAULT_PASSWORD: &str = "mR3m";
 /// The plaintext mRemoteNG seals into the root `Protected` attribute when a custom master
 /// password is set.
 pub const PROTECTED_MARKER: &str = "ThisIsProtected";
+/// The plaintext sealed into a `.ony` that carries an `integrity` line: a file whose marker says
+/// so and whose line is missing has been tampered with, and only the password can make the
+/// marker. See `crate::keys`.
+pub const SIGNED_MARKER: &str = "ThisIsProtected;integrity=1";
 /// The plaintext sealed when the file uses the default password.
 pub const UNPROTECTED_MARKER: &str = "ThisIsNotProtected";
 
@@ -94,7 +99,7 @@ pub const UNPROTECTED_MARKER: &str = "ThisIsNotProtected";
 /// file (0, negative, two billion) used to stop or hang the app.
 pub const KDF_ITERATIONS_RANGE: RangeInclusive<i64> = 1..=50_000;
 
-const SALT_LEN: usize = 16;
+pub(crate) const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 16;
 const CHACHA_NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
@@ -110,11 +115,11 @@ const STRICT: GeneralPurpose = GeneralPurpose::new(
 
 /// PBKDF2-HMAC-SHA1. `None` when `iterations` is outside [`KDF_ITERATIONS_RANGE`]: a count
 /// read from a file can make a derivation fail, never stop the app.
-pub fn pbkdf2_sha1(password: &str, salt: &[u8], iterations: i64, key_len: usize) -> Option<Vec<u8>> {
+pub fn pbkdf2_sha1(password: &str, salt: &[u8], iterations: i64, key_len: usize) -> Option<Zeroizing<Vec<u8>>> {
     if !KDF_ITERATIONS_RANGE.contains(&iterations) {
         return None;
     }
-    let mut key = vec![0u8; key_len];
+    let mut key = Zeroizing::new(vec![0u8; key_len]);
     pbkdf2::pbkdf2_hmac::<Sha1>(password.as_bytes(), salt, iterations as u32, &mut key);
     Some(key)
 }
@@ -133,9 +138,29 @@ pub fn decrypt_in(scheme: Scheme, base64: &str, password: &str, iterations: i64)
     if blob.len() <= SALT_LEN + nonce_len + TAG_LEN {
         return None;
     }
+    let key = pbkdf2_sha1(password, &blob[..SALT_LEN], iterations, 32)?;
+    open_blob(scheme, &blob, |_| Some(key.clone()))
+}
+
+/// Opens a blob of `scheme` with the cipher key `key_for` gives for its salt. The layout and
+/// the AAD are the same whatever made the key.
+pub(crate) fn open_with_key(
+    scheme: Scheme,
+    base64: &str,
+    key_for: impl Fn(&[u8]) -> Option<Zeroizing<Vec<u8>>>,
+) -> Option<String> {
+    let blob = STRICT.decode(base64).ok()?;
+    if blob.len() <= SALT_LEN + scheme.nonce_len() + TAG_LEN {
+        return None;
+    }
+    open_blob(scheme, &blob, key_for)
+}
+
+fn open_blob(scheme: Scheme, blob: &[u8], key_for: impl Fn(&[u8]) -> Option<Zeroizing<Vec<u8>>>) -> Option<String> {
+    let nonce_len = scheme.nonce_len();
     let (salt, rest) = blob.split_at(SALT_LEN);
     let (nonce, sealed) = rest.split_at(nonce_len);
-    let key = pbkdf2_sha1(password, salt, iterations, 32)?;
+    let key = key_for(salt)?;
     let payload = Payload { msg: sealed, aad: salt };
     let plain = match scheme {
         Scheme::AesGcm => Gcm16::new_from_slice(&key).ok()?.decrypt(GenericArray::from_slice(nonce), payload).ok()?,
@@ -155,11 +180,22 @@ pub fn encrypt(plaintext: &str, password: &str, iterations: i64) -> Option<Strin
 /// `iterations` is out of range, or the system has no randomness to give: never an empty
 /// string, which a caller could store over a real password.
 pub fn encrypt_in(scheme: Scheme, plaintext: &str, password: &str, iterations: i64) -> Option<String> {
+    seal_with_key(scheme, plaintext, |salt| pbkdf2_sha1(password, salt, iterations, 32))
+}
+
+/// Seals `plaintext` in `scheme` with a fresh random salt and nonce, the cipher key being what
+/// `key_for` gives for the salt.
+pub(crate) fn seal_with_key(
+    scheme: Scheme,
+    plaintext: &str,
+    key_for: impl Fn(&[u8]) -> Option<Zeroizing<Vec<u8>>>,
+) -> Option<String> {
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
     getrandom::getrandom(&mut salt).ok()?;
     getrandom::getrandom(&mut nonce).ok()?;
-    seal(scheme, plaintext, password, iterations, &salt, &nonce[..scheme.nonce_len()])
+    let key = key_for(&salt)?;
+    seal_key(scheme, plaintext, &key, &salt, &nonce[..scheme.nonce_len()])
 }
 
 /// [`encrypt`] with the salt and nonce given, for tests that need the same bytes every run.
@@ -186,11 +222,16 @@ pub fn encrypt_chacha_with(
 
 fn seal(scheme: Scheme, plaintext: &str, password: &str, iterations: i64, salt: &[u8], nonce: &[u8]) -> Option<String> {
     let key = pbkdf2_sha1(password, salt, iterations, 32)?;
+    seal_key(scheme, plaintext, &key, salt, nonce)
+}
+
+/// Seals with a given cipher key, salt and nonce: the one place a blob is put together.
+pub(crate) fn seal_key(scheme: Scheme, plaintext: &str, key: &[u8], salt: &[u8], nonce: &[u8]) -> Option<String> {
     let payload = Payload { msg: plaintext.as_bytes(), aad: salt };
     let sealed = match scheme {
-        Scheme::AesGcm => Gcm16::new_from_slice(&key).ok()?.encrypt(GenericArray::from_slice(nonce), payload).ok()?,
+        Scheme::AesGcm => Gcm16::new_from_slice(key).ok()?.encrypt(GenericArray::from_slice(nonce), payload).ok()?,
         Scheme::ChaCha20Poly1305 => {
-            ChaCha20Poly1305::new_from_slice(&key).ok()?.encrypt(GenericArray::from_slice(nonce), payload).ok()?
+            ChaCha20Poly1305::new_from_slice(key).ok()?.encrypt(GenericArray::from_slice(nonce), payload).ok()?
         }
     };
     let mut out = Vec::with_capacity(salt.len() + nonce.len() + sealed.len());

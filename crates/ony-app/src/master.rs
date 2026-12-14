@@ -16,7 +16,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ony_core::crypto::Scheme;
 use ony_core::document::ProtectError;
+use ony_core::keys::Kdf;
 use ony_core::master_password::{self, PolicyError};
+use ony_core::ReadOnlyReason;
 use ony_platform::secrets;
 
 use crate::dialogs::{self, Choice, Style};
@@ -66,10 +68,44 @@ impl Workspace {
             )
         });
         focus.update(cx, |s, cx| s.focus(window, cx));
+        if crate::startup::owner_gate() {
+            self.unlock_as_owner(window, cx);
+        }
+    }
+
+    /// Asks for Touch ID (or the Mac's password), then reads the master password from the
+    /// secret store and unlocks with it. Does nothing more when the person declines or the
+    /// store has none; the unlock dialog stays for the password to be typed.
+    pub(crate) fn unlock_as_owner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else { return };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (tx, rx) = futures::channel::oneshot::channel();
+        ony_platform::owner::authenticate(&tf("Ony.Owner.Reason", &[&name]), move |ok| {
+            let _ = tx.send(ok);
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if !rx.await.unwrap_or(false) {
+                return;
+            }
+            let Ok(Some(password)) = secrets::master_password(&path) else { return };
+            let password = zeroize::Zeroizing::new(password);
+            let _ = this.update_in(cx, |w, window, cx| {
+                if w.try_unlock(&password, false, window, cx) {
+                    window.close_dialog(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Tries a password on the locked file. Returns whether it opened.
-    fn try_unlock(&mut self, password: &str, remember: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn try_unlock(
+        &mut self,
+        password: &str,
+        remember: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(data) = &self.locked else { return true };
         let Some(doc) = crate::startup::unlock(data, password) else { return false };
         if remember {
@@ -102,19 +138,69 @@ impl Workspace {
     }
 
     fn after_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Unlocked after a lock: the sessions are still there, and nothing is reopened.
+        if std::mem::take(&mut self.relocked) {
+            return;
+        }
         // A locked confCons.xml is converted here instead of in after_open, which could not
         // see its format before the password opened it.
         if self.convert_if_imported(window, cx) {
+            return;
+        }
+        if self.read_only_because() == Some(ReadOnlyReason::Tampered) {
+            self.ask_tampered(window, cx);
             return;
         }
         // The tabs of last time, as for a file that opened without asking.
         self.restore_sessions(window, cx);
     }
 
+    /// The question for a file whose signature does not match: something without its
+    /// password changed it, perhaps a host a stored password would be sent to. It stays
+    /// read-only, and last session's tabs are not reopened from it, until the person has
+    /// looked at it and accepts it as it is.
+    pub(crate) fn ask_tampered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only_because() != Some(ReadOnlyReason::Tampered) || window.has_active_dialog(cx) {
+            return;
+        }
+        let this = cx.entity().downgrade();
+        let name = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        dialogs::ask(
+            window,
+            cx,
+            t("Ony.Tampered.Title"),
+            tf("Ony.Tampered.Body", &[&name]),
+            vec![
+                Choice::cancel(t("Ony.Protect.KeepReadOnly")),
+                Choice::new(t("Ony.Tampered.Accept"), Style::Danger, move |window, cx| {
+                    let _ = this.update(cx, |w, cx| w.accept_tampered(window, cx));
+                }),
+            ],
+        );
+    }
+
+    /// Takes a tampered file as it is and saves it, which signs it anew.
+    pub(crate) fn accept_tampered(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        if let Err(e) = doc.accept_as_is() {
+            self.save_error = Some(e.to_string());
+            return;
+        }
+        self.dirty = true;
+        self.save_now(cx);
+        self.refresh_tree(cx);
+        cx.notify();
+    }
+
     /// The question for a file under mRemoteNG's built-in password, which protects nothing:
     /// protect it now with a new random password, or keep it read-only.
     pub(crate) fn ask_protect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.doc.as_ref().is_some_and(|d| d.read_only().is_some()) {
+        if self.read_only_because() != Some(ReadOnlyReason::BuiltInPassword) {
             return;
         }
         let this = cx.entity().downgrade();
@@ -189,24 +275,32 @@ impl Workspace {
         if !self.editable() || window.has_active_dialog(cx) {
             return;
         }
-        let Some(current) = self.doc.as_ref().map(|d| d.scheme()) else { return };
+        let Some((current, current_kdf)) = self.doc.as_ref().map(|d| (d.scheme(), d.kdf())) else { return };
         let ws = cx.entity().downgrade();
-        let form = cx.new(|_| EncryptionForm { ws, current, chosen: current, error: None });
+        let form = cx.new(|_| EncryptionForm {
+            ws,
+            current,
+            chosen: current,
+            current_kdf,
+            chosen_kdf: current_kdf,
+            error: None,
+        });
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.w(px(480.)).close_button(false).overlay_closable(false).child(form.clone())
         });
     }
 
-    /// Seals every stored password again in `scheme`, under the same master password, and
-    /// saves the file.
+    /// Seals every stored password again in `scheme`, with keys `kdf` makes, under the same
+    /// master password, and saves the file.
     pub(crate) fn change_encryption(
         &mut self,
         scheme: Scheme,
+        kdf: Kdf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let Some(doc) = self.doc.as_mut() else { return Ok(()) };
-        let unreadable = doc.change_scheme(scheme).map_err(|e| e.to_string())?;
+        let unreadable = doc.change_encryption(scheme, kdf).map_err(|e| e.to_string())?;
         self.dirty = true;
         self.save_now(cx);
         if !unreadable.is_empty() {
@@ -289,7 +383,7 @@ impl Workspace {
                         )
                         .child(Button::new("shown-copy").small().label(t("Ony.Password.Copy")).on_click({
                             let password = password.clone();
-                            move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(password.clone()))
+                            move |_, _, cx| crate::security::copy_secret(password.clone(), cx)
                         }))
                         .child(Button::new("shown-save").small().label(t("Ony.Password.SaveToFile")).on_click({
                             let (password, path) = (password.clone(), path.clone());
@@ -435,6 +529,13 @@ impl Render for UnlockForm {
                     .flex()
                     .justify_end()
                     .gap_2()
+                    .when(crate::startup::owner_gate(), |d| {
+                        d.child(Button::new("unlock-owner").outline().label(t("Ony.Owner.Action")).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                let _ = this.ws.update(cx, |w, cx| w.unlock_as_owner(window, cx));
+                            }),
+                        ))
+                    })
                     .child(
                         Button::new("unlock-cancel")
                             .label(t("Delete.Cancel"))
@@ -540,18 +641,28 @@ pub(crate) fn scheme_name(s: Scheme) -> &'static str {
     }
 }
 
-/// The dialog to change the cipher: the two schemes, the one in use marked.
+/// The name a key derivation goes by in the dialog.
+pub(crate) fn kdf_name(k: Kdf) -> String {
+    match k {
+        Kdf::Pbkdf2Sha1 => "PBKDF2-SHA1".to_owned(),
+        Kdf::Argon2id(p) => format!("Argon2id ({} MiB)", p.m_kib / 1024),
+    }
+}
+
+/// The dialog to change the cipher and the key derivation, the ones in use marked.
 pub struct EncryptionForm {
     ws: WeakEntity<Workspace>,
     current: Scheme,
     chosen: Scheme,
+    current_kdf: Kdf,
+    chosen_kdf: Kdf,
     error: Option<String>,
 }
 
 impl EncryptionForm {
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let scheme = self.chosen;
-        let result = self.ws.update(cx, |w, cx| w.change_encryption(scheme, window, cx)).unwrap_or(Ok(()));
+        let (scheme, kdf) = (self.chosen, self.chosen_kdf);
+        let result = self.ws.update(cx, |w, cx| w.change_encryption(scheme, kdf, window, cx)).unwrap_or(Ok(()));
         match result {
             Ok(()) => window.close_dialog(cx),
             Err(e) => {
@@ -581,13 +692,34 @@ impl Render for EncryptionForm {
             let button = if s == self.chosen { button.primary() } else { button.outline() };
             div().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
         });
+        // Argon2id with the file's own costs if it has them, else a new file's.
+        let argon = match self.current_kdf {
+            k @ Kdf::Argon2id(_) => k,
+            Kdf::Pbkdf2Sha1 => Kdf::DEFAULT,
+        };
+        let derivations = [argon, Kdf::Pbkdf2Sha1].into_iter().map(|k| {
+            let (key, note) = match k {
+                Kdf::Argon2id(_) => ("kdf-argon2id", t("Ony.Encryption.Argon2Note")),
+                Kdf::Pbkdf2Sha1 => ("kdf-pbkdf2", t("Ony.Encryption.Pbkdf2Note")),
+            };
+            let label = if k == self.current_kdf { tf("Ony.Encryption.InUse", &[&kdf_name(k)]) } else { kdf_name(k) };
+            let button = Button::new(key).label(label).w_full().on_click(cx.listener(move |this, _, _, cx| {
+                this.chosen_kdf = k;
+                cx.notify();
+            }));
+            let button = if k == self.chosen_kdf { button.primary() } else { button.outline() };
+            div().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
+        });
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Title")))
             .child(Label::new(t("Ony.Encryption.Body")).text_sm())
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Cipher")))
             .children(options)
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Kdf")))
+            .children(derivations)
             .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(cx.theme().danger).child(e)))
             .child(
                 div()
@@ -602,7 +734,7 @@ impl Render for EncryptionForm {
                     .child(
                         Button::new("encryption-apply")
                             .label(t("Master.Apply"))
-                            .disabled(self.chosen == self.current)
+                            .disabled(self.chosen == self.current && self.chosen_kdf == self.current_kdf)
                             .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
                     ),
             )
@@ -754,7 +886,7 @@ impl Render for CreateForm {
                             .tooltip(t("Ony.Password.Copy"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let text = this.password.read(cx).value().to_string();
-                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                crate::security::copy_secret(text, cx);
                                 this.copied = true;
                                 cx.notify();
                             })),

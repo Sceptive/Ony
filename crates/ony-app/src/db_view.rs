@@ -71,6 +71,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId) -> Target {
             _ => ony_db::Tls::Require,
         },
         trust_server_certificate: c.db_trust_cert(node),
+        pinned_certificate: Some(c.db_certificate(node)).filter(|s| !s.is_empty()).map(str::to_owned),
         read_only: c.db_read_only(node),
         local_port: None,
     }
@@ -296,6 +297,9 @@ pub enum DbEvent {
     Close,
     /// The query tabs changed: [`DbView::saved_queries`] has what to keep.
     Queries,
+    /// The server's certificate, trusted as it is, was seen for the first time: its SHA-256,
+    /// to remember in the connection (`OnyDbCertificate`).
+    Certificate(String),
 }
 
 impl EventEmitter<DbEvent> for DbView {}
@@ -419,6 +423,12 @@ impl DbView {
             let _ = this.update_in(cx, |v, window, cx| {
                 match opened {
                     Ok(conn) => {
+                        if v.target.trust_server_certificate && v.target.pinned_certificate.is_none() {
+                            if let Some(sha) = conn.certificate() {
+                                v.target.pinned_certificate = Some(sha.to_owned());
+                                cx.emit(DbEvent::Certificate(sha.to_owned()));
+                            }
+                        }
                         v.conn = Some(conn);
                         v.phase = Phase::Up;
                         v.load_databases(cx);

@@ -10,6 +10,7 @@
 //! Sort alphabetically, Edit, then Quick Connect. Panels are mRemoteNXT's too: a tab goes
 //! into the panel its connection's `Panel` attribute names, "General" when it names none.
 
+use ony_core::ReadOnlyReason;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -117,6 +118,9 @@ pub(crate) struct OpenTab {
     pub settings: u64,
     /// They changed since: the tab offers to connect again with the new ones.
     pub stale: bool,
+    /// ssh refused the machine because its key is not the one known for it (see
+    /// `ony_ssh::host_keys`): the tab says so and offers to forget the old key.
+    pub host_key_changed: Option<ony_ssh::host_keys::Changed>,
 }
 
 /// A question from ssh the stored passwords could not answer, waiting for the person.
@@ -190,6 +194,11 @@ pub struct Workspace {
     pub(crate) switcher: Option<crate::switcher::Switcher>,
     /// The run of quick plain Tabs so far: when the last came, and how many.
     pub(crate) tab_run: Option<(Instant, u32)>,
+    /// The window was locked over open sessions (see `lock`): unlocking shows them again.
+    pub(crate) relocked: bool,
+    /// The last key pressed in this window, for idle time where the system does not tell.
+    pub(crate) last_input: Instant,
+    pub(crate) lock_watch: Option<Task<()>>,
 
     paths: Arc<Paths>,
     asks: mpsc::UnboundedSender<(Ask, u64)>,
@@ -200,6 +209,8 @@ pub struct Workspace {
 
     /// A master password to show once: a file just created or protected anew.
     pub(crate) shown_password: Option<(PathBuf, Created)>,
+    /// Whether the window was last kept out of screen capture (S7); None before the first frame.
+    capture_hidden: Option<bool>,
     /// A conversion that just happened, as (the confCons.xml, the .ony): said once in a strip
     /// the person dismisses. Not state that outlives the window, so there is no banner.
     pub(crate) converted: Option<(PathBuf, PathBuf)>,
@@ -376,6 +387,9 @@ impl Workspace {
             recent: Vec::new(),
             switcher: None,
             tab_run: None,
+            relocked: false,
+            last_input: Instant::now(),
+            lock_watch: None,
             paths: Arc::new(Paths::detect()),
             asks,
             pending: Vec::new(),
@@ -383,6 +397,7 @@ impl Workspace {
             answer_masked: false,
             remember_answer: false,
             shown_password: created,
+            capture_hidden: None,
             converted: None,
             to_create,
             quick_field,
@@ -401,6 +416,7 @@ impl Workspace {
             sidebar_save: None,
         };
         w.refresh_tree(cx);
+        w.start_lock_watch(window, cx);
         // What needs the window's dialogs waits until the window is up.
         cx.defer_in(window, |w, window, cx| w.after_open(window, cx));
         w
@@ -415,6 +431,8 @@ impl Workspace {
             self.ask_unlock(window, cx);
         } else if self.convert_if_imported(window, cx) {
             // A collision is being asked about; what happens next waits on the answer.
+        } else if self.read_only_because() == Some(ReadOnlyReason::Tampered) {
+            self.ask_tampered(window, cx);
         } else if self.doc.as_ref().is_some_and(|d| d.read_only().is_some()) {
             self.ask_protect(window, cx);
         } else {
@@ -563,6 +581,11 @@ impl Workspace {
 
     pub(crate) fn doc(&self) -> Option<&Document> {
         self.doc.as_ref()
+    }
+
+    /// Why the open file is read-only, if it is.
+    pub(crate) fn read_only_because(&self) -> Option<ReadOnlyReason> {
+        self.doc.as_ref().and_then(|d| d.read_only())
     }
 
     pub(crate) fn editable(&self) -> bool {
@@ -1134,7 +1157,18 @@ impl Workspace {
         self.next_tab += 1;
         let name = self.unique_title(&name).into();
         let settings = self.fingerprint(source);
-        self.tabs.push(OpenTab { id, name, panel, source, kind, body, _started: started, settings, stale: false });
+        self.tabs.push(OpenTab {
+            id,
+            name,
+            panel,
+            source,
+            kind,
+            body,
+            _started: started,
+            settings,
+            stale: false,
+            host_key_changed: None,
+        });
         self.activate(id, window, cx);
         self.persist_sessions(cx);
     }
@@ -1148,6 +1182,7 @@ impl Workspace {
                 window,
                 move |w, _, event: &crate::db_view::DbEvent, window, cx| match event {
                     crate::db_view::DbEvent::Queries => w.keep_queries(id, cx),
+                    crate::db_view::DbEvent::Certificate(sha) => w.keep_certificate(id, sha, cx),
                     crate::db_view::DbEvent::Close => {
                         w.close_id(id, cx);
                         if let Some(next) = w.active {
@@ -1173,9 +1208,14 @@ impl Workspace {
         }
         let Some(Body::Terminal(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) else { return };
         let view = view.clone();
-        self._subscriptions.push(cx.subscribe(&view, move |w, _, event: &TerminalEvent, cx| match event {
+        self._subscriptions.push(cx.subscribe(&view, move |w, view, event: &TerminalEvent, cx| match event {
             TerminalEvent::Exited => {
-                if Prefs::global(cx).close_tab_on_disconnect() {
+                // A refused host key is said in the tab, which stays open to say it.
+                let changed = view.read(cx).screen().and_then(|s| ony_ssh::host_keys::changed(&s.text()));
+                if let Some(tab) = w.tabs.iter_mut().find(|t| t.id == id) {
+                    tab.host_key_changed = changed.clone();
+                }
+                if changed.is_none() && Prefs::global(cx).close_tab_on_disconnect() {
                     w.close_id(id, cx);
                 }
                 cx.notify();
@@ -1186,6 +1226,9 @@ impl Workspace {
 
     /// Starts a tab's connection again, in the same tab.
     pub(crate) fn reconnect(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked.is_some() {
+            return self.ask_unlock(window, cx);
+        }
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
         let (source, kind) = (tab.source, tab.kind.clone());
         let fresh = match &kind {
@@ -1204,9 +1247,48 @@ impl Workspace {
             tab._started = started;
             tab.settings = settings;
             tab.stale = false;
+            tab.host_key_changed = None;
         }
         self.watch_tab(id, window, cx);
         self.activate(id, window, cx);
+    }
+
+    /// Takes the key ssh refused out of Ony's known_hosts and connects again, so that ssh asks
+    /// about the key the machine offers now.
+    pub(crate) fn forget_host_key(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(changed) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.host_key_changed.clone()) else {
+            return;
+        };
+        if let Err(e) = ony_ssh::host_keys::forget(&self.paths.data.join("known_hosts"), &changed.host) {
+            self.save_error = Some(e);
+            cx.notify();
+            return;
+        }
+        self.reconnect(id, window, cx);
+    }
+
+    /// Whether a password may be on screen: the new master password's notice, a dialog (the
+    /// connection editor and the master-password dialogs are), or a question from ssh.
+    pub(crate) fn may_show_password(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.shown_password.is_some() || !self.pending.is_empty() || window.has_active_dialog(cx)
+    }
+
+    /// Keeps the window out of screen capture as Settings › Security says (docs/ONY_SEC_PLAN.md,
+    /// S7), telling the system only when that changes.
+    fn keep_from_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hidden = match Prefs::global(cx).hide_from_capture().as_str() {
+            "always" => true,
+            "never" => false,
+            _ => self.may_show_password(window, cx),
+        };
+        if self.capture_hidden == Some(hidden) {
+            return;
+        }
+        use raw_window_handle::HasWindowHandle;
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            ony_platform::capture::set_hidden(handle.as_raw(), hidden);
+        }
+        self.capture_hidden = Some(hidden);
     }
 
     /// Opens a local shell, for trying the terminal without a file.
@@ -1751,6 +1833,25 @@ impl Workspace {
         );
     }
 
+    /// Remembers the certificate a trusted PostgreSQL server first showed, in its connection,
+    /// so that a different one is refused next time. Saved with the file, as any change.
+    pub(crate) fn keep_certificate(&mut self, id: u64, sha: &str, cx: &mut Context<Self>) {
+        let Some(Source::File(n)) = self.tabs.iter().find(|t| t.id == id).map(|t| t.source) else { return };
+        let Some(doc) = &self.doc else { return };
+        if doc.read_only().is_some() || doc.cons().get(n).is_none() || doc.cons().db_certificate(n) == sha {
+            return;
+        }
+        let sha = sha.to_owned();
+        self.change(
+            |c| {
+                if let Some(node) = c.get_mut(n) {
+                    node.set_attr(ony_core::model::DB_CERTIFICATE_ATTRIBUTE, sha);
+                }
+            },
+            cx,
+        );
+    }
+
     /// Every database tab's queries, before the file is saved or the window closes.
     fn keep_all_queries(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<u64> = self.tabs.iter().filter(|t| matches!(t.body, Body::Database(_))).map(|t| t.id).collect();
@@ -2073,9 +2174,10 @@ impl Workspace {
         let app_menu = {
             let this = this.clone();
             let can_change = self.doc.is_some() && editable;
-            let can_protect = self.doc.as_ref().is_some_and(|d| d.read_only().is_some());
+            let can_protect = self.read_only_because() == Some(ReadOnlyReason::BuiltInPassword);
+            let can_lock = self.doc.is_some() && !can_protect;
             move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-                let (a, b, c, d) = (this.clone(), this.clone(), this.clone(), this.clone());
+                let (a, b, c, d, e) = (this.clone(), this.clone(), this.clone(), this.clone(), this.clone());
                 menu.item(PopupMenuItem::new(t("Menu.NewWindow")).on_click(|_, _, cx| cx.dispatch_action(&NewWindow)))
                     .item(PopupMenuItem::new(t("Menu.NewFile")).on_click(|_, _, cx| app::new_file(cx)))
                     .item(PopupMenuItem::new(t("Menu.OpenFile")).on_click(|_, _, cx| app::open_file(cx)))
@@ -2095,6 +2197,9 @@ impl Workspace {
                             let _ = d.update(cx, |w, cx| w.ask_change_encryption(window, cx));
                         },
                     ))
+                    .item(PopupMenuItem::new(t("Ony.Menu.Lock")).disabled(!can_lock).on_click(move |_, window, cx| {
+                        let _ = e.update(cx, |w, cx| w.lock_now(window, cx));
+                    }))
                     .item(PopupMenuItem::new(t("Ony.Protect.Action")).disabled(!can_protect).on_click(
                         move |_, window, cx| {
                             let _ = b.update(cx, |w, cx| w.ask_protect(window, cx));
@@ -2433,12 +2538,45 @@ impl Workspace {
             })
     }
 
-    fn render_prompt(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn render_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.pending.first()?;
+        let tab = self.tabs.iter().find(|t| t.id == p.tab).map(|t| t.name.clone()).unwrap_or_default();
+        if let Some(q) = ony_ssh::host_keys::question(&p.ask.prompt) {
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary)
+                    .child(Label::new(tf("Ony.Prompt.Asks", &[&tab])).text_xs())
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(tf("Ony.HostKey.NewTitle", &[&q.host])))
+                    .child(Label::new(tf("Ony.HostKey.NewBody", &[&q.key_type])).text_sm())
+                    .child(div().font_family(crate::fonts::MONO).child(q.fingerprint.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(Button::new("host-key-trust").primary().label(t("Ony.HostKey.Trust")).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.answer.update(cx, |s, cx| s.set_value("yes", window, cx));
+                                    this.reply(true, window, cx)
+                                }),
+                            ))
+                            .child(
+                                Button::new("host-key-refuse")
+                                    .label(t("Ony.HostKey.Refuse"))
+                                    .on_click(cx.listener(|this, _, window, cx| this.reply(false, window, cx))),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
         let kind = classify(&p.ask.prompt);
         let secret = !matches!(kind, Prompt::Confirm { .. });
         let passphrase = matches!(kind, Prompt::Passphrase { ref key } if !key.is_empty());
-        let tab = self.tabs.iter().find(|t| t.id == p.tab).map(|t| t.name.clone()).unwrap_or_default();
         Some(
             div()
                 .flex()
@@ -2481,7 +2619,8 @@ impl Workspace {
                             })),
                     )
                 })
-                .when(!secret, |d| d.child(Label::new(t("Ony.Prompt.Confirm")).text_xs())),
+                .when(!secret, |d| d.child(Label::new(t("Ony.Prompt.Confirm")).text_xs()))
+                .into_any_element(),
         )
     }
 
@@ -2551,7 +2690,44 @@ impl Workspace {
     }
 
     fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.locked_over_sessions() {
+            return self.render_lock_pane(cx);
+        }
         let body = self.render_body(cx);
+        if let Some((id, changed)) = self.active_tab().and_then(|t| Some((t.id, t.host_key_changed.clone()?))) {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .bg(cx.theme().danger.opacity(0.15))
+                        .text_sm()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tf("Ony.HostKey.ChangedTitle", &[&changed.host])),
+                        )
+                        .child(tf("Ony.HostKey.ChangedBody", &[&changed.key_type]))
+                        .child(div().font_family(crate::fonts::MONO).child(changed.fingerprint.clone()))
+                        .child(
+                            div().flex().child(
+                                Button::new("forget-host-key")
+                                    .small()
+                                    .danger()
+                                    .label(t("Ony.HostKey.Forget"))
+                                    .on_click(cx.listener(move |w, _, window, cx| w.forget_host_key(id, window, cx))),
+                            ),
+                        ),
+                )
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element();
+        }
         // A tab that could not start has its own Reconnect, which takes the new settings.
         let Some(tab) = self.active_tab().filter(|t| t.stale && !matches!(t.body, Body::Message(_))) else {
             return body;
@@ -2727,6 +2903,7 @@ impl Render for Workspace {
                 self.answer.update(cx, |s, cx| s.set_masked(secret, window, cx));
             }
         }
+        self.keep_from_capture(window, cx);
         let title = app::window_title(self.path.as_deref(), self.dirty);
         if title != self.title_shown {
             window.set_window_title(&title);
@@ -2759,6 +2936,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|w, _: &ChangeMasterPassword, window, cx| w.ask_change_password(window, cx)))
             .on_action(cx.listener(|w, _: &ChangeEncryption, window, cx| w.ask_change_encryption(window, cx)))
+            .on_action(cx.listener(|w, _: &LockFile, window, cx| {
+                w.lock_now(window, cx);
+            }))
             .on_action(cx.listener(|w, _: &ImportSshConfig, window, cx| w.ask_import_ssh_config(window, cx)))
             .size_full()
             .flex()
@@ -2814,7 +2994,7 @@ pub(crate) fn settings_fingerprint(doc: &Document, node: NodeId) -> u64 {
     use std::hash::{Hash, Hasher};
     // What an open tab takes without connecting again: the cosmetic attributes, and
     // "keep the desktop awake", which `RdpView::set_target` applies to the session as it is.
-    const IGNORED: [&str; 11] = [
+    const IGNORED: [&str; 12] = [
         "Name",
         "Descr",
         "Icon",
@@ -2825,8 +3005,10 @@ pub(crate) fn settings_fingerprint(doc: &Document, node: NodeId) -> u64 {
         "Expanded",
         ony_core::model::KEEP_AWAKE_ATTRIBUTE,
         ony_core::model::INHERIT_KEEP_AWAKE_ATTRIBUTE,
-        // Written by the database tab itself, as its queries are typed.
+        // Written by the database tab itself, as its queries are typed and when it first
+        // sees a trusted server's certificate.
         ony_core::model::DB_QUERIES_ATTRIBUTE,
+        ony_core::model::DB_CERTIFICATE_ATTRIBUTE,
     ];
     let c = doc.cons();
     let mut nodes = Vec::new();

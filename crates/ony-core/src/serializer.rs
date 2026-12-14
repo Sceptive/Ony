@@ -28,11 +28,18 @@ pub enum SerializeError {
     /// cannot be read back. Only `.ony` reports this; see `ony_serializer::MOST_DEPTH`.
     #[error("the folders are nested too deeply to save")]
     TooDeep,
+    /// The document's keys come from Argon2id, which a `confCons.xml` has no way to say, so
+    /// what was written could not be opened again.
+    #[error("confCons.xml cannot hold keys made with Argon2id")]
+    KeysNotForXml,
 }
 
 /// Writes a document. `password` encrypts the content when the document uses whole-file
 /// encryption, and is unused otherwise.
 pub fn serialize(doc: &ConfCons, password: &str) -> Result<String, SerializeError> {
+    if doc.kdf != crate::keys::Kdf::Pbkdf2Sha1 {
+        return Err(SerializeError::KeysNotForXml);
+    }
     let version = if doc.conf_version.is_empty() { "2.6" } else { doc.conf_version.as_str() };
     let schema = schema::schema(version);
     let mut body = String::new();

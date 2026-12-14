@@ -97,8 +97,12 @@ fn crypto_refuses_iteration_counts_outside_the_range() {
         assert!(!crypto::password_is_correct(&protected, MASTER, count));
         assert!(!PasswordCheck::Sealed {
             protected: protected.clone(),
-            iterations: count,
-            scheme: ony_core::crypto::Scheme::AesGcm
+            spec: ony_core::keys::KeySpec {
+                scheme: ony_core::crypto::Scheme::AesGcm,
+                kdf: ony_core::keys::Kdf::Pbkdf2Sha1,
+                iterations: count,
+                key_salt: None,
+            },
         }
         .accepts(MASTER));
         let mut doc = ConfCons::new("AES", "GCM", count, true, protected.clone(), "2.6");

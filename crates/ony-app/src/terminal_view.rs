@@ -169,9 +169,8 @@ impl TerminalView {
         &self.focus
     }
 
-    /// For the tests: the screen as it is now, which says what the program was sent.
-    /// Only the terminal's key test reads it, and that runs where `/bin/cat` is.
-    #[cfg(all(test, unix))]
+    /// The screen as it is now: what the program last printed, for reading ssh's refusal of a
+    /// changed host key once it has ended, and for the tests.
     pub(crate) fn screen(&self) -> Option<Screen> {
         self.session.as_ref().map(Session::screen)
     }

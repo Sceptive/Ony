@@ -34,6 +34,7 @@ actions!(
         ToggleTabBars,
         ChangeMasterPassword,
         ChangeEncryption,
+        LockFile,
         ImportSshConfig,
         Quit,
         EditSelected,
@@ -75,6 +76,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Prefs::load());
     // Before any file opens: it decides whether its master password comes from the store.
     ony_platform::secrets::set_enabled(Prefs::global(cx).use_keychain());
+    crate::startup::set_owner_gate(Prefs::global(cx).unlock_with_owner());
     cx.set_global(OpenWindows::default());
     ony_i18n::set_language(&Prefs::global(cx).language_choice());
     crate::theme::install(cx);
@@ -93,6 +95,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(sk("cmd-shift-s", "ctrl-shift-alt-s"), SaveAs, ws),
         KeyBinding::new(sk("cmd-w", "ctrl-shift-w"), CloseTab, ws),
         KeyBinding::new(sk("cmd-shift-w", "ctrl-shift-alt-w"), CloseWindow, ws),
+        KeyBinding::new(sk("ctrl-cmd-l", "ctrl-alt-l"), LockFile, ws),
         KeyBinding::new(sk("cmd-=", "ctrl-="), ZoomIn, ws),
         KeyBinding::new(sk("cmd-+", "ctrl-+"), ZoomIn, ws),
         KeyBinding::new(sk("cmd--", "ctrl--"), ZoomOut, ws),
@@ -183,6 +186,7 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action(t("Ony.Menu.SaveAs"), SaveAs),
                 MenuItem::action(t("Ony.Menu.ChangeMasterPassword"), ChangeMasterPassword),
                 MenuItem::action(t("Ony.Menu.ChangeEncryption"), ChangeEncryption),
+                MenuItem::action(t("Ony.Menu.Lock"), LockFile),
                 MenuItem::separator(),
                 MenuItem::action(t("Menu.CloseTab"), CloseTab),
                 MenuItem::action(t("Menu.CloseWindow"), CloseWindow),

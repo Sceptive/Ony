@@ -113,6 +113,12 @@ impl Workspace {
         if k.is_modifier_key() {
             return false;
         }
+        self.last_input = Instant::now();
+        // Locked: the tabs and the connections are not this keyboard's until it unlocks.
+        if self.locked.is_some() {
+            self.tab_run = None;
+            return false;
+        }
         if k.key == "tab" && !k.modifiers.modified() {
             return self.tab_pressed(Instant::now(), window, cx);
         }

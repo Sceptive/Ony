@@ -9,6 +9,7 @@ mod dialogs;
 mod editor;
 mod fonts;
 mod keygen;
+mod lock;
 mod look;
 mod master;
 mod prefs;
@@ -16,6 +17,7 @@ mod rdp_view;
 mod save;
 #[cfg(feature = "screenshot")]
 mod screenshot;
+mod security;
 mod settings;
 mod shortcuts;
 mod sidebar;

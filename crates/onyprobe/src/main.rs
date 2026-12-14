@@ -102,7 +102,7 @@ fn report(doc: &ConfCons, password: &str, found: Format) {
             if doc.uses_legacy_encryption() {
                 crypto::legacy_decrypt(sealed, key).is_some()
             } else {
-                crypto::decrypt_in(doc.scheme(), sealed, key, doc.kdf_iterations).is_some()
+                ony_core::keys::Keys::derive(&doc.key_spec(), key).and_then(|k| k.open(sealed)).is_some()
             }
         })
         .count();

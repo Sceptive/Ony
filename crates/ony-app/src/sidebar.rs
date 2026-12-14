@@ -530,6 +530,7 @@ impl Workspace {
             .border_color(cx.theme().border)
             .bg(cx.theme().sidebar)
             .when(self.doc.as_ref().and_then(|d| d.read_only()).is_some(), |d| {
+                let tampered = self.read_only_because() == Some(ony_core::ReadOnlyReason::Tampered);
                 d.child(
                     // A muted strip, as OpenMango's notices: the warning colour faint behind
                     // the text, with its icon and a line under it.
@@ -554,15 +555,25 @@ impl Workspace {
                                         .flex_none()
                                         .text_color(cx.theme().warning),
                                 )
-                                .child(div().flex_1().min_w_0().child(t("Ony.ReadOnly"))),
+                                .child(div().flex_1().min_w_0().child(if tampered {
+                                    t("Ony.Tampered.Strip")
+                                } else {
+                                    t("Ony.ReadOnly")
+                                })),
                         )
-                        .child(
+                        .child(if tampered {
+                            gpui_kit::component::button::Button::new("accept-tampered")
+                                .xsmall()
+                                .outline()
+                                .label(t("Ony.Tampered.Review"))
+                                .on_click(cx.listener(|w, _, window, cx| w.ask_tampered(window, cx)))
+                        } else {
                             gpui_kit::component::button::Button::new("protect-later")
                                 .xsmall()
                                 .outline()
                                 .label(t("Ony.Protect.Action"))
-                                .on_click(cx.listener(|w, _, window, cx| w.ask_protect(window, cx))),
-                        ),
+                                .on_click(cx.listener(|w, _, window, cx| w.ask_protect(window, cx)))
+                        }),
                 )
             })
             .when(self.locked.is_some(), |d| {

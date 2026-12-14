@@ -123,9 +123,18 @@ fn handler(log: Log, passphrase: &'static str) -> Handler {
         log.lock().unwrap().push(prompt.to_owned());
         match classify(prompt) {
             Prompt::Passphrase { .. } => Some(passphrase.to_owned()),
+            // A new machine's key, which Ony asks the person about: trusted here.
+            Prompt::Confirm { text } if ony_ssh::host_keys::question(&text).is_some() => Some("yes".to_owned()),
             _ => None,
         }
     })
+}
+
+/// How many of the prompts logged were questions about a new host key, and how many were not.
+fn split_host_keys(log: &Log) -> (usize, usize) {
+    let all = log.lock().unwrap().clone();
+    let keys = all.iter().filter(|p| ony_ssh::host_keys::question(p).is_some()).count();
+    (keys, all.len() - keys)
 }
 
 /// Runs `ssh … echo ok` and returns whether it printed ok, and its stderr.
@@ -181,8 +190,12 @@ fn key_with_passphrase_is_answered_through_askpass() {
         run(&dir, &ep(sshd.port, SshAuth::Key { identity_file: key.clone() }), &[], handler(log.clone(), PASSPHRASE));
     assert!(ok, "ssh failed: {err}");
     let prompts = log.lock().unwrap().clone();
-    assert_eq!(prompts.len(), 1, "{prompts:?}");
-    assert_eq!(classify(&prompts[0]), Prompt::Passphrase { key: key.display().to_string() });
+    // First the new key, as a question (StrictHostKeyChecking=ask), then the passphrase.
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    let asked = ony_ssh::host_keys::question(&prompts[0]).expect("the new key is asked about");
+    assert_eq!(asked.host, format!("[127.0.0.1]:{}", sshd.port));
+    assert!(asked.fingerprint.starts_with("SHA256:"), "{asked:?}");
+    assert_eq!(classify(&prompts[1]), Prompt::Passphrase { key: key.display().to_string() });
 
     // The new host key went into the app's known_hosts, at the path with the space.
     let known = dir.join("App Support/known_hosts");
@@ -242,7 +255,9 @@ fn two_jump_hosts_each_with_its_own_key() {
     let (ok, err) =
         run(&dir, &ep(target.port, SshAuth::Key { identity_file: k_target }), &hops, handler(log.clone(), PASSPHRASE));
     assert!(ok, "ssh through two hops failed: {err}");
-    assert_eq!(log.lock().unwrap().len(), 1, "only the target's key has a passphrase");
+    let (keys, others) = split_host_keys(&log);
+    assert_eq!(keys, 3, "each machine's first key is asked about: both hops and the target");
+    assert_eq!(others, 1, "only the target's key has a passphrase");
 }
 
 #[test]
@@ -292,6 +307,17 @@ fn a_changed_host_key_is_refused() {
     let (ok, err) = run(&dir, &target, &[], handler(Log::default(), ""));
     assert!(!ok);
     assert!(err.contains("REMOTE HOST IDENTIFICATION HAS CHANGED"), "{err}");
+
+    // Ony reads the warning, forgets the old key, and the next connection asks again.
+    let changed = ony_ssh::host_keys::changed(&err).expect("the warning is read");
+    assert_eq!(changed.host, format!("[127.0.0.1]:{}", sshd.port));
+    ony_ssh::host_keys::forget(&known.join("known_hosts"), &changed.host).unwrap();
+    assert!(!known.join("known_hosts.old").exists(), "the old key is not kept aside");
+    let log = Log::default();
+    let (ok, err) = run(&dir, &target, &[], handler(log.clone(), ""));
+    assert!(ok, "{err}");
+    let asked = log.lock().unwrap().iter().find_map(|p| ony_ssh::host_keys::question(p)).expect("asked again");
+    assert_eq!(asked.fingerprint, changed.fingerprint, "the key asked about is the one that was offered");
 }
 
 #[test]
@@ -370,7 +396,9 @@ fn a_tunnel_through_two_jump_hosts_carries_bytes() {
     write_files(&launch).unwrap();
     let tunnel = Tunnel::start(&launch, &broker.env(Path::new(env!("CARGO_BIN_EXE_ony-askpass"))), local).unwrap();
     tunnel.waiter().wait(Duration::from_secs(20)).expect("the tunnel opens");
-    assert_eq!(log.lock().unwrap().len(), 1, "the inner hop's passphrase, asked once");
+    let (keys, others) = split_host_keys(&log);
+    assert_eq!(keys, 2, "both hops' first keys are asked about");
+    assert_eq!(others, 1, "the inner hop's passphrase, asked once");
 
     let mut s = TcpStream::connect(("127.0.0.1", tunnel.port())).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

@@ -92,6 +92,10 @@ pub const INHERIT_DB_TLS_ATTRIBUTE: &str = "InheritOnyDbTls";
 /// "true": accept a server certificate that does not verify.
 pub const DB_TRUST_CERT_ATTRIBUTE: &str = "OnyDbTrustCert";
 pub const INHERIT_DB_TRUST_CERT_ATTRIBUTE: &str = "InheritOnyDbTrustCert";
+/// PostgreSQL with the certificate trusted: the SHA-256 (lower-case hex) of the certificate the
+/// server first showed, which Ony accepts from then on and no other. Empty or absent: the next
+/// one shown is remembered. Not inherited: it belongs to one server.
+pub const DB_CERTIFICATE_ATTRIBUTE: &str = "OnyDbCertificate";
 /// "true": the connection only reads.
 pub const DB_READ_ONLY_ATTRIBUTE: &str = "OnyDbReadOnly";
 pub const INHERIT_DB_READ_ONLY_ATTRIBUTE: &str = "InheritOnyDbReadOnly";
@@ -162,6 +166,10 @@ pub struct ConfCons {
     pub encryption_engine: String,
     pub block_cipher_mode: String,
     pub kdf_iterations: i64,
+    /// How the keys are made: PBKDF2-SHA1 unless a `.ony` says Argon2id.
+    pub kdf: crate::keys::Kdf,
+    /// The file key's salt (`keySalt` in a `.ony`); see `crate::keys`.
+    pub key_salt: Option<[u8; 16]>,
     pub full_file_encryption: bool,
     /// The root `Protected` blob: the marker sealed under the master password.
     pub protected: String,
@@ -185,6 +193,8 @@ impl ConfCons {
             encryption_engine: encryption_engine.into(),
             block_cipher_mode: block_cipher_mode.into(),
             kdf_iterations,
+            kdf: crate::keys::Kdf::Pbkdf2Sha1,
+            key_salt: None,
             full_file_encryption,
             protected: protected.into(),
             conf_version: conf_version.into(),
@@ -481,6 +491,11 @@ impl ConfCons {
 
     pub fn db_trust_cert(&self, n: NodeId) -> bool {
         self.resolved(n, DB_TRUST_CERT_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE) == Some("true")
+    }
+
+    /// What [`DB_CERTIFICATE_ATTRIBUTE`] holds for this connection itself, trimmed, or "".
+    pub fn db_certificate(&self, n: NodeId) -> &str {
+        self.get(n).and_then(|x| x.attr(DB_CERTIFICATE_ATTRIBUTE)).unwrap_or("").trim()
     }
 
     pub fn db_read_only(&self, n: NodeId) -> bool {

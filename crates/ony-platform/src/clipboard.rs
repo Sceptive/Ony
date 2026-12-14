@@ -34,6 +34,21 @@ pub fn write_text(text: &str) -> bool {
     imp::write_text(text)
 }
 
+/// Puts a password on the clipboard so it goes no further than it has to: marked concealed
+/// and transient (`org.nspasteboard.ConcealedType`, `TransientType`), which clipboard
+/// managers skip, and kept to this Mac, not sent to the person's other devices. Returns the
+/// change count it was written at, for [`clear_if_unchanged`]; `None` where there is no such
+/// clipboard (the caller writes it plainly then).
+pub fn write_secret(text: &str) -> Option<i64> {
+    imp::write_secret(text)
+}
+
+/// Empties the clipboard if nothing was copied since `count`: what is on it is still the
+/// password that was written then, and a later copy is left alone. Returns whether it did.
+pub fn clear_if_unchanged(count: i64) -> bool {
+    imp::clear_if_unchanged(count)
+}
+
 /// The picture on the clipboard as a BMP file.
 pub fn read_bmp() -> Option<Vec<u8>> {
     imp::read_bmp()
@@ -48,8 +63,8 @@ pub fn write_bmp(bmp: &[u8]) -> bool {
 mod imp {
     use objc2::AnyThread;
     use objc2_app_kit::{
-        NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeString,
-        NSPasteboardTypeTIFF,
+        NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardContentsOptions, NSPasteboardTypePNG,
+        NSPasteboardTypeString, NSPasteboardTypeTIFF,
     };
     use objc2_foundation::{NSData, NSDictionary, NSString};
 
@@ -79,6 +94,30 @@ mod imp {
         pb.clearContents();
         // SAFETY: AppKit's constant pasteboard type name.
         pb.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
+    }
+
+    pub fn write_secret(text: &str) -> Option<i64> {
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        pb.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
+        // SAFETY: AppKit's constant pasteboard type name.
+        if !pb.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }) {
+            return None;
+        }
+        // The markers nspasteboard.org describes: their presence is what counts.
+        for marker in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+            pb.setString_forType(&NSString::from_str(""), &NSString::from_str(marker));
+        }
+        Some(pb.changeCount() as i64)
+    }
+
+    pub fn clear_if_unchanged(count: i64) -> bool {
+        let pb = NSPasteboard::generalPasteboard();
+        if pb.changeCount() as i64 != count {
+            return false;
+        }
+        pb.clearContents();
+        true
     }
 
     pub fn read_bmp() -> Option<Vec<u8>> {
@@ -119,6 +158,12 @@ mod imp {
         None
     }
     pub fn write_text(_: &str) -> bool {
+        false
+    }
+    pub fn write_secret(_: &str) -> Option<i64> {
+        None
+    }
+    pub fn clear_if_unchanged(_: i64) -> bool {
         false
     }
     pub fn read_bmp() -> Option<Vec<u8>> {

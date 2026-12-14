@@ -21,6 +21,9 @@ confVersion: 2.8
 encryptionEngine: AES
 blockCipherMode: GCM
 kdfIterations: 1000
+kdf: argon2id
+kdfParameters: m=65536,t=3,p=1
+keySalt: yMnKy8zNzs/Q0dLT1NXW1w==
 fullFileEncryption: false
 protected: U2VhbGVkAAAA...
 nodes:
@@ -54,6 +57,9 @@ nodes:
 | `encryptionEngine` | no | empty | `AES`, or `ChaCha20` with `blockCipherMode: Poly1305`. Carried as written. |
 | `blockCipherMode` | no | empty | `GCM`, or `Poly1305`. Carried as written. |
 | `kdfIterations` | no | `1000` | PBKDF2 iteration count, 1 to 50000 inclusive. A value outside that range is refused; the default matches the XML reader's. |
+| `kdf` | no | `pbkdf2-sha1` | How keys come from the master password: `pbkdf2-sha1` (as mRemoteNG, per value, `kdfIterations` rounds) or `argon2id` (once per file, see Encryption). Anything else is refused by name. |
+| `kdfParameters` | with `argon2id` | refused | `m=<KiB>,t=<passes>,p=<lanes>`: m from 8192 (8 MiB) to 1048576 (1 GiB), t 1 to 10, p 1 to 8. Outside those, refused. |
+| `keySalt` | with `argon2id` | none | Base64 of 16 random bytes: the salt of the file key. A PBKDF2 file signed by Ony has one too. |
 | `fullFileEncryption` | no | `false` | `true` or `false`, compared as lowercase. |
 | `protected` | no | empty | The sealed marker that the master password opens. Empty means the file is unprotected, which Ony opens read-only. |
 | `nodes` | unless `fullFileEncryption` | empty forest | A sequence of nodes. The tree is a forest: several top-level nodes are allowed. `[]` is an empty file. |
@@ -122,6 +128,7 @@ writes `confCons.xml`, so mRemoteNG never sees them.
 | `OnyDbName` | SQL Server and PostgreSQL: the database to start in; Oracle: the service name; SQLite: the file's path | none: the server's default |
 | `OnyDbTls` | `require`, `prefer` or `off`; anything else reads as the default | `require`; `prefer` for Oracle, whose servers mostly listen without TLS |
 | `OnyDbTrustCert` | `true`: accept a server certificate that does not verify | `false` |
+| `OnyDbCertificate` | PostgreSQL with `OnyDbTrustCert`: the SHA-256, lower-case hex, of the certificate the server first showed; another is refused. Not inherited. Empty: the next one is remembered | none |
 | `OnyDbReadOnly` | `true`: Ony asks before running anything that is not plainly a query, and the session refuses changes where the engine can | `false` |
 
 Each has its `Inherit…` partner (`InheritOnyDbName` and so on), so a folder can set them for
@@ -201,7 +208,8 @@ untouched and nothing about them is specific to YAML.
 `blockCipherMode: Poly1305` seals the same values, the root `protected` and the `sealed` nodes
 with ChaCha20-Poly1305 (RFC 8439) instead: base64 of `[salt 16][nonce 12][ciphertext][tag 16]`,
 the key derived from the master password in the same way (PBKDF2-HMAC-SHA1, `kdfIterations`,
-32 bytes) and the salt again the associated data. Any other pair of values means AES-GCM.
+32 bytes, or from the file key with `kdf: argon2id`, below) and the salt again the associated
+data. Any other pair of values means AES-GCM.
 mRemoteNG does not read this scheme. Ony moves a file between the two with *Change
 encryption…*, which seals every value again under the same master password.
 
@@ -212,6 +220,23 @@ serialised `nodes` text. Reading it decrypts and parses that text.
 The plaintext inside a `.ony` `sealed` value is **YAML**, so it is not interchangeable with the
 blob in a whole-file-encrypted `confCons.xml`, whose plaintext is XML. Converting between the
 formats decrypts and re-encrypts.
+
+**Argon2id.** With `kdf: argon2id`, the master password gives one 32-byte file key,
+Argon2id(password, `keySalt`, `kdfParameters`), version 0x13. Each value's key is then
+HMAC-SHA256(file key, `"ony secret v1"` ‖ the value's own salt), and the blobs are laid out as
+above. New files use Argon2id at m=65536, t=3, p=1, with AES-GCM. mRemoteNG does not read these
+files, and Ony does not write a `confCons.xml` from one. *Change encryption…* moves a file
+between PBKDF2-SHA1 and Argon2id.
+
+**Integrity.** The last line of a file Ony saved is `integrity: <base64>`, an HMAC-SHA256 of
+every byte before that line, keyed with HMAC-SHA256(file key, `"ony integrity v1"`). For a
+PBKDF2 file the file key is PBKDF2-HMAC-SHA1(password, `keySalt`, `kdfIterations`, 32 bytes). Its
+`protected` marker then seals `ThisIsProtected;integrity=1`, so removing the line is noticed:
+a file whose marker says it is signed and whose signature is missing or does not match, or
+that has anything after the line, opens **read-only** and says it was changed outside Ony,
+until it is accepted as it is (which signs it again). A file without the line and without that
+marker (written by hand or by an older Ony) opens normally, and is signed when next saved.
+Readers that only want the connections may ignore the line.
 
 Ony never writes a file that would open with mRemoteNG's built-in password.
 

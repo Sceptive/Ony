@@ -52,11 +52,11 @@ pub fn handle(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<Open>().and_then(|o| o.0).map(Into::into)
 }
 
-/// Shows a page of the settings window (0 to 3), for the screenshot tool.
+/// Shows a page of the settings window (0 to 5), for the screenshot tool.
 #[allow(dead_code)]
 pub fn set_page(index: usize, cx: &mut App) {
     let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0) else { return };
-    let page = [Page::General, Page::Terminal, Page::Saving, Page::Tools, Page::Advanced]
+    let page = [Page::General, Page::Terminal, Page::Saving, Page::Security, Page::Tools, Page::Advanced]
         .get(index)
         .copied()
         .unwrap_or(Page::General);
@@ -75,6 +75,7 @@ enum Page {
     General,
     Terminal,
     Saving,
+    Security,
     Tools,
     Advanced,
 }
@@ -629,6 +630,91 @@ impl SettingsView {
                 Some(t("Settings.BackupKeepNote")),
                 cx,
             ))
+    }
+
+    fn render_security(&self, cx: &mut Context<Self>) -> Div {
+        let prefs = Prefs::global(cx);
+        let lock = prefs.lock_after_minutes();
+        let lock_options: Vec<(String, String)> = crate::security::LOCK_CHOICES
+            .iter()
+            .map(|&m| {
+                (
+                    m.to_string(),
+                    if m == 0 {
+                        t("Ony.Settings.Never").to_owned()
+                    } else {
+                        tf("Ony.Settings.Minutes", &[&m.to_string()])
+                    },
+                )
+            })
+            .collect();
+        let lock_shown = lock_options
+            .iter()
+            .find(|(v, _)| *v == lock.to_string())
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| tf("Ony.Settings.Minutes", &[&lock.to_string()]));
+        let clear = prefs.clipboard_clear_seconds();
+        let clear_options: Vec<(String, String)> = crate::security::CLEAR_CHOICES
+            .iter()
+            .map(|&s| {
+                (
+                    s.to_string(),
+                    if s == 0 {
+                        t("Ony.Settings.Never").to_owned()
+                    } else {
+                        tf("Ony.Settings.AfterSeconds", &[&s.to_string()])
+                    },
+                )
+            })
+            .collect();
+        let clear_shown = clear_options
+            .iter()
+            .find(|(v, _)| *v == clear.to_string())
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| tf("Ony.Settings.AfterSeconds", &[&clear.to_string()]));
+        let sleep_label =
+            if cfg!(target_os = "macos") { t("Ony.Settings.LockOnScreenLock") } else { t("Ony.Settings.LockOnSleep") };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(row(
+                t("Ony.Settings.LockAfter"),
+                choice("lock-after", lock_shown, lock_options, lock.to_string(), |v, _, cx| {
+                    let m: u64 = v.parse().unwrap_or(15);
+                    Prefs::update(cx, |p| p.set("lockAfterMinutes", m));
+                }),
+                Some(t("Ony.Settings.LockAfterNote")),
+                cx,
+            ))
+            .child(row("", toggle("lock-screen", sleep_label, "lockOnScreenLock", true, cx), None, cx))
+            .child(row(
+                t("Ony.Settings.ClipboardClear"),
+                choice("clipboard-clear", clear_shown, clear_options, clear.to_string(), |v, _, cx| {
+                    let s: u64 = v.parse().unwrap_or(30);
+                    Prefs::update(cx, |p| p.set("clipboardClearSeconds", s));
+                }),
+                Some(t("Ony.Settings.ClipboardClearNote")),
+                cx,
+            ))
+            .child({
+                let hide = prefs.hide_from_capture();
+                let options: Vec<(String, String)> = ["shown", "always", "never"]
+                    .iter()
+                    .map(|v| (v.to_string(), t(&format!("Ony.Settings.HideCapture.{v}")).to_owned()))
+                    .collect();
+                let shown = options.iter().find(|(v, _)| *v == hide).map(|(_, l)| l.clone()).unwrap_or_default();
+                row(
+                    t("Ony.Settings.HideCapture"),
+                    choice("hide-capture", shown, options, hide, |v, _, cx| {
+                        let v = v.to_owned();
+                        Prefs::update(cx, |p| p.set("hideFromCapture", v));
+                        cx.refresh_windows();
+                    }),
+                    Some(t("Ony.Settings.HideCaptureNote")),
+                    cx,
+                )
+            })
             .child(row(
                 "",
                 {
@@ -649,6 +735,24 @@ impl SettingsView {
                 Some(t("Ony.Settings.UseKeychainNote")),
                 cx,
             ))
+            .when(ony_platform::owner::available(), |d| {
+                let on = Prefs::global(cx).unlock_with_owner();
+                let store = ony_platform::secrets::enabled();
+                d.child(row(
+                    "",
+                    Checkbox::new("touch-id")
+                        .label(t("Ony.Settings.TouchId").to_owned())
+                        .checked(on && store)
+                        .disabled(!store)
+                        .on_click(|checked: &bool, _, cx| {
+                            let on = *checked;
+                            Prefs::update(cx, |p| p.set("unlockWithTouchId", on));
+                            crate::startup::set_owner_gate(on);
+                        }),
+                    Some(t("Ony.Settings.TouchIdNote")),
+                    cx,
+                ))
+            })
             .child(row(
                 t("Settings.MasterPassword"),
                 Button::new("change-master").small().outline().label(t("Settings.MasterPasswordChange")).on_click(
@@ -713,6 +817,7 @@ impl Render for SettingsView {
             (Page::General, t("Settings.Appearance")),
             (Page::Terminal, t("Settings.Page.Terminal")),
             (Page::Saving, t("Settings.Page.Saving")),
+            (Page::Security, t("Ony.Settings.Page.Security")),
             (Page::Tools, t("Settings.Tools")),
             (Page::Advanced, t("Ony.Settings.Page.Advanced")),
         ];
@@ -720,6 +825,7 @@ impl Render for SettingsView {
             Page::General => self.render_general(cx),
             Page::Terminal => self.render_terminal(cx),
             Page::Saving => self.render_saving(cx),
+            Page::Security => self.render_security(cx),
             Page::Tools => self.render_tools(cx),
             Page::Advanced => self.render_advanced(cx),
         };

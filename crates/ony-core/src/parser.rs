@@ -38,9 +38,8 @@ pub enum ConfConsError {
 /// What a candidate master password has to open, for a file encrypted as a whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PasswordCheck {
-    /// The root `Protected` value of a file in the AES-GCM scheme, or in ChaCha20-Poly1305
-    /// (a `.ony` that says so).
-    Sealed { protected: String, iterations: i64, scheme: crypto::Scheme },
+    /// The root `Protected` value of a file in the current schemes, and how its keys are made.
+    Sealed { protected: String, spec: crate::keys::KeySpec },
     /// The root `Protected` value of a file from mRemoteNG 1.75 or older.
     LegacySealed { protected: String },
     /// A whole file encrypted by mRemoteNG 1.75 or older: one legacy blob, no XML.
@@ -50,8 +49,8 @@ pub enum PasswordCheck {
 impl PasswordCheck {
     pub fn accepts(&self, password: &str) -> bool {
         match self {
-            PasswordCheck::Sealed { protected, iterations, scheme } => {
-                crypto::password_is_correct_in(*scheme, protected, password, *iterations)
+            PasswordCheck::Sealed { protected, spec } => {
+                crate::keys::Keys::derive(spec, password).and_then(|k| k.open(protected)).is_some()
             }
             PasswordCheck::LegacySealed { protected } => crypto::legacy_password_is_correct(protected, password),
             PasswordCheck::LegacyFile { blob } => open_legacy_file(blob, password).is_some(),
@@ -86,8 +85,12 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
             let inner = crypto::decrypt(blob, password, content.kdf_iterations).ok_or_else(|| {
                 ConfConsError::PasswordRequired(PasswordCheck::Sealed {
                     protected: content.protected.clone(),
-                    iterations: content.kdf_iterations,
-                    scheme: crypto::Scheme::AesGcm,
+                    spec: crate::keys::KeySpec {
+                        scheme: crypto::Scheme::AesGcm,
+                        kdf: crate::keys::Kdf::Pbkdf2Sha1,
+                        iterations: content.kdf_iterations,
+                        key_salt: None,
+                    },
                 })
             })?;
             let wrapped = format!(

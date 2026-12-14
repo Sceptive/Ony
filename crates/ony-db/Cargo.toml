@@ -30,6 +30,8 @@ tokio-postgres = { version = "0.7", default-features = false, features = ["runti
 tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["aws-lc-rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# The SHA-256 a trusted PostgreSQL certificate is remembered by. MIT or Apache-2.0.
+sha2 = "0.10"
 futures-util = { version = "0.3", default-features = false }
 # SQL Server: tiberius, on the same kind of runtime, its TLS through rustls. MIT or Apache-2.0.
 # `tds80`, tiberius's default, which also allows SQL Server 2022's strict encryption.

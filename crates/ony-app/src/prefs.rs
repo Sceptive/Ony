@@ -231,6 +231,28 @@ impl Prefs {
     pub fn backup_keep_count(&self) -> usize {
         self.number("backupKeepCount", ony_platform::files::DEFAULT_BACKUP_KEEP as f64).clamp(0.0, 1000.0) as usize
     }
+    /// Whether a master password kept in the secret store is read only after Touch ID (or the
+    /// Mac's password).
+    pub fn unlock_with_owner(&self) -> bool {
+        self.bool("unlockWithTouchId", false)
+    }
+    /// Minutes without input before an open file locks; 0 never.
+    pub fn lock_after_minutes(&self) -> u64 {
+        self.number("lockAfterMinutes", 15.0).clamp(0.0, 24.0 * 60.0) as u64
+    }
+    /// When windows are kept out of screen capture: `shown` (while a password may be on
+    /// screen: the master-password notice, any dialog, a question from ssh), `always` or `never`.
+    pub fn hide_from_capture(&self) -> String {
+        self.string("hideFromCapture", "shown")
+    }
+    /// Whether open files lock when the screen locks or the machine sleeps.
+    pub fn lock_on_screen_lock(&self) -> bool {
+        self.bool("lockOnScreenLock", true)
+    }
+    /// Seconds a copied password stays on the clipboard; 0 keeps it there.
+    pub fn clipboard_clear_seconds(&self) -> u64 {
+        self.number("clipboardClearSeconds", 30.0).clamp(0.0, 3600.0) as u64
+    }
     pub fn tab_bars_hidden(&self) -> bool {
         self.bool("tabBarsHidden", false)
     }

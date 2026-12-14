@@ -35,6 +35,7 @@ fn server(test: &str) -> Option<Target> {
         database: service.to_owned(),
         tls: Tls::Off,
         trust_server_certificate: false,
+        pinned_certificate: None,
         read_only: false,
         local_port: None,
     })

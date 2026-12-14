@@ -14,6 +14,8 @@ path = "src/main.rs"
 # syntect: SQL highlighting in a database tab's query panel. (gpui-kit's tree-sitter-sql
 # would be one grammar only, but its build pins a `cc` older than the rest of Ony's build.)
 gpui-kit = { workspace = true, features = ["syntect"] }
+# The window handle GPUI gives, for keeping a window out of screen capture. MIT, Apache-2.0 or Zlib.
+raw-window-handle = "0.6"
 ony-core.workspace = true
 ony-db.workspace = true
 ony-i18n.workspace = true
@@ -31,6 +33,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The RDP view hands GPUI its pictures as image::Frame; png for the screenshot tool.
 image = { version = "0.25", default-features = false, features = ["png"] }
+zeroize = "1"
 
 [dev-dependencies]
 # The UI tests (src/ui_tests.rs): headless windows, clicks and key presses.

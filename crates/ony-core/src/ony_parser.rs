@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashSet};
 use granit_parser::{Event, Parser};
 
 use crate::crypto;
+use crate::keys::{Argon2Params, Kdf, KeySpec, Keys};
 use crate::model::{new_id, ConfCons, Node};
 use crate::ony_serializer::{MOST_DEPTH, REVISION};
 use crate::parser::{decode, kdf_iteration_count, ConfConsError, PasswordCheck};
@@ -58,13 +59,9 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
         // `sealed` holds a whole YAML document that carries only `nodes`, so reading it back is
         // the same work as reading a plain file.
         let sealed = header.sealed.clone().unwrap_or_default();
-        let scheme = crypto::Scheme::of(&header.encryption_engine, &header.block_cipher_mode);
-        let inner = crypto::decrypt_in(scheme, &sealed, password, header.kdf_iterations).ok_or_else(|| {
-            ConfConsError::PasswordRequired(PasswordCheck::Sealed {
-                protected: header.protected.clone(),
-                iterations: header.kdf_iterations,
-                scheme,
-            })
+        let spec = header.spec();
+        let inner = Keys::derive(&spec, password).and_then(|k| k.open(&sealed)).ok_or_else(|| {
+            ConfConsError::PasswordRequired(PasswordCheck::Sealed { protected: header.protected.clone(), spec })
         })?;
         let within = match build(&inner)? {
             Value::Map(pairs) => pairs,
@@ -81,6 +78,8 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
         header.protected.clone(),
         header.conf_version.clone(),
     );
+    doc.kdf = header.kdf;
+    doc.key_salt = header.key_salt;
     let mut forest = Forest::default();
     forest.read(nodes.as_deref().unwrap_or(&[]))?;
     doc.repaired_duplicate_ids = forest.repaired_duplicate_ids;
@@ -94,6 +93,8 @@ struct Header {
     encryption_engine: String,
     block_cipher_mode: String,
     kdf_iterations: i64,
+    kdf: Kdf,
+    key_salt: Option<[u8; 16]>,
     full_file_encryption: bool,
     protected: String,
     conf_version: String,
@@ -107,6 +108,8 @@ impl Header {
             encryption_engine: String::new(),
             block_cipher_mode: String::new(),
             kdf_iterations: 1000,
+            kdf: Kdf::Pbkdf2Sha1,
+            key_salt: None,
             full_file_encryption: false,
             protected: String::new(),
             conf_version: String::new(),
@@ -114,6 +117,7 @@ impl Header {
             sealed: None,
         };
         let mut revision = None;
+        let (mut kdf_name, mut kdf_parameters) = (None, None);
         for (key, value) in root {
             match key.as_str() {
                 "ony" => revision = Some(text(&key, &value)?.to_owned()),
@@ -126,6 +130,19 @@ impl Header {
                     if let Some(n) = kdf_iteration_count(text(&key, &value)?)? {
                         h.kdf_iterations = n;
                     }
+                }
+                "kdf" => kdf_name = Some(text(&key, &value)?.to_owned()),
+                "kdfParameters" => kdf_parameters = Some(text(&key, &value)?.to_owned()),
+                "keySalt" => {
+                    h.key_salt = Some(
+                        KeySpec::parse_salt(text(&key, &value)?)
+                            .ok_or_else(|| bad("`keySalt` is not base64 of 16 bytes"))?,
+                    )
+                }
+                // The signature over the rest of the file, which `Document::open` checks: it
+                // needs the password, and the bytes as they are on disk.
+                "integrity" => {
+                    text(&key, &value)?;
                 }
                 "fullFileEncryption" => h.full_file_encryption = text(&key, &value)? == "true",
                 "protected" => h.protected = text(&key, &value)?.to_owned(),
@@ -145,6 +162,28 @@ impl Header {
             }
             None => return Err(bad("the file does not start with `ony:`, so it is not a .ony file")),
         }
+        h.kdf = match kdf_name.as_deref() {
+            None | Some("pbkdf2-sha1") => {
+                if kdf_parameters.is_some() {
+                    return Err(bad("`kdfParameters` is only for `kdf: argon2id`"));
+                }
+                Kdf::Pbkdf2Sha1
+            }
+            Some("argon2id") => {
+                let text = kdf_parameters.ok_or_else(|| bad("`kdf: argon2id` needs `kdfParameters`"))?;
+                let params = Argon2Params::parse(&text)
+                    .ok_or_else(|| bad(format!("`kdfParameters` should read m=…,t=…,p=…, not `{text}`")))?;
+                // As kdfIterations: a hand-edited file cannot make opening take forever.
+                if !params.allowed() {
+                    return Err(bad(format!("`kdfParameters: {text}` asks for costs Ony does not allow")));
+                }
+                if h.key_salt.is_none() {
+                    return Err(bad("`kdf: argon2id` needs a `keySalt`"));
+                }
+                Kdf::Argon2id(params)
+            }
+            Some(other) => return Err(bad(format!("Ony does not know the key derivation `{other}`"))),
+        };
         if h.nodes.is_some() && h.sealed.is_some() {
             return Err(bad("the file has both `nodes` and `sealed`, so it is unclear which holds the tree"));
         }
@@ -155,6 +194,17 @@ impl Header {
             return Err(bad("the file has a `sealed` value but is not marked encrypted as a whole"));
         }
         Ok(h)
+    }
+}
+
+impl Header {
+    fn spec(&self) -> KeySpec {
+        KeySpec {
+            scheme: crypto::Scheme::of(&self.encryption_engine, &self.block_cipher_mode),
+            kdf: self.kdf,
+            iterations: self.kdf_iterations,
+            key_salt: self.key_salt,
+        }
     }
 }
 

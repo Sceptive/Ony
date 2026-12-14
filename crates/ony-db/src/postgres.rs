@@ -59,16 +59,19 @@ pub(crate) struct PgSession {
     /// The connection of the run under way, for a cancel from another thread.
     running: Arc<Mutex<Option<CancelToken>>>,
     cancelled: Arc<AtomicBool>,
+    /// The SHA-256 of the certificate the server showed, when it is trusted as it is.
+    seen: Arc<Mutex<Option<String>>>,
 }
 
 impl PgSession {
     pub(crate) fn open(target: &Target) -> Result<PgSession, String> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+        let seen = Arc::new(Mutex::new(None));
         let transport = match target.tls {
             Tls::Off => Transport::Plain,
-            Tls::Require | Tls::Prefer => {
-                Transport::Rustls(MakeRustlsConnect::new(rustls_config(target.trust_server_certificate)?))
-            }
+            Tls::Require | Tls::Prefer => Transport::Rustls(MakeRustlsConnect::new(rustls_config(
+                target.trust_server_certificate.then(|| (target.pinned_certificate.clone(), seen.clone())),
+            )?)),
         };
         let (notices_tx, notices) = mpsc::channel();
         let mut session = PgSession {
@@ -81,6 +84,7 @@ impl PgSession {
             notices_tx,
             running: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(AtomicBool::new(false)),
+            seen,
         };
         let client = session.connect(&target.database)?;
         // With no database named, the server picks one (the user's own name); ask which.
@@ -306,6 +310,10 @@ impl Session for PgSession {
         result
     }
 
+    fn certificate(&self) -> Option<String> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     fn cancel_handle(&self) -> CancelHandle {
         let (running, cancelled, transport) = (self.running.clone(), self.cancelled.clone(), self.transport.clone());
         CancelHandle::new(move || {
@@ -365,19 +373,26 @@ fn describe(e: &tokio_postgres::Error) -> String {
     crate::untrusted_certificate(&text).unwrap_or(text)
 }
 
-/// rustls on aws-lc-rs, trusting the system's certificates, or any certificate at all when the
-/// connection says to trust the server's.
-fn rustls_config(trust_any: bool) -> Result<ClientConfig, String> {
+/// The start of the refusal of a certificate that is not the one remembered, which the window
+/// recognises.
+pub const CHANGED_CERTIFICATE: &str = "the server's certificate is not the one Ony trusted for this connection";
+
+/// What a trusted certificate is held to: the pinned SHA-256, if any, and where to put the one seen.
+type Pin = (Option<String>, Arc<Mutex<Option<String>>>);
+
+/// rustls on aws-lc-rs, trusting the system's certificates, or, when the connection says to
+/// trust the server's, the pinned certificate or the first one shown.
+fn rustls_config(trust: Option<Pin>) -> Result<ClientConfig, String> {
     // aws-lc-rs, which tiberius brings in for SQL Server anyway, and which unlike ring agrees
     // on post-quantum key exchange (X25519MLKEM768) with a server that offers it.
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;
-    if trust_any {
+    if let Some((pinned, seen)) = trust {
         return Ok(builder
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
+            .with_custom_certificate_verifier(Arc::new(PinnedCertificate { provider, pinned, seen }))
             .with_no_client_auth());
     }
     let mut roots = RootCertStore::empty();
@@ -387,21 +402,41 @@ fn rustls_config(trust_any: bool) -> Result<ClientConfig, String> {
     Ok(builder.with_root_certificates(roots).with_no_client_auth())
 }
 
-/// Accepts whatever certificate the server shows, as "Trust server certificate" says to. The
-/// connection is still encrypted, and the handshake's signatures are still checked; only who
-/// the certificate names, and who signed it, are not.
+/// "Trust server certificate": accepts the certificate the connection remembers, or, when it
+/// remembers none, whatever the server shows, as the person said to (docs/ONY_SEC_PLAN.md, S6).
+/// The connection is still encrypted, and the handshake's signatures are still checked; who the
+/// certificate names, and who signed it, are not.
 #[derive(Debug)]
-struct AnyCertificate(Arc<CryptoProvider>);
+struct PinnedCertificate {
+    provider: Arc<CryptoProvider>,
+    pinned: Option<String>,
+    seen: Arc<Mutex<Option<String>>>,
+}
 
-impl ServerCertVerifier for AnyCertificate {
+/// The SHA-256 of a certificate, in lower-case hex.
+pub(crate) fn certificate_sha256(der: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(der).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl ServerCertVerifier for PinnedCertificate {
     fn verify_server_cert(
         &self,
-        _end_entity: &CertificateDer<'_>,
+        end_entity: &CertificateDer<'_>,
         _intermediates: &[CertificateDer<'_>],
         _server_name: &ServerName<'_>,
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
+        let sha = certificate_sha256(end_entity.as_ref());
+        if let Some(pinned) = &self.pinned {
+            if !pinned.eq_ignore_ascii_case(&sha) {
+                return Err(rustls::Error::General(format!(
+                    "{CHANGED_CERTIFICATE} (SHA-256 now {sha}, trusted {pinned})"
+                )));
+            }
+        }
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(sha);
         Ok(ServerCertVerified::assertion())
     }
 
@@ -411,7 +446,7 @@ impl ServerCertVerifier for AnyCertificate {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
     }
 
     fn verify_tls13_signature(
@@ -420,10 +455,10 @@ impl ServerCertVerifier for AnyCertificate {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
+        self.provider.signature_verification_algorithms.supported_schemes()
     }
 }

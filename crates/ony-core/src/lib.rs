@@ -13,6 +13,7 @@
 pub mod crypto;
 pub mod document;
 pub mod format;
+pub mod keys;
 pub mod master_password;
 pub mod model;
 pub mod ony_parser;

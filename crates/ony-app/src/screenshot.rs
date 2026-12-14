@@ -15,7 +15,8 @@
 //!   that typed into it), or
 //!   "settings" (renders the settings window instead, on ONY_SCREENSHOT_PAGE).
 //! - ONY_SCREENSHOT_EDIT: the name of a connection or folder to open the editor on ("+"
-//!   for New connection); ONY_SCREENSHOT_PAGE picks its page (0 to 3).
+//!   for New connection); ONY_SCREENSHOT_PAGE picks its page (0 to 3; the settings
+//!   window's 0 to 5).
 //! - ONY_SCREENSHOT_QUICK: typed into Quick Connect, then Return.
 //! - ONY_SCREENSHOT_SAVE: save the file before rendering.
 //! - ONY_SCREENSHOT_ANSWER: the answer to the first question ssh asks (a passphrase).

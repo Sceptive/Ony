@@ -5,6 +5,7 @@
 //! password or out of the scheme of mRemoteNG 1.75 and older.
 
 use crate::crypto::{self, Scheme};
+use crate::keys::{Kdf, KeySpec, Keys};
 use crate::model::{ConfCons, NodeId};
 
 /// The node attributes mRemoteNG keeps encrypted (the four its deserializer decrypts).
@@ -55,24 +56,23 @@ impl ConfCons {
         Scheme::of(&self.encryption_engine, &self.block_cipher_mode)
     }
 
+    /// How the file's keys are made, from its header.
+    pub fn key_spec(&self) -> KeySpec {
+        KeySpec { scheme: self.scheme(), kdf: self.kdf, iterations: self.kdf_iterations, key_salt: self.key_salt }
+    }
+
     /// Whether `candidate` opens the root `Protected` value, in whichever scheme the file is.
     pub fn accepts_master_password(&self, candidate: &str) -> bool {
         if self.uses_legacy_encryption() {
             crypto::legacy_password_is_correct(&self.protected, candidate)
         } else {
-            crypto::password_is_correct_in(self.scheme(), &self.protected, candidate, self.kdf_iterations)
+            Keys::derive(&self.key_spec(), candidate).and_then(|k| k.open(&self.protected)).is_some()
         }
     }
 
-    /// Every stored secret, opened with `open` and sealed under `new_password` in `scheme`.
-    /// Nothing changes here; `None` when encrypting failed.
-    pub fn reseal_secrets(
-        &self,
-        open: impl Fn(&str) -> Option<String>,
-        new_password: &str,
-        iterations: i64,
-        scheme: Scheme,
-    ) -> Option<ResealPlan> {
+    /// Every stored secret, opened with `open` and sealed with `keys`. Nothing changes here;
+    /// `None` when encrypting failed.
+    pub fn reseal_secrets(&self, open: impl Fn(&str) -> Option<String>, keys: &Keys) -> Option<ResealPlan> {
         let mut plan = ResealPlan::default();
         for node in self.all_nodes() {
             for key in ENCRYPTED_ATTRIBUTES {
@@ -80,11 +80,7 @@ impl ConfCons {
                     continue;
                 };
                 match open(enc) {
-                    Some(plain) => plan.resealed.push(Resealed {
-                        node,
-                        attribute: key,
-                        sealed: crypto::encrypt_in(scheme, &plain, new_password, iterations)?,
-                    }),
+                    Some(plain) => plan.resealed.push(Resealed { node, attribute: key, sealed: keys.seal(&plain)? }),
                     None => plan.unreadable.push((node, key)),
                 }
             }
@@ -98,48 +94,52 @@ impl ConfCons {
     /// AES-GCM file makes mRemoteNG stop reading that connection. `None`, with nothing
     /// changed, when encrypting failed.
     pub fn upgrade_legacy_encryption(&mut self, password: &str) -> Option<Vec<(NodeId, &'static str)>> {
-        self.move_secrets(password, password, 1000, true, Scheme::AesGcm)
+        let spec =
+            KeySpec { scheme: Scheme::AesGcm, kdf: Kdf::Pbkdf2Sha1, iterations: 1000, key_salt: KeySpec::new_salt() };
+        let open = |enc: &str| -> Option<String> {
+            // mRemoteNG 1.75 stored a value that is only white space as it was.
+            if enc.trim().is_empty() {
+                return Some(enc.to_owned());
+            }
+            crypto::legacy_decrypt(enc, password)
+        };
+        let (unreadable, _) = self.move_secrets(open, password, spec)?;
+        self.conf_version = "2.6".into();
+        Some(unreadable)
     }
 
-    /// Opens every secret with `old`, in the file's scheme, and seals it, and the
-    /// `Protected` marker, under `new` in `scheme`. Secrets that do not open are emptied and
-    /// returned.
+    /// Opens every secret with `open` and seals it, and the `Protected` marker, with the keys
+    /// `new_password` and `spec` make, which are returned. Secrets that do not open are emptied
+    /// and returned. `None`, with nothing changed, when the keys could not be made or
+    /// encrypting failed.
     pub(crate) fn move_secrets(
         &mut self,
-        old: &str,
-        new: &str,
-        iterations: i64,
-        legacy: bool,
-        scheme: Scheme,
-    ) -> Option<Vec<(NodeId, &'static str)>> {
-        let current = self.kdf_iterations;
-        let current_scheme = self.scheme();
-        let open = |enc: &str| -> Option<String> {
-            if legacy {
-                // mRemoteNG 1.75 stored a value that is only white space as it was.
-                if enc.trim().is_empty() {
-                    return Some(enc.to_owned());
-                }
-                crypto::legacy_decrypt(enc, old)
-            } else {
-                crypto::decrypt_in(current_scheme, enc, old, current)
-            }
+        open: impl Fn(&str) -> Option<String>,
+        new_password: &str,
+        spec: KeySpec,
+    ) -> Option<(Vec<(NodeId, &'static str)>, Keys)> {
+        let keys = Keys::derive(&spec, new_password)?;
+        let plan = self.reseal_secrets(open, &keys)?;
+        let marker = if !keys.can_sign() {
+            crypto::PROTECTED_MARKER
+        } else if new_password == crypto::DEFAULT_PASSWORD {
+            crypto::UNPROTECTED_MARKER
+        } else {
+            crypto::SIGNED_MARKER
         };
-        let plan = self.reseal_secrets(open, new, iterations, scheme)?;
-        let protected = crypto::make_protected_in(scheme, new, iterations)?;
+        let protected = keys.seal(marker)?;
         plan.apply(self);
         for (node, key) in &plan.unreadable {
             if let Some(n) = self.get_mut(*node) {
                 n.set_attr(*key, "");
             }
         }
-        self.encryption_engine = scheme.engine().into();
-        self.block_cipher_mode = scheme.mode().into();
-        self.kdf_iterations = iterations;
+        self.encryption_engine = spec.scheme.engine().into();
+        self.block_cipher_mode = spec.scheme.mode().into();
+        self.kdf_iterations = spec.iterations;
+        self.kdf = spec.kdf;
+        self.key_salt = spec.key_salt;
         self.protected = protected;
-        if legacy {
-            self.conf_version = "2.6".into();
-        }
-        Some(plan.unreadable)
+        Some((plan.unreadable, keys))
     }
 }
