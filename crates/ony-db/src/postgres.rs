@@ -96,7 +96,8 @@ impl PgSession {
         let mut config = Config::new();
         config
             .host(&t.host)
-            .port(if t.port == 0 { DEFAULT_PORT } else { t.port })
+            // Each `port` adds one, so a tunnel's replaces the server's rather than following it.
+            .port(t.local_port.unwrap_or(if t.port == 0 { DEFAULT_PORT } else { t.port }))
             .user(&t.user)
             .application_name("Ony")
             .connect_timeout(CONNECT_TIMEOUT)
@@ -107,6 +108,10 @@ impl PgSession {
             });
         if !t.password.is_empty() {
             config.password(&t.password);
+        }
+        // Through a tunnel: dial its local end; `host` stays the name TLS checks.
+        if t.local_port.is_some() {
+            config.hostaddr(std::net::Ipv4Addr::LOCALHOST.into());
         }
         if !database.is_empty() {
             config.dbname(database);

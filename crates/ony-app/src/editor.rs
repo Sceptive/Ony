@@ -462,6 +462,8 @@ struct Snap {
     has_parent: bool,
     protocol: String,
     ssh: bool,
+    /// RDP or a database server: a jump host is reached through an SSH tunnel.
+    tunnel: bool,
     has_domain: bool,
     inherits: BTreeMap<&'static str, (bool, String)>,
     auth: String,
@@ -544,7 +546,12 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
     } else {
         let route: Vec<String> =
             chain.iter().chain([&n]).filter_map(|c| cons.get(*c)).map(|c| c.name().to_owned()).collect();
-        tf("Editor.JumpHostChain", &[&route.join(" → ")])
+        let route = tf("Editor.JumpHostChain", &[&route.join(" → ")]);
+        if ssh(n) {
+            route
+        } else {
+            format!("{route}. {}", t("Ony.Editor.JumpHostTunnel"))
+        }
     };
 
     let mut folders = Vec::new();
@@ -557,6 +564,7 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         container: node.is_container(),
         has_parent: cons.parent(n).is_some(),
         ssh: !node.is_container() && ssh(n),
+        tunnel: !node.is_container() && crate::connect::tunnellable(cons.protocol_type(n)),
         // Domain is for Windows sign-ins: RDP, VNC with Windows logon and the external
         // tools. A folder can hold any of them.
         has_domain: node.is_container() || ["RDP", "VNC", "IntApp"].contains(&protocol.as_str()),
@@ -902,7 +910,7 @@ impl Editor {
         if s.db || s.container {
             rows.extend(self.database_rows(s, cx));
         }
-        if s.ssh {
+        if s.ssh || s.tunnel {
             rows.push(section(t("Editor.Route"), cx));
             let mut options = vec![(String::new(), t("Editor.JumpHost.Direct").to_owned())];
             options.extend(s.jump_candidates.iter().cloned());

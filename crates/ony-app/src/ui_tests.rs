@@ -538,6 +538,7 @@ mod rdp {
             authentication_level: String::new(),
             // The connection says nothing, so the setting set above decides.
             keep_awake: None,
+            local_port: None,
         };
         let store = Arc::new(ony_rdp::trust::Store::in_memory());
         let window: AnyWindowHandle = cx
@@ -591,6 +592,7 @@ mod rdp {
             authentication_level: String::new(),
             // Nothing but this test may move the pointer here, whatever the setting says.
             keep_awake: Some(false),
+            local_port: None,
         };
         let store = Arc::new(ony_rdp::trust::Store::in_memory());
         let mut view = None;

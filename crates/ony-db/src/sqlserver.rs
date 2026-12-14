@@ -41,18 +41,24 @@ pub(crate) struct MssqlSession {
     rt: Runtime,
     client: Tds,
     /// How to connect again, after a cancel or a result cut at the limit.
-    config: Config,
+    config: Dial,
     /// The database the connection is in, which the catalog uses when none is named.
     current: String,
     /// What the run under way waits on besides the server: a cancel.
     running: Arc<Mutex<Option<Arc<Notify>>>>,
 }
 
+/// Where a session connects: the configuration, and the tunnel's local end when there is one.
+struct Dial {
+    config: Config,
+    local_port: Option<u16>,
+}
+
 impl MssqlSession {
     pub(crate) fn open(target: &Target) -> Result<MssqlSession, String> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-        let config = config(target);
-        let client = rt.block_on(connect(config.clone()))?;
+        let config = Dial { config: config(target), local_port: target.local_port };
+        let client = rt.block_on(connect(config.config.clone(), config.local_port))?;
         let mut session =
             MssqlSession { rt, client, config, current: String::new(), running: Arc::new(Mutex::new(None)) };
         session.current = session.current_database()?;
@@ -121,8 +127,14 @@ fn config(target: &Target) -> Config {
     config
 }
 
-async fn connect(config: Config) -> Result<Tds, String> {
-    let client = match Client::connect(config.clone(), tcp(&config).await?).await {
+async fn connect(config: Config, local_port: Option<u16>) -> Result<Tds, String> {
+    // Through a tunnel: its local end, while the configuration still names the server for
+    // the certificate check.
+    let first = match local_port {
+        Some(port) => local(port).await?,
+        None => tcp(&config).await?,
+    };
+    let client = match Client::connect(config.clone(), first).await {
         // Azure SQL sends the client on to the server that holds the database.
         Err(tiberius::error::Error::Routing { host, port }) => {
             let mut config = config;
@@ -133,6 +145,15 @@ async fn connect(config: Config) -> Result<Tds, String> {
         other => other,
     };
     client.map_err(|e| describe(&e))
+}
+
+async fn local(port: u16) -> Result<Compat<TcpStream>, String> {
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(("127.0.0.1", port)))
+        .await
+        .map_err(|_| format!("the SSH tunnel did not answer within {} seconds", CONNECT_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("the SSH tunnel refused the connection: {e}"))?;
+    let _ = tcp.set_nodelay(true);
+    Ok(tcp.compat_write())
 }
 
 async fn tcp(config: &Config) -> Result<Compat<TcpStream>, String> {
@@ -324,8 +345,8 @@ async fn use_database(client: &mut Tds, database: &str) -> Result<(), String> {
 }
 
 /// Replaces the connection with a new one in `database`; dropping the old one closes it.
-async fn reconnect(client: &mut Tds, config: &Config, database: &str) -> Result<(), String> {
-    *client = connect(config.clone()).await?;
+async fn reconnect(client: &mut Tds, dial: &Dial, database: &str) -> Result<(), String> {
+    *client = connect(dial.config.clone(), dial.local_port).await?;
     if !database.is_empty() {
         use_database(client, database).await?;
     }

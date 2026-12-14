@@ -157,6 +157,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, shared_folder: &
         automatic_resize: c.automatic_resize(node),
         authentication_level: c.rdp_authentication_level(node).to_owned(),
         keep_awake: c.rdp_keep_awake(node),
+        local_port: None,
     }
 }
 
@@ -182,6 +183,10 @@ pub struct Target {
     /// `OnyRdpKeepAwake`: this connection's answer about moving the pointer while nobody is
     /// using the tab. None: it does not say, so the preference decides.
     pub keep_awake: Option<bool>,
+    /// Connect to 127.0.0.1 on this port, an SSH tunnel's local end, while `config` keeps the
+    /// server's own name and port: the certificate is checked, and remembered, as the
+    /// server's. None: connect to the server itself.
+    pub local_port: Option<u16>,
 }
 
 /// How the desktop is sized.
@@ -231,6 +236,9 @@ struct Bridge {
     tx: UnboundedSender<Msg>,
     policy: Policy,
     store: Arc<Store>,
+    /// Through a tunnel: the server's own name and port, which the engine knows only as
+    /// 127.0.0.1 and the tunnel's port.
+    server: Option<(String, u16)>,
 }
 
 impl Handler for Bridge {
@@ -238,7 +246,11 @@ impl Handler for Bridge {
         let _ = self.tx.unbounded_send(Msg::Event(event));
     }
 
-    fn verify_certificate(&self, question: CertificateQuestion) -> bool {
+    fn verify_certificate(&self, mut question: CertificateQuestion) -> bool {
+        if let (Some((host, port)), false) = (&self.server, question.gateway) {
+            question.host = host.clone();
+            question.port = *port;
+        }
         let verdict = trust::evaluate(
             &question.pem,
             &question.host,
@@ -463,6 +475,14 @@ impl RdpView {
         config.scale_percent = scale;
         config.legacy_graphics =
             config.legacy_graphics || prefs.legacy_graphics_hosts().contains(&config.host.to_lowercase());
+        // Through a tunnel: its local end. A gateway is not tunnelled, so none is used then.
+        let server = self.target.local_port.map(|local| {
+            let server = (config.host.clone(), config.port);
+            config.host = "127.0.0.1".into();
+            config.port = local;
+            config.gateway = None;
+            server
+        });
         self.key_settings = KeySettings {
             // Only a Mac has an Option key that types characters of its own; elsewhere Alt
             // is Alt and the server hears it as one.
@@ -496,7 +516,7 @@ impl RdpView {
             }
         }
         let policy = Policy::from_pref(&prefs.rdp_server_verification()).effective(&self.target.authentication_level);
-        let bridge = Arc::new(Bridge { tx: self.tx.clone(), policy, store: self.store.clone() });
+        let bridge = Arc::new(Bridge { tx: self.tx.clone(), policy, store: self.store.clone(), server });
         self.desktop = (w, h);
         self.scale_percent = scale;
         self.keys = KeyState::default();
@@ -1210,6 +1230,34 @@ impl Render for RdpView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Through a tunnel the engine sees 127.0.0.1 and the tunnel's port; the certificate is
+    /// judged, and remembered, as the server's own name and port.
+    #[::core::prelude::v1::test]
+    fn through_a_tunnel_a_certificate_is_judged_as_the_servers() {
+        let pem = include_str!("../../ony-rdp/tests/rdp-test-cert.pem");
+        let store = Arc::new(Store::in_memory());
+        let never = |_: &[Vec<u8>], _: &str| false;
+        let Verdict::AskNew(info) = trust::evaluate(pem, "db.example", 3389, Policy::Ask, &store, never) else {
+            panic!("a self-signed certificate is asked about")
+        };
+        store.remember(&trust::store_key("db.example", 3389), &info, 0).unwrap();
+        let question =
+            || CertificateQuestion { pem: pem.into(), host: "127.0.0.1".into(), port: 50000, gateway: false };
+
+        // A tab that would ask has no one to ask here, so asking reads as refusing.
+        let (tx, rx) = unbounded();
+        drop(rx);
+        let tunnelled = Bridge {
+            tx: tx.clone(),
+            policy: Policy::Ask,
+            store: store.clone(),
+            server: Some(("db.example".into(), 3389)),
+        };
+        assert!(tunnelled.verify_certificate(question()), "remembered for db.example:3389");
+        let direct = Bridge { tx, policy: Policy::Ask, store, server: None };
+        assert!(!direct.verify_certificate(question()), "nothing is remembered for 127.0.0.1:50000");
+    }
 
     #[::core::prelude::v1::test]
     fn the_remote_pointer_becomes_a_png_with_its_colours_and_alpha() {

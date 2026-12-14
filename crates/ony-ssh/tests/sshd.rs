@@ -328,3 +328,81 @@ fn broker_refuses_a_wrong_token() {
     drop(broker);
     assert!(!socket.exists(), "dropping the broker removes its socket");
 }
+
+/// A server on 127.0.0.1 that sends back what it reads, for something to tunnel to.
+fn echo_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut s = stream;
+                let mut r = s.try_clone().unwrap();
+                let _ = std::io::copy(&mut r, &mut s);
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn a_tunnel_through_two_jump_hosts_carries_bytes() {
+    use ony_ssh::tunnel::{forward, free_port, Tunnel};
+    use std::io::{Read, Write};
+    if !available() {
+        return;
+    }
+    let dir = scratch("tunnel");
+    let (k_outer, k_inner) = (dir.join("id_outer"), dir.join("id_inner"));
+    let (p_outer, p_inner) = (keygen(&k_outer, ""), keygen(&k_inner, PASSPHRASE));
+    let outer = Sshd::start(&dir, "outer", &[&p_outer]);
+    let inner = Sshd::start(&dir, "inner", &[&p_inner]);
+    let echo = echo_server();
+
+    let env = environment(&dir);
+    std::fs::create_dir_all(env.known_hosts.parent().unwrap()).unwrap();
+    let log = Log::default();
+    let broker = Broker::start(&dir.join("ask"), handler(log.clone(), PASSPHRASE)).unwrap();
+    let hops = [Endpoint { host: "127.0.0.1".into(), ..ep(outer.port, SshAuth::Key { identity_file: k_outer }) }];
+    let via = Endpoint { host: "localhost".into(), ..ep(inner.port, SshAuth::Key { identity_file: k_inner }) };
+    let local = free_port().unwrap();
+    let launch = forward(&env, &via, &hops, "127.0.0.1", echo, local).unwrap();
+    write_files(&launch).unwrap();
+    let tunnel = Tunnel::start(&launch, &broker.env(Path::new(env!("CARGO_BIN_EXE_ony-askpass"))), local).unwrap();
+    tunnel.waiter().wait(Duration::from_secs(20)).expect("the tunnel opens");
+    assert_eq!(log.lock().unwrap().len(), 1, "the inner hop's passphrase, asked once");
+
+    let mut s = TcpStream::connect(("127.0.0.1", tunnel.port())).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(b"through the tunnel").unwrap();
+    let mut back = [0u8; 18];
+    s.read_exact(&mut back).unwrap();
+    assert_eq!(&back, b"through the tunnel");
+
+    let waiter = tunnel.waiter();
+    drop(tunnel);
+    assert!(!waiter.running(), "dropping the tunnel stops ssh");
+    assert!(TcpStream::connect(("127.0.0.1", local)).is_err(), "and nothing listens any more");
+}
+
+#[test]
+fn a_tunnel_that_cannot_log_on_says_why() {
+    use ony_ssh::tunnel::{forward, free_port, Tunnel};
+    if !available() {
+        return;
+    }
+    let dir = scratch("tunnel-refused");
+    let (k_server, k_other) = (dir.join("id_server"), dir.join("id_other"));
+    let p_server = keygen(&k_server, "");
+    keygen(&k_other, "");
+    let server = Sshd::start(&dir, "only", &[&p_server]);
+    let env = environment(&dir);
+    std::fs::create_dir_all(env.known_hosts.parent().unwrap()).unwrap();
+    let broker = Broker::start(&dir.join("ask"), handler(Log::default(), PASSPHRASE)).unwrap();
+    let local = free_port().unwrap();
+    let via = ep(server.port, SshAuth::Key { identity_file: k_other });
+    let launch = forward(&env, &via, &[], "127.0.0.1", 9, local).unwrap();
+    let tunnel = Tunnel::start(&launch, &broker.env(Path::new(env!("CARGO_BIN_EXE_ony-askpass"))), local).unwrap();
+    let err = tunnel.waiter().wait(Duration::from_secs(20)).expect_err("the key is not accepted");
+    assert!(err.contains("Permission denied"), "{err}");
+}

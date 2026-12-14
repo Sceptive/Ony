@@ -33,6 +33,7 @@ fn server(test: &str) -> Option<Target> {
         tls: Tls::Require,
         trust_server_certificate: true,
         read_only: false,
+        local_port: None,
     })
 }
 

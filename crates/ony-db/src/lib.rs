@@ -96,6 +96,10 @@ pub struct Target {
     pub trust_server_certificate: bool,
     /// The session is opened read-only where the engine can enforce that.
     pub read_only: bool,
+    /// Reach the server at 127.0.0.1 on this port, an SSH tunnel's local end, while `host`
+    /// and `port` still name it: for the certificate check (SQL Server, PostgreSQL) and in
+    /// what the tab shows. None: connect to `host` itself.
+    pub local_port: Option<u16>,
 }
 
 impl fmt::Debug for Target {
@@ -105,6 +109,7 @@ impl fmt::Debug for Target {
             .field("engine", &self.engine)
             .field("host", &self.host)
             .field("port", &self.port)
+            .field("local_port", &self.local_port)
             .field("user", &self.user)
             .field("password", &if self.password.is_empty() { "" } else { "…" })
             .field("database", &self.database)

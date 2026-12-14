@@ -75,6 +75,12 @@ pub(crate) enum Body {
     Message(String),
 }
 
+/// What a tunnelled tab opens once its tunnel is up.
+enum Tunnelled {
+    Rdp(Box<crate::rdp_view::Target>),
+    Database(ony_db::Target),
+}
+
 /// Where a tab's connection lives.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Source {
@@ -955,17 +961,20 @@ impl Workspace {
     }
 
     fn open_source(&mut self, source: Source, sftp: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((name, panel, body, started)) = self.start(source, sftp, window, cx) else { return };
+        let tab = self.next_tab;
+        let Some((name, panel, body, started)) = self.start(source, sftp, tab, window, cx) else { return };
         let id = self.next_tab;
         self.push_tab(name, panel, source, Kind::Connection { sftp }, body, started, window, cx);
         self.watch_tab(id, window, cx);
     }
 
     /// Starts what a tab runs: (name, panel, body, broker).
+    /// What a tab `tab` (its id, new or reused) shows for `source`, and what it keeps.
     fn start(
         &mut self,
         source: Source,
         sftp: bool,
+        tab: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(String, String, Body, Option<Started>)> {
@@ -978,6 +987,10 @@ impl Workspace {
         let name = c.get(node).map(|n| n.name().to_owned()).unwrap_or_default();
         let name = if sftp { format!("{name} (SFTP)") } else { name };
         let panel = panel_of(c, node);
+        if !sftp && connect::tunnelled(c, node) {
+            let (body, started) = self.start_tunnelled(source, node, tab, window, cx);
+            return Some((name, panel, body, started));
+        }
         if !sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Rdp {
             let target = crate::rdp_view::target(doc, node, &Prefs::global(cx).shared_folder_path());
             let store = crate::rdp_view::trust_store(&self.paths.data);
@@ -997,7 +1010,6 @@ impl Workspace {
             return Some((name, panel, Body::Web(view), None));
         }
         let asks = self.asks.clone();
-        let tab = self.next_tab;
         let started = connect::start(doc, node, sftp, &self.paths, move |ask| {
             let _ = asks.unbounded_send((ask, tab));
         });
@@ -1009,6 +1021,91 @@ impl Workspace {
             }
             Err(e) => (name, panel, Body::Message(e.to_string()), None),
         })
+    }
+
+    /// An RDP or database connection with a jump host: the tab says the tunnel is opening
+    /// (ssh's questions come up as usual meanwhile), and becomes the connection once it is up.
+    fn start_tunnelled(
+        &mut self,
+        source: Source,
+        node: NodeId,
+        tab: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Body, Option<Started>) {
+        let doc = match source {
+            Source::File(_) => self.doc.as_ref(),
+            Source::Quick(_) => self.quick_doc.as_ref(),
+            Source::Local => None,
+        };
+        let Some(doc) = doc else { return (Body::Message(String::new()), None) };
+        let c = doc.cons();
+        // What to open once the tunnel is up, with everything read from the file now.
+        let pending = if ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Rdp {
+            Tunnelled::Rdp(Box::new(crate::rdp_view::target(doc, node, &Prefs::global(cx).shared_folder_path())))
+        } else {
+            Tunnelled::Database(crate::db_view::target(doc, node))
+        };
+        let asks = self.asks.clone();
+        let opened = connect::tunnel(doc, node, &self.paths, move |ask| {
+            let _ = asks.unbounded_send((ask, tab));
+        });
+        let (tunnel, broker, via) = match opened {
+            Ok(o) => o,
+            Err(e) => return (Body::Message(tf("Ony.Tunnel.Failed", &[&e.to_string()])), None),
+        };
+        let (waiter, port) = (tunnel.waiter(), tunnel.port());
+        cx.spawn_in(window, async move |this, cx| {
+            // The wait includes the person answering ssh's questions.
+            let (tx, rx) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(waiter.wait(std::time::Duration::from_secs(300)));
+            });
+            let result = rx.await.unwrap_or_else(|_| Err(String::new()));
+            let _ = this.update_in(cx, |w, window, cx| w.tunnel_opened(tab, port, result, pending, window, cx));
+        })
+        .detach();
+        let started = Started { command: Default::default(), broker: Some(broker), tunnel: Some(tunnel) };
+        (Body::Message(tf("Ony.Tunnel.Opening", &[&via])), Some(started))
+    }
+
+    /// The tunnel of tab `tab` opened (or did not): the tab becomes its connection. Nothing
+    /// happens when the tab is gone, or now has another tunnel (it was reconnected meanwhile).
+    fn tunnel_opened(
+        &mut self,
+        tab: u64,
+        port: u16,
+        result: Result<(), String>,
+        pending: Tunnelled,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        if t._started.as_ref().and_then(|s| s.tunnel.as_ref()).map(|t| t.port()) != Some(port) {
+            return;
+        }
+        let body = match result {
+            Err(e) => Body::Message(tf("Ony.Tunnel.Failed", &[&e])),
+            Ok(()) => match pending {
+                Tunnelled::Rdp(mut target) => {
+                    target.local_port = Some(port);
+                    let store = crate::rdp_view::trust_store(&self.paths.data);
+                    Body::Rdp(cx.new(|cx| crate::rdp_view::RdpView::new(*target, store, window, cx)))
+                }
+                Tunnelled::Database(mut target) => {
+                    target.local_port = Some(port);
+                    Body::Database(cx.new(|cx| crate::db_view::DbView::new(target, window, cx)))
+                }
+            },
+        };
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
+            t.body = body;
+        }
+        self.watch_tab(tab, window, cx);
+        if self.active == Some(tab) {
+            self.activate(tab, window, cx);
+        }
+        cx.notify();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1080,7 +1177,7 @@ impl Workspace {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
         let (source, kind) = (tab.source, tab.kind.clone());
         let fresh = match &kind {
-            Kind::Connection { sftp } => self.start(source, *sftp, window, cx).map(|(_, _, b, s)| (b, s)),
+            Kind::Connection { sftp } => self.start(source, *sftp, id, window, cx).map(|(_, _, b, s)| (b, s)),
             Kind::Tool { line } => {
                 let password = self.password_of(source);
                 Some((Body::Terminal(cx.new(|cx| TerminalView::new(tools::command(line, &password), cx))), None))

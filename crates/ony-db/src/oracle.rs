@@ -93,8 +93,15 @@ fn connect(target: &Target, tls: bool) -> Result<Connection, ConnectError> {
 /// Easy Connect: `[tcps://]host[:port][/service]`.
 fn connect_string(target: &Target, tls: bool) -> String {
     let scheme = if tls { "tcps://" } else { "" };
-    let host = if target.host.contains(':') { format!("[{}]", target.host) } else { target.host.clone() };
-    let port = if target.port == 0 { String::new() } else { format!(":{}", target.port) };
+    // Through a tunnel, its local end. (The driver dials the name it is given and checks a
+    // certificate against it, so TLS through a tunnel finds 127.0.0.1 in no certificate.)
+    let (host, port) = match target.local_port {
+        Some(local) => ("127.0.0.1".to_owned(), format!(":{local}")),
+        None => (
+            if target.host.contains(':') { format!("[{}]", target.host) } else { target.host.clone() },
+            if target.port == 0 { String::new() } else { format!(":{}", target.port) },
+        ),
+    };
     let service = if target.database.is_empty() { String::new() } else { format!("/{}", target.database) };
     format!("{scheme}{host}{port}{service}")
 }

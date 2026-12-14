@@ -116,7 +116,7 @@ pub fn sftp(env: &Environment, target: &Endpoint, hops: &[Endpoint]) -> Result<L
     Ok(Launch { program: env.sftp.clone(), args, env: Vec::new(), files })
 }
 
-fn common_args(
+pub(crate) fn common_args(
     env: &Environment,
     target: &Endpoint,
     hops: &[Endpoint],

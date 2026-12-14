@@ -254,3 +254,8 @@
 "Ony.SshImport.ProxyCommand" = "These hosts use a ProxyCommand, which a connection cannot hold; they were added without it: %@.";
 "Ony.SshImport.Match" = "Match blocks left out, since what they apply to is only known when ssh runs: %@.";
 "Ony.SshImport.SkippedFiles" = "These included files could not be read: %@.";
+
+/* SSH tunnels: RDP and databases through a jump host */
+"Ony.Tunnel.Opening" = "Opening an SSH tunnel through %@…";
+"Ony.Tunnel.Failed" = "The SSH tunnel could not be opened: %@";
+"Ony.Editor.JumpHostTunnel" = "Ony opens an SSH tunnel through the jump host and connects through it; the certificate is still checked against the host above.";

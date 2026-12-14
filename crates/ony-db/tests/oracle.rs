@@ -36,6 +36,7 @@ fn server(test: &str) -> Option<Target> {
         tls: Tls::Off,
         trust_server_certificate: false,
         read_only: false,
+        local_port: None,
     })
 }
 

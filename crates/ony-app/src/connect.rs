@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use ony_core::{Document, NodeId};
 use ony_ssh::askpass::{classify, Broker, Handler};
 use ony_ssh::command::{self, Environment, Launch};
-use ony_ssh::session::{kind, plan, Kind};
+use ony_ssh::session::{kind, plan, Kind, Plan};
+use ony_ssh::tunnel::{self, Tunnel};
 use ony_ssh::{auth::home_dir, Prompt};
 
 /// Where the app keeps its own files.
@@ -41,6 +42,8 @@ pub struct Started {
     /// Held, not read: dropping it stops answering ssh.
     #[allow(dead_code)]
     pub broker: Option<Broker>,
+    /// The SSH tunnel a connection that is not SSH goes through; dropping it stops ssh.
+    pub tunnel: Option<Tunnel>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -87,7 +90,61 @@ pub fn start(
     std::fs::create_dir_all(&paths.data)?;
     let launch = if sftp { command::sftp(&env, &p.target, &p.hops)? } else { command::ssh(&env, &p.target, &p.hops)? };
     command::write_files(&launch)?;
+    let (broker, extra) = askpass(doc, &p, paths, ask)?;
+    Ok(Started { command: to_command(launch, extra), broker: Some(broker), tunnel: None })
+}
 
+/// Whether a connection opens through an SSH tunnel: one that is not SSH, that Ony can tunnel
+/// (RDP, and the database servers), with a jump host.
+pub fn tunnelled(cons: &ony_core::ConfCons, node: NodeId) -> bool {
+    tunnellable(cons.protocol_type(node)) && !cons.jump_chain(node).is_empty()
+}
+
+/// The protocols that take a jump host through a tunnel.
+pub fn tunnellable(protocol: &str) -> bool {
+    protocol == "RDP" || (ony_db::Engine::from_protocol(protocol).is_some() && protocol != "SQLite")
+}
+
+/// A tunnel to `node` through its jump hosts: ssh to the last one, through those before it,
+/// forwarding a free local port to the connection's host and port. Returns it with the broker
+/// answering its questions and the last jump host's name, for the tab to say.
+pub fn tunnel(
+    doc: &Document,
+    node: NodeId,
+    paths: &Paths,
+    ask: impl Fn(Ask) + Send + Sync + 'static,
+) -> Result<(Tunnel, Broker, String), ConnectError> {
+    let cons = doc.cons();
+    let chain = cons.jump_chain(node);
+    let via = *chain.last().ok_or(ConnectError::Unsupported)?;
+    let home = home_dir();
+    // The last jump host as the machine ssh logs on to, the ones before it as its hops: its
+    // own chain is the rest of this one.
+    let p = plan(cons, via, home.as_deref());
+    let env = Environment::detect(&paths.data, &paths.runtime.join("ssh"))?;
+    std::fs::create_dir_all(&paths.data)?;
+    // `server\INSTANCE`: the tunnel goes to the server, on the port the connection gives.
+    let host = cons.hostname(node);
+    let host = host.split_once('\\').map_or(host, |(h, _)| h);
+    let port = u16::try_from(cons.port(node)).map_err(|_| ConnectError::Unsupported)?;
+    let local = tunnel::free_port()?;
+    let launch = tunnel::forward(&env, &p.target, &p.hops, host, port, local)?;
+    command::write_files(&launch)?;
+    let (broker, mut extra) = askpass(doc, &p, paths, ask)?;
+    extra.extend(launch.env.clone());
+    let t = Tunnel::start(&launch, &extra, local)?;
+    let name = cons.get(via).map(|n| n.name().to_owned()).unwrap_or_default();
+    Ok((t, broker, name))
+}
+
+/// The askpass broker for ssh to `p`'s machines, and the environment that points ssh at it.
+fn askpass(
+    doc: &Document,
+    p: &Plan,
+    paths: &Paths,
+    ask: impl Fn(Ask) + Send + Sync + 'static,
+) -> Result<(Broker, Vec<(String, String)>), ConnectError> {
+    let cons = doc.cons();
     // The file's passwords, matched to the machine each prompt names; everything else goes
     // to the person.
     let queue = Mutex::new(p.password_queue(|n| doc.decrypt_secret(cons.encrypted_password(n)).unwrap_or_default()));
@@ -110,7 +167,7 @@ pub fn start(
     let mut extra = broker.env(&exe);
     // How the executable knows ssh started it as askpass: ssh passes only the prompt.
     extra.push((ASKPASS_MODE.into(), "1".into()));
-    Ok(Started { command: to_command(launch, extra), broker: Some(broker) })
+    Ok((broker, extra))
 }
 
 /// What is answered without asking anyone: a password from the file, matched to the

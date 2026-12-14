@@ -52,6 +52,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId) -> Target {
         },
         trust_server_certificate: c.db_trust_cert(node),
         read_only: c.db_read_only(node),
+        local_port: None,
     }
 }
 

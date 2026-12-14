@@ -11,6 +11,7 @@ pub mod command;
 pub mod exec;
 pub mod import;
 pub mod session;
+pub mod tunnel;
 
 pub use askpass::{Broker, PasswordQueue, Prompt};
 pub use auth::SshAuth;
