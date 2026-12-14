@@ -1859,6 +1859,20 @@ impl Workspace {
         let _ = p.ask.reply.send(accept.then_some(value));
         self.remember_answer = false;
         self.answer.update(cx, |s, cx| s.set_value("", window, cx));
+        // Cancel gives up the connection. Refusing only the question would not: ssh goes on
+        // to its next way of logging on and asks again, until the server ends it with "Too
+        // many authentication failures". Closing the tab stops ssh (and a tunnel's).
+        if !accept {
+            self.close_id(p.tab, cx);
+            if let Some(next) = self.active {
+                self.activate(next, window, cx);
+            }
+            if !self.pending.is_empty() {
+                self.answer.update(cx, |s, cx| s.focus(window, cx));
+            }
+            cx.notify();
+            return;
+        }
         if !self.pending.is_empty() {
             // Another question waits (the next hop's password, say): it gets the keyboard.
             self.answer.update(cx, |s, cx| s.focus(window, cx));

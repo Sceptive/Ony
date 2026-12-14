@@ -221,6 +221,49 @@ async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(c
     cx.run_until_parked();
 }
 
+/// Cancel in the prompt bar gives up the connection that asked, not only the question:
+/// ssh refused a password tries its next way of logging on and asks again, until the
+/// server ends it with "Too many authentication failures". OK keeps the tab.
+#[gpui_kit::test]
+async fn cancelling_a_question_closes_the_tab_that_asked(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("cancel-ask.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+    });
+    // Any tab will do for the prompt bar; a web tab opens without a program behind it.
+    ws.update(cx, |w, cx| w.change(|c| c.get_mut(node).unwrap().set_attr("Protocol", "HTTPS"), cx));
+    let ask = |cx: &mut TestAppContext, tab: u64| {
+        let (reply, answer) = std::sync::mpsc::channel();
+        ws.update(cx, |w, _| {
+            w.pending
+                .push(crate::workspace::Pending { ask: crate::connect::Ask { prompt: "Password:".into(), reply }, tab })
+        });
+        answer
+    };
+
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    let first = cx.update(|cx| ws.read(cx).tabs[0].id);
+    let answer = ask(cx, first);
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.reply(true, window, cx))).unwrap();
+    assert_eq!(answer.recv().unwrap(), Some(String::new()), "OK sends what was typed");
+    assert_eq!(cx.update(|cx| ws.read(cx).tabs.len()), 1, "OK keeps the tab");
+
+    let answer = ask(cx, first);
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.reply(false, window, cx))).unwrap();
+    assert_eq!(answer.recv().unwrap(), None, "ssh is told the question was refused");
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert!(w.tabs.is_empty(), "Cancel closes the tab that asked");
+        assert!(w.pending.is_empty());
+    });
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// The interface is Tokyo Night in IBM Plex Mono, whatever an older version left in the
 /// preferences: the theme, contrast and appearance it saved are kept in the file, and read
 /// by nothing.
