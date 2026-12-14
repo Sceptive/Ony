@@ -67,8 +67,9 @@ const KEEP_AWAKE_POLL: Duration = Duration::from_millis(20);
 pub fn init(cx: &mut App) {
     ony_platform::key_events::install();
     // In the app bundle the legacy provider sits in Contents/Frameworks; a build run from
-    // target/ finds Homebrew's through OpenSSL's own path. Elsewhere the system's OpenSSL
-    // knows where its own modules are, so there is nothing to point it at.
+    // target/ finds Homebrew's through OpenSSL's own path. On Linux the system's OpenSSL
+    // knows where its own modules are, and on Windows the provider is inside the static
+    // libcrypto (vcpkg.json), so there is nothing to point it at.
     #[cfg(target_os = "macos")]
     let bundled = std::env::current_exe()
         .ok()
@@ -407,7 +408,7 @@ impl RdpView {
 
     /// For the tests: whether a picture is shown, the desktop size, and where the picture is.
     /// Only the RDP suite reads it, and that runs where the engine is built.
-    #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+    #[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
     pub(crate) fn shown(&self) -> (bool, (u32, u32), Bounds<Pixels>) {
         (self.image.is_some() && self.state == State::Up, self.desktop, self.picture)
     }

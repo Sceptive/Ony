@@ -1,6 +1,7 @@
 # Build output
 /target
 /dist
+/vcpkg_installed
 *.dmg
 *.msi
 *.AppImage

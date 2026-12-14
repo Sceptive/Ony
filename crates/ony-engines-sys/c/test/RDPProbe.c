@@ -40,6 +40,11 @@ static BOOL probe_send_unicode(rdpInput *input, UINT16 flags, UINT16 code);
 #include <stdarg.h>
 #include <stdio.h>
 
+// Ony: WinPR's name for the flag elsewhere; the Windows SDK calls it FD_PROGRESSUI.
+#if defined(_WIN32) && !defined(FD_SHOWPROGRESSUI)
+#define FD_SHOWPROGRESSUI FD_PROGRESSUI
+#endif
+
 // MARK: - Input
 
 static pthread_mutex_t inputLock = PTHREAD_MUTEX_INITIALIZER;
@@ -284,7 +289,10 @@ struct RDPProbeClipboard {
 
 static RDPProbeClipboard *clip_of(CliprdrClientContext *c) { return (RDPProbeClipboard *)c; }
 
+// Ony: the format check is GCC's and clang's; MSVC has no such attribute.
+#ifdef __GNUC__
 __attribute__((format(printf, 2, 3)))
+#endif
 static void clip_say(RDPProbeClipboard *clip, const char *format, ...) {
     char line[1024];
     va_list ap;

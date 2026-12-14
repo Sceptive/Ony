@@ -13,8 +13,8 @@ x509-cert = { version = "0.2", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# The engine is built where its C is (macOS and Linux; see ony-engines-sys).
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+# The engine is built where its C is (macOS, Linux and Windows; see ony-engines-sys).
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
 ony-engines-sys = { workspace = true }
 
 # Security.framework decides what the system trusts on macOS; see trust::system_trusts.
@@ -22,5 +22,9 @@ ony-engines-sys = { workspace = true }
 security-framework = "3"
 core-foundation = "0.10"
 
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dev-dependencies]
 ony-engines-sys = { workspace = true, features = ["test-server"] }
+
+# CryptoAPI decides what the system trusts on Windows; see trust::system_trusts.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

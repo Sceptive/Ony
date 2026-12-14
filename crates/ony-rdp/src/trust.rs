@@ -136,7 +136,80 @@ pub fn system_trusts(chain: &[Vec<u8>], host: &str) -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Whether Windows trusts the chain for `host`: the chain built by CryptoAPI from the leaf,
+/// with what the server sent as the intermediates (and whatever Windows fetches itself, so not
+/// on the interface's thread either), then checked with the SSL policy for the host name.
+#[cfg(windows)]
+pub fn system_trusts(chain: &[Vec<u8>], host: &str) -> bool {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Security::Cryptography::*;
+
+    let Some((leaf, rest)) = chain.split_first() else { return false };
+    let encoding = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+    let mut host: Vec<u16> = host.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: every handle and context made here is freed before returning; the certificates
+    // are copied into the store, and the structs are filled in as CryptoAPI documents them.
+    unsafe {
+        let store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, null());
+        if store.is_null() {
+            return false;
+        }
+        let mut leaf_context: *mut CERT_CONTEXT = null_mut();
+        let mut trusted = false;
+        if CertAddEncodedCertificateToStore(
+            store,
+            encoding,
+            leaf.as_ptr(),
+            leaf.len() as u32,
+            CERT_STORE_ADD_ALWAYS,
+            &mut leaf_context,
+        ) != 0
+        {
+            for der in rest {
+                // An intermediate Windows cannot read is left out; the chain then fails or not
+                // on its own.
+                CertAddEncodedCertificateToStore(
+                    store,
+                    encoding,
+                    der.as_ptr(),
+                    der.len() as u32,
+                    CERT_STORE_ADD_ALWAYS,
+                    null_mut(),
+                );
+            }
+            let mut server_auth = [szOID_PKIX_KP_SERVER_AUTH as *mut u8];
+            let mut para: CERT_CHAIN_PARA = std::mem::zeroed();
+            para.cbSize = std::mem::size_of::<CERT_CHAIN_PARA>() as u32;
+            para.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+            para.RequestedUsage.Usage.cUsageIdentifier = 1;
+            para.RequestedUsage.Usage.rgpszUsageIdentifier = server_auth.as_mut_ptr();
+            let mut chain_context: *mut CERT_CHAIN_CONTEXT = null_mut();
+            if CertGetCertificateChain(0, leaf_context, null(), store, &para, 0, null_mut(), &mut chain_context) != 0 {
+                let mut ssl: HTTPSPolicyCallbackData = std::mem::zeroed();
+                ssl.Anonymous.cbSize = std::mem::size_of::<HTTPSPolicyCallbackData>() as u32;
+                ssl.dwAuthType = AUTHTYPE_SERVER;
+                ssl.pwszServerName = host.as_mut_ptr();
+                let policy = CERT_CHAIN_POLICY_PARA {
+                    cbSize: std::mem::size_of::<CERT_CHAIN_POLICY_PARA>() as u32,
+                    dwFlags: 0,
+                    pvExtraPolicyPara: (&mut ssl as *mut HTTPSPolicyCallbackData).cast(),
+                };
+                let mut status: CERT_CHAIN_POLICY_STATUS = std::mem::zeroed();
+                status.cbSize = std::mem::size_of::<CERT_CHAIN_POLICY_STATUS>() as u32;
+                trusted = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain_context, &policy, &mut status)
+                    != 0
+                    && status.dwError == 0;
+                CertFreeCertificateChain(chain_context);
+            }
+            CertFreeCertificateContext(leaf_context);
+        }
+        CertCloseStore(store, 0);
+        trusted
+    }
+}
+
+/// Elsewhere (Linux) there is no one store of trust to ask, so every certificate is asked about.
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn system_trusts(_chain: &[Vec<u8>], _host: &str) -> bool {
     false
 }
@@ -285,6 +358,16 @@ mod tests {
         assert!(i.self_signed);
         assert_eq!(i.fingerprint.len(), 32 * 3 - 1);
         assert!(i.not_before.unwrap() < i.not_after.unwrap());
+    }
+
+    /// The system's own answer, where there is one to ask: a self-signed certificate is no
+    /// more trusted for its own name than for another, and an empty chain is not trusted.
+    #[test]
+    fn the_system_does_not_trust_a_self_signed_certificate() {
+        let chain = der_certificates(PEM);
+        assert!(!system_trusts(&chain, "rdp.test"));
+        assert!(!system_trusts(&chain, "other.test"));
+        assert!(!system_trusts(&[], "rdp.test"));
     }
 
     #[test]

@@ -567,3 +567,29 @@ mod clipboard_tests {
         assert_eq!(ch.events(), [Event::ClipboardClosed]);
     }
 }
+
+#[cfg(test)]
+mod crypto_tests {
+    use std::ffi::{c_int, c_void};
+
+    // WinPR's digest, which its NTLM computes the NT hash with (MD4: winpr/custom-crypto.h).
+    unsafe extern "C" {
+        fn winpr_Digest(md: c_int, input: *const c_void, ilen: usize, output: *mut c_void, olen: usize) -> c_int;
+    }
+    const WINPR_MD_MD4: c_int = 2;
+
+    /// NLA against a Windows host outside a domain logs on with NTLM, and NTLM needs MD4 from
+    /// OpenSSL's legacy provider: a module beside OpenSSL on macOS and Linux, inside the static
+    /// libcrypto on Windows. Without it the logon fails as a transport error.
+    #[test]
+    fn md4_is_there_for_ntlm() {
+        super::init_crypto(None);
+        let mut out = [0u8; 16];
+        // SAFETY: three bytes in, sixteen out, as MD4 gives.
+        let ok = unsafe { winpr_Digest(WINPR_MD_MD4, b"abc".as_ptr().cast(), 3, out.as_mut_ptr().cast(), out.len()) };
+        assert_ne!(ok, 0, "no MD4: OpenSSL's legacy provider did not load");
+        // RFC 1320, A.5.
+        let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "a448017aaf21d8525fc10ae87aa6729d");
+    }
+}

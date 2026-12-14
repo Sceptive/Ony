@@ -1051,7 +1051,7 @@ fn the_same_password_sealed_again_is_the_same_setting() {
 }
 
 /// An RDP tab against the tests' RDP server, in real time: the engine runs on its own thread.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod rdp {
     use std::sync::Arc;
     use std::time::Instant;
