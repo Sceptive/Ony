@@ -54,7 +54,9 @@ function Sign($file) {
 
 Sign "$dist\ony.exe"
 
-$wixArgs = @("-dVersion=$msiVersion")
+# Version is not among them: cargo wix defines it from --install-version, and candle refuses
+# a variable declared twice.
+$wixArgs = @()
 if ($env:ONY_WINSPARKLE_DLL) {
     if (-not ($env:ONY_APPCAST_URL -and $env:ONY_SPARKLE_PUBLIC_KEY)) {
         throw 'ONY_WINSPARKLE_DLL needs ONY_APPCAST_URL and ONY_SPARKLE_PUBLIC_KEY'
@@ -69,9 +71,11 @@ if ($env:ONY_WINSPARKLE_DLL) {
 }
 
 $msi = "dist\Ony-$version-windows-$arch.msi"
+$compilerArg = @()
+if ($wixArgs) { $compilerArg = @('--compiler-arg', ($wixArgs -join ' ')) }
 cargo wix -p ony-app --no-build --nocapture --install-version $msiVersion `
     --include packaging\windows\main.wxs --output $msi `
-    --compiler-arg ($wixArgs -join ' ') --target-bin-dir $dist
+    @compilerArg --target-bin-dir $dist
 if ($LASTEXITCODE -ne 0) { throw 'cargo wix failed' }
 Sign $msi
 Get-Item $msi
