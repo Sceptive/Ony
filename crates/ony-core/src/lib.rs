@@ -22,6 +22,7 @@ pub mod quick_connect;
 mod schema;
 pub mod secrets;
 pub mod serializer;
+pub mod ssh_config;
 mod yaml;
 
 pub use document::{Document, Opened, ReadOnlyReason, SaveError};

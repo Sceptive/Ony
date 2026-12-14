@@ -9,6 +9,7 @@ pub mod askpass;
 pub mod auth;
 pub mod command;
 pub mod exec;
+pub mod import;
 pub mod session;
 
 pub use askpass::{Broker, PasswordQueue, Prompt};

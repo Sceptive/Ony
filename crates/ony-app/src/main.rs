@@ -18,6 +18,7 @@ mod save;
 mod screenshot;
 mod settings;
 mod sidebar;
+mod ssh_import;
 mod startup;
 mod strings;
 mod terminal_view;

@@ -1902,10 +1902,15 @@ impl Workspace {
             let can_change = self.doc.is_some() && editable;
             let can_protect = self.doc.as_ref().is_some_and(|d| d.read_only().is_some());
             move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-                let (a, b) = (this.clone(), this.clone());
+                let (a, b, c) = (this.clone(), this.clone(), this.clone());
                 menu.item(PopupMenuItem::new(t("Menu.NewWindow")).on_click(|_, _, cx| cx.dispatch_action(&NewWindow)))
                     .item(PopupMenuItem::new(t("Menu.NewFile")).on_click(|_, _, cx| app::new_file(cx)))
                     .item(PopupMenuItem::new(t("Menu.OpenFile")).on_click(|_, _, cx| app::open_file(cx)))
+                    .item(PopupMenuItem::new(t("Ony.Menu.ImportSshConfig")).disabled(!can_change).on_click(
+                        move |_, window, cx| {
+                            let _ = c.update(cx, |w, cx| w.ask_import_ssh_config(window, cx));
+                        },
+                    ))
                     .separator()
                     .item(PopupMenuItem::new(t("Ony.Menu.ChangeMasterPassword")).disabled(!can_change).on_click(
                         move |_, window, cx| {
@@ -2573,6 +2578,7 @@ impl Render for Workspace {
                 })
             }))
             .on_action(cx.listener(|w, _: &ChangeMasterPassword, window, cx| w.ask_change_password(window, cx)))
+            .on_action(cx.listener(|w, _: &ImportSshConfig, window, cx| w.ask_import_ssh_config(window, cx)))
             .on_action(cx.listener(|w, _: &Find, window, cx| {
                 w.search.update(cx, |s, cx| s.focus(window, cx));
             }))

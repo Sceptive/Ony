@@ -91,7 +91,9 @@ pub fn ask(
                     .gap_3()
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
                     .child(Label::new(body.clone()).text_sm())
-                    .child(div().flex().justify_end().gap_2().pt_2().children(buttons)),
+                    // Answers that do not fit on one line go on to the next, rather than past
+                    // the dialog's edge.
+                    .child(div().flex().flex_wrap().justify_end().gap_2().pt_2().children(buttons)),
             )
     });
 }

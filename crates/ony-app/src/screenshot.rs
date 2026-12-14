@@ -9,7 +9,8 @@
 //!   Cmd-clicks would (folders open so the rows show).
 //! - ONY_SCREENSHOT_LANGUAGE: the interface language (a code such as "ro").
 //! - ONY_SCREENSHOT_DIALOG: "change" (master password), "keygen" (with the editor open),
-//!   "protect", "look" (Icon and colour, for the rows of ONY_SCREENSHOT_SELECT), or
+//!   "protect", "look" (Icon and colour, for the rows of ONY_SCREENSHOT_SELECT),
+//!   "import-ssh" (which SSH configuration to import), "import-ssh:<path>" (imports it), or
 //!   "settings" (renders the settings window instead, on ONY_SCREENSHOT_PAGE).
 //! - ONY_SCREENSHOT_EDIT: the name of a connection or folder to open the editor on ("+"
 //!   for New connection); ONY_SCREENSHOT_PAGE picks its page (0 to 3).
@@ -139,6 +140,15 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                 Some("create") => {
                     // Accepts the new-file dialog as it is, with its random password.
                     window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.accept_create_for_test(window, cx)))?;
+                }
+                Some("import-ssh") => {
+                    window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_import_ssh_config(window, cx)))?;
+                }
+                // `import-ssh:<path>`: imports that configuration, showing what was added.
+                Some(d) if d.starts_with("import-ssh:") => {
+                    let path = std::path::PathBuf::from(&d["import-ssh:".len()..]);
+                    window
+                        .update(cx, |_, window, cx| view.update(cx, |w, cx| w.import_ssh_config(&path, window, cx)))?;
                 }
                 Some("protect") => {
                     window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_protect(window, cx)))?;

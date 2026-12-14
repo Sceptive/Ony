@@ -234,3 +234,23 @@
 "Ony.Db.SignIn.Service" = "Service name";
 "Ony.Db.SignIn.ServiceHint" = "Such as FREEPDB1 or ORCLPDB1";
 "Ony.Db.SignIn.NoteOracle" = "What you type here is for this tab only.";
+
+/* Importing OpenSSH's configuration */
+"Ony.Menu.ImportSshConfig" = "Import SSH Configuration…";
+"Ony.SshImport.Title" = "Import SSH configuration";
+"Ony.SshImport.Body" = "Each host your SSH configuration names becomes an SSH connection, with its host name, user, port, key and jump hosts, in a new folder. Files it includes, such as ssh_config.d/*, are read too. Hosts this file already has are left out.";
+"Ony.SshImport.Choose" = "Choose a file or folder…";
+"Ony.SshImport.Import" = "Import";
+"Ony.SshImport.Cancel" = "Cancel";
+"Ony.SshImport.OK" = "OK";
+"Ony.SshImport.Done" = "SSH configuration imported";
+"Ony.SshImport.Folder" = "SSH: %@";
+"Ony.SshImport.Unreadable" = "%@ could not be read: %@";
+"Ony.SshImport.NoHosts" = "%@ names no host to connect to. Only Host lines without wildcards become connections.";
+"Ony.SshImport.AllThere" = "Every host in %@ is already in this file, so nothing was added.";
+"Ony.SshImport.Added" = "Connections added: %@, from files read: %@.";
+"Ony.SshImport.JumpHosts" = "Of those, jump hosts that a ProxyJump names but no Host line does: %@.";
+"Ony.SshImport.AlreadyThere" = "Already in this file, so left out: %@.";
+"Ony.SshImport.ProxyCommand" = "These hosts use a ProxyCommand, which a connection cannot hold; they were added without it: %@.";
+"Ony.SshImport.Match" = "Match blocks left out, since what they apply to is only known when ssh runs: %@.";
+"Ony.SshImport.SkippedFiles" = "These included files could not be read: %@.";
