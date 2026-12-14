@@ -25,13 +25,25 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSResponder"] }
 
-# tests/web_view.rs: WKWebView only works on the main thread, so the test is its own main.
+# tests/web_view.rs: WKWebView and WebView2 need the thread that turns their run loop, so the
+# test is its own main.
 [[test]]
 name = "web_view"
 harness = false
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 base64 = "0.22"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSRunLoop", "NSDate", "NSString", "NSObjCRuntime"] }
+
+# Windows: WebView2, driven through webview2-com as AppKit's WKWebView is through objc2, in a
+# child window of Ony's.
+[target.'cfg(windows)'.dependencies]
+webview2-com = { workspace = true }
+windows = { workspace = true }
+windows-core = { workspace = true }
+raw-window-handle = "0.6"
+base64 = "0.22"

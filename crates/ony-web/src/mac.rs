@@ -41,6 +41,9 @@ pub enum Event {
     /// The connection's host presented a certificate the system rejects. The page waits for
     /// [`CertificateQuestion::answer`].
     Certificate(CertificateQuestion),
+    /// A key from `WebView::reserve_keys`, by its place in that list: Windows only, where
+    /// the page has the keyboard. On macOS GPUI keeps such keys from the page itself.
+    Key(usize),
 }
 
 type Completion = RcBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>;

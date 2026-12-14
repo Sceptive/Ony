@@ -27,6 +27,11 @@ ony-web = { path = "crates/ony-web" }
 # release (0.2.x) is older than what gpui-component builds on.
 gpui-kit = "=0.13.0"
 alacritty_terminal = "=0.26.0"
+# The web view on Windows: WebView2, driven directly through webview2-com (not wry, whose
+# Windows build runs a message loop of its own inside the caller: see crates/ony-web).
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+windows-core = "=0.62.2"
 
 # The crypto crates are slow unoptimized (each password check is 1,000+ PBKDF2 rounds), which
 # made the fuzz tests take minutes. Dependencies are built optimized even in debug builds.

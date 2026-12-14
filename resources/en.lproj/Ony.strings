@@ -175,6 +175,16 @@
 "Ony.Web.Unavailable" = "Web pages cannot be shown in this version.";
 "Ony.Web.CertRefused" = "The page was not opened: its certificate was not trusted. Reload to be asked again.";
 "Ony.Web.CertChanged" = "THE CERTIFICATE HAS CHANGED since you trusted it. That happens when the device's certificate is renewed, but it is also what an intercepted connection looks like. Previously trusted SHA-256:\n%@";
+"Ony.Web.NoRuntime" = "Web pages need the Microsoft Edge WebView2 Runtime, which is not installed. It is part of Windows 11; for Windows 10 it is a free download from Microsoft.";
+"Ony.Web.Error.NoRuntime" = "The page could not be opened: the Microsoft Edge WebView2 Runtime did not start.";
+"Ony.Web.Error.Certificate" = "The page was not opened: its certificate is not valid.";
+"Ony.Web.Error.HostNotFound" = "The page was not opened: that host name could not be found.";
+"Ony.Web.Error.Unreachable" = "The page was not opened: the server could not be reached.";
+"Ony.Web.Error.Timeout" = "The page was not opened: the server took too long to answer.";
+"Ony.Web.Error.ConnectionLost" = "The page did not load: the connection to the server was lost.";
+"Ony.Web.Error.Redirect" = "The page was not opened: the server redirected it somewhere it could not go.";
+"Ony.Web.Error.LogonRequired" = "The page was not opened: the server asks for a logon it did not get.";
+"Ony.Web.Error.Other" = "The page could not be opened.";
 "Ony.Settings.QuitAfterLastWindow" = "Quit Ony when its last window closes";
 "Ony.Settings.QuitAfterLastWindowNote" = "Off, Ony stays running with no window open; click its Dock icon for a window.";
 

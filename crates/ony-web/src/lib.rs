@@ -14,21 +14,29 @@
 //!   fill in the first logon form, both only on the connection's own host, never after a
 //!   redirect elsewhere.
 //!
-//! Ony: the web view is AppKit's WKWebView, driven here directly; GPUI composites it in the
-//! tab as a native view. wry's delegate has no authentication challenge, which both the
-//! certificate prompt and the HTTP logon need. Each connection file has its own website data
-//! (cookies, storage), Quick Connect none that outlasts the tab.
+//! Ony: the web view is AppKit's WKWebView on macOS and WebView2 on Windows, each driven here
+//! directly. On macOS GPUI composites it in the tab as a native view; on Windows it is a child
+//! window of Ony's, which the tab places and hides (see `win.rs`). wry's delegate has no
+//! authentication challenge on macOS, which both the certificate prompt and the HTTP logon
+//! need, and its Windows build waits for WebView2 in a message loop of its own, inside
+//! whatever called it: inside a GPUI update, that loop would hand GPUI's window its messages
+//! while GPUI is still handling one. Each connection file has its own website data (cookies,
+//! storage), Quick Connect none that outlasts the tab.
 
 mod autofill;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod other;
+#[cfg(windows)]
+mod win;
 
 #[cfg(target_os = "macos")]
 pub use mac::{CertificateQuestion, Event, WebView};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use other::{CertificateQuestion, Event, WebView};
+#[cfg(windows)]
+pub use win::{CertificateQuestion, Event, Frame, WebView};
 
 pub use autofill::script as autofill_script;
 
@@ -85,6 +93,24 @@ fn host_of_authority(authority: &str) -> String {
         after_user
     };
     host.to_ascii_lowercase()
+}
+
+/// The host of a whole URL, lowercase, as [`Address::host`] has it; empty without one.
+pub fn host_of_url(url: &str) -> String {
+    let Some((_, rest)) = url.split_once("://") else { return String::new() };
+    host_of_authority(rest.split(['/', '?', '#']).next().unwrap_or_default())
+}
+
+/// A key Ony keeps for itself (closing the tab, the next tab, quitting), as its binding names
+/// it: `key` lowercase ("w", "tab", "f4"). On Windows the page has the keyboard while it has
+/// focus, so these are taken from it before it sees them (`WebView::reserve_keys`); on
+/// macOS GPUI does that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub key: String,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
 }
 
 /// Whether `host` (from a page, a challenge) is the connection's own host.
@@ -156,6 +182,14 @@ mod tests {
         assert_eq!((v6.url.as_str(), v6.host.as_str()), ("https://[::1]:9443", "::1"));
         let whole = address("HTTP", "https://User@Box.example:4443/x", 80).unwrap();
         assert_eq!((whole.url.as_str(), whole.host.as_str()), ("https://User@Box.example:4443/x", "box.example"));
+    }
+
+    #[test]
+    fn the_host_of_a_whole_url() {
+        assert_eq!(host_of_url("https://User@Box.Example:4443/x?y#z"), "box.example");
+        assert_eq!(host_of_url("http://[::1]:8080/"), "::1");
+        assert_eq!(host_of_url("https://127.0.0.1"), "127.0.0.1");
+        assert_eq!(host_of_url("about:blank"), "");
     }
 
     #[test]
