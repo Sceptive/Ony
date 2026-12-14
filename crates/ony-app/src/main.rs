@@ -21,6 +21,7 @@ mod sidebar;
 mod ssh_import;
 mod startup;
 mod strings;
+mod switcher;
 mod terminal_view;
 mod theme;
 mod tools;

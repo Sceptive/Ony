@@ -9,7 +9,9 @@
 //! - ONY_SCREENSHOT_LANGUAGE: the interface language (a code such as "ro").
 //! - ONY_SCREENSHOT_DIALOG: "change" (master password), "keygen" (with the editor open),
 //!   "protect", "look" (Icon and colour, for the rows of ONY_SCREENSHOT_SELECT),
-//!   "import-ssh" (which SSH configuration to import), "import-ssh:<path>" (imports it), or
+//!   "import-ssh" (which SSH configuration to import), "import-ssh:<path>" (imports it),
+//!   "switcher" (the connection switcher, as Tab twice puts it up), "switcher:<text>" (with
+//!   that typed into it), or
 //!   "settings" (renders the settings window instead, on ONY_SCREENSHOT_PAGE).
 //! - ONY_SCREENSHOT_EDIT: the name of a connection or folder to open the editor on ("+"
 //!   for New connection); ONY_SCREENSHOT_PAGE picks its page (0 to 3).
@@ -144,6 +146,15 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                     let path = std::path::PathBuf::from(&d["import-ssh:".len()..]);
                     window
                         .update(cx, |_, window, cx| view.update(cx, |w, cx| w.import_ssh_config(&path, window, cx)))?;
+                }
+                Some(d) if d == "switcher" || d.starts_with("switcher:") => {
+                    let text = d.strip_prefix("switcher:").unwrap_or("").to_owned();
+                    window.update(cx, |_, window, cx| {
+                        view.update(cx, |w, cx| w.open_switcher(window, cx));
+                        if !text.is_empty() {
+                            gpui_kit::test::TestWindowExt::input(window, &text, cx);
+                        }
+                    })?;
                 }
                 Some("protect") => {
                     window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.ask_protect(window, cx)))?;

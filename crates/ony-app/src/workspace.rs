@@ -184,6 +184,12 @@ pub struct Workspace {
     next_tab: u64,
     /// The tab each panel was last showing.
     last_in_panel: HashMap<String, u64>,
+    /// The tabs by when they were last shown, the latest first, for the switcher.
+    pub(crate) recent: Vec<u64>,
+    /// The connection switcher, while it is up (see `switcher`).
+    pub(crate) switcher: Option<crate::switcher::Switcher>,
+    /// When the last plain Tab was pressed, to tell a double Tab.
+    pub(crate) last_tab: Option<Instant>,
 
     paths: Arc<Paths>,
     asks: mpsc::UnboundedSender<(Ask, u64)>,
@@ -209,7 +215,7 @@ pub struct Workspace {
     quick_filled_port: Option<u16>,
     quick_history: Vec<HistoryEntry>,
     /// Holds Quick Connect's connections, which are in no file.
-    quick_doc: Option<Document>,
+    pub(crate) quick_doc: Option<Document>,
     /// A network typed into Quick Connect, being scanned for the protocol's port.
     scan: Option<Scanning>,
     /// Certificates being asked for the names of what a scan found; dropped with the window.
@@ -285,6 +291,22 @@ impl Workspace {
             }
         }));
         subs.push(cx.observe_global::<Prefs>(|this, cx| this.refresh_tree(cx)));
+        // Tab twice quickly, in this window: the connection switcher. Seen before anything
+        // else sees the key -- a terminal, a remote desktop, a text field's own Tab -- so
+        // the second Tab is taken wherever the keyboard is.
+        let me = cx.entity().downgrade();
+        let this_window = window.window_handle();
+        subs.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let k = &event.keystroke;
+            if k.key != "tab" || k.modifiers.modified() || window.window_handle() != this_window {
+                return;
+            }
+            let _ = me.update(cx, |w, cx| {
+                if w.tab_pressed(Instant::now(), window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        }));
         // The window's place on the screen, for the next one Ony opens.
         subs.push(cx.observe_window_bounds(window, |this, window, cx| {
             let Some(frame) = crate::app::remember_window_frame(window, cx) else { return };
@@ -352,6 +374,9 @@ impl Workspace {
             active: None,
             next_tab: 1,
             last_in_panel: HashMap::new(),
+            recent: Vec::new(),
+            switcher: None,
+            last_tab: None,
             paths: Arc::new(Paths::detect()),
             asks,
             pending: Vec::new(),
@@ -1644,6 +1669,8 @@ impl Workspace {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
         self.active = Some(id);
         self.last_in_panel.insert(tab.panel.clone(), id);
+        self.recent.retain(|r| *r != id);
+        self.recent.insert(0, id);
         match &tab.body {
             Body::Terminal(view) => {
                 let focus = view.read(cx).focus_handle().clone();
@@ -1804,6 +1831,7 @@ impl Workspace {
         self.keep_queries(id, cx);
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
+        self.recent.retain(|r| *r != tab.id);
         // Questions from a closed tab's ssh are refused (dropping them does that).
         self.pending.retain(|p| p.tab != tab.id);
         if self.active == Some(id) {
@@ -2706,8 +2734,10 @@ impl Render for Workspace {
         let tabs = self.render_tabs(cx);
         let content = self.render_content(cx);
 
+        let switcher = self.render_switcher(cx);
         div()
             .key_context("Workspace")
+            .relative()
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::save_as))
             .on_action(cx.listener(Self::close_tab))
@@ -2767,6 +2797,7 @@ impl Render for Workspace {
                     ),
             )
             .child(self.render_status_bar(cx))
+            .children(switcher)
     }
 }
 

@@ -193,6 +193,10 @@ impl Prefs {
     pub fn show_protocol(&self) -> bool {
         self.bool("showProtocol", false)
     }
+    /// Whether Tab twice quickly opens the connection switcher.
+    pub fn double_tab_switcher(&self) -> bool {
+        self.bool("doubleTabSwitcher", true)
+    }
     /// Whether a database tab's query tabs are kept with its connection, in the file.
     pub fn save_db_queries(&self) -> bool {
         self.bool("saveDbQueries", true)

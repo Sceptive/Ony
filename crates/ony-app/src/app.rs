@@ -79,6 +79,7 @@ pub fn init(cx: &mut App) {
     crate::theme::install(cx);
     crate::rdp_view::init(cx);
     crate::db_view::init(cx);
+    crate::switcher::init(cx);
 
     let ws = Some("Workspace");
     cx.bind_keys([

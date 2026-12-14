@@ -270,3 +270,13 @@
 "Ony.Tunnel.Opening" = "Opening an SSH tunnel through %@…";
 "Ony.Tunnel.Failed" = "The SSH tunnel could not be opened: %@";
 "Ony.Editor.JumpHostTunnel" = "Ony opens an SSH tunnel through the jump host and connects through it; the certificate is still checked against the host above.";
+
+/* The connection switcher: Tab twice quickly. */
+"Ony.Switcher.Placeholder" = "Search open tabs and connections";
+"Ony.Switcher.Count" = "%@ of %@";
+"Ony.Switcher.Open" = "Open";
+"Ony.Switcher.NotOpen" = "Not open: Return connects";
+"Ony.Switcher.Nothing" = "Nothing matches.";
+"Ony.Switcher.LocalShell" = "Local shell";
+"Ony.Settings.DoubleTabSwitcher" = "Tab twice quickly opens the connection switcher";
+"Ony.Settings.DoubleTabSwitcherNote" = "Search the open tabs and the file's connections, and switch to one or open it. The first Tab still reaches the terminal or remote desktop; the second is taken, so a shell's Tab-Tab list of completions is not shown while this is on.";

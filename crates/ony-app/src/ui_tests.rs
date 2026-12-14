@@ -398,6 +398,110 @@ async fn a_database_tab_runs_the_selection_and_keeps_its_query_tabs(cx: &mut Tes
     cx.run_until_parked();
 }
 
+/// Tab twice quickly: the switcher, over whatever has the keyboard -- here a query editor,
+/// which still gets the first Tab. It searches, opens a connection no tab has, goes back to
+/// the tab used before, and does nothing for two slow Tabs or with the setting off.
+#[gpui_kit::test]
+async fn tab_twice_opens_the_switcher_which_switches_and_opens(cx: &mut TestAppContext) {
+    use crate::switcher::Pick;
+    setup(cx);
+    let (path, id) = file_with_connection("switcher.ony");
+    let db = profile().join("switcher.sqlite");
+    std::fs::write(&db, b"").unwrap();
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let (sqlite, web) = ws.update(cx, |w, cx| {
+        let c = w.doc.as_ref().unwrap().cons();
+        let sqlite = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+        let mut web = None;
+        w.change(
+            |c| {
+                let n = c.get_mut(sqlite).unwrap();
+                n.set_attr("Name", "orders-db");
+                n.set_attr("Protocol", "SQLite");
+                n.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, db.to_string_lossy());
+                let x = c.insert(ony_core::model::make_connection("intranet-web", "HTTPS", "web.example"));
+                c.place(x, None, None);
+                web = Some(x);
+            },
+            cx,
+        );
+        (sqlite, web.unwrap())
+    });
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(sqlite, false, window, cx))).unwrap();
+    let (db_tab, view) = cx.update(|cx| match &ws.read(cx).tabs[0] {
+        crate::workspace::OpenTab { id, body: Body::Database(v), .. } => (*id, v.clone()),
+        _ => panic!("a database tab"),
+    });
+    wait_until(cx, window, 10, |cx| view.read(cx).ready());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_query("x", window, cx);
+            v.select_in_query("", window, cx);
+        })
+    })
+    .unwrap();
+    let press = |cx: &mut TestAppContext, key: &str| cx.update_window(window, |_, w, cx| w.press(key, cx)).unwrap();
+    let shown = |cx: &mut TestAppContext| cx.update(|cx| ws.read(cx).switcher_shown());
+
+    press(cx, "tab");
+    let indented = cx.update(|cx| view.read(cx).query_text(cx));
+    assert_ne!(indented, "x", "the first Tab reaches the editor");
+    assert!(shown(cx).is_none());
+    press(cx, "tab");
+    assert_eq!(cx.update(|cx| view.read(cx).query_text(cx)), indented, "the second Tab is the switcher's");
+    let (cards, selected) = shown(cx).expect("the switcher is up");
+    assert_eq!(
+        cards,
+        vec![("orders-db".to_owned(), Pick::Tab(db_tab)), ("intranet-web".to_owned(), Pick::Connection(web))]
+    );
+    assert_eq!(selected, 1, "the card after the tab showing");
+
+    // Typing narrows; Return opens the connection no tab had, and shows it.
+    cx.update_window(window, |_, w, cx| w.input("INTRA", cx)).unwrap();
+    assert_eq!(shown(cx).unwrap(), (vec![("intranet-web".to_owned(), Pick::Connection(web))], 0));
+    press(cx, "enter");
+    let (tabs, active) = cx.update(|cx| (ws.read(cx).tabs.len(), ws.read(cx).active));
+    assert!(shown(cx).is_none());
+    assert_eq!(tabs, 2);
+    assert_ne!(active, Some(db_tab));
+
+    // Again: both are tabs now, the one showing first; Return goes back to the other.
+    press(cx, "tab");
+    press(cx, "tab");
+    let (cards, selected) = shown(cx).expect("the switcher is up");
+    assert_eq!(cards.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["intranet-web", "orders-db"]);
+    assert_eq!(selected, 1);
+    press(cx, "enter");
+    assert_eq!(cx.update(|cx| ws.read(cx).active), Some(db_tab));
+
+    // Arrows move, Esc puts it away and changes nothing.
+    press(cx, "tab");
+    press(cx, "tab");
+    press(cx, "left");
+    assert_eq!(shown(cx).unwrap().1, 0);
+    press(cx, "escape");
+    assert!(shown(cx).is_none());
+    assert_eq!(cx.update(|cx| ws.read(cx).active), Some(db_tab));
+
+    // Two slow Tabs are two Tabs.
+    press(cx, "tab");
+    std::thread::sleep(crate::switcher::DOUBLE_TAB + Duration::from_millis(100));
+    press(cx, "tab");
+    assert!(shown(cx).is_none());
+
+    // The setting off: never.
+    cx.update(|cx| Prefs::update(cx, |p| p.set("doubleTabSwitcher", false)));
+    press(cx, "tab");
+    press(cx, "tab");
+    assert!(shown(cx).is_none());
+    cx.update(|cx| Prefs::update(cx, |p| p.set("doubleTabSwitcher", true)));
+
+    drop(view);
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// The interface is Tokyo Night in IBM Plex Mono, whatever an older version left in the
 /// preferences: the theme, contrast and appearance it saved are kept in the file, and read
 /// by nothing.

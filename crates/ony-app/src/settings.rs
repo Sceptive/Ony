@@ -327,6 +327,12 @@ impl SettingsView {
             ))
             .child(row(
                 "",
+                toggle("double-tab", t("Ony.Settings.DoubleTabSwitcher"), "doubleTabSwitcher", true, cx),
+                Some(t("Ony.Settings.DoubleTabSwitcherNote")),
+                cx,
+            ))
+            .child(row(
+                "",
                 toggle("save-db-queries", t("Ony.Settings.SaveDbQueries"), "saveDbQueries", true, cx),
                 Some(t("Ony.Settings.SaveDbQueriesNote")),
                 cx,
