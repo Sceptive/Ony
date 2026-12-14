@@ -195,7 +195,7 @@ pub const ASKPASS_MODE: &str = "ONY_ASKPASS_MODE";
 fn to_command(l: Launch, extra: Vec<(String, String)>) -> ony_term::Command {
     let mut env = l.env;
     env.extend(extra);
-    ony_term::Command { program: l.program, args: l.args, env, working_directory: None }
+    ony_term::Command { program: l.program, args: l.args, env, ..Default::default() }
 }
 
 #[cfg(test)]

@@ -146,9 +146,9 @@ pub enum AskpassError {
 pub struct Broker {
     socket: PathBuf,
     token: String,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     stop: Arc<std::sync::atomic::AtomicBool>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -192,9 +192,37 @@ impl Broker {
         Ok(Broker { socket, token, stop, thread: Some(thread) })
     }
 
-    /// Windows needs a named pipe with an ACL; until then the app falls back to answering
-    /// on the terminal.
-    #[cfg(not(unix))]
+    /// Listens on a named pipe with a random name that only this user can open: its DACL
+    /// holds the user's SID alone, and clients on other machines are refused. `dir` is not
+    /// used, because pipes have a namespace of their own; the pipe's name is what ssh is given
+    /// in place of a socket path.
+    #[cfg(windows)]
+    pub fn start(_dir: &Path, handler: Handler) -> Result<Broker, AskpassError> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let token = random_hex(32)?;
+        let socket = PathBuf::from(format!(r"\\.\pipe\ony-askpass-{}", random_hex(16)?));
+        let mut listening = pipe::create(&socket, true)?;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stop2, token2, name) = (stop.clone(), token.clone(), socket.clone());
+        let thread = std::thread::spawn(move || loop {
+            if pipe::accept(&listening).is_err() {
+                break;
+            }
+            // The next instance exists before this one is served, so the name is never free
+            // for another process to take, and Drop always has an instance to wake.
+            let Ok(next) = pipe::create(&name, false) else { break };
+            let client = std::mem::replace(&mut listening, next);
+            if stop2.load(Ordering::SeqCst) {
+                break;
+            }
+            let _ = serve(std::fs::File::from(client), &token2, &handler);
+        });
+        Ok(Broker { socket, token, stop, thread: Some(thread) })
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub fn start(_dir: &Path, _handler: Handler) -> Result<Broker, AskpassError> {
         Err(AskpassError::Unsupported)
     }
@@ -221,11 +249,15 @@ impl Drop for Broker {
     /// here hung the application. It ends by itself once that prompt is answered or refused
     /// (its reply channel is dropped with the window), and takes no new prompt after this.
     fn drop(&mut self) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
-            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            // A thread waiting for a client is woken by one, sees `stop` and ends.
+            #[cfg(windows)]
+            let _ = connect(self.socket.as_os_str());
             drop(self.thread.take());
         }
+        #[cfg(unix)]
         let _ = std::fs::remove_file(&self.socket);
     }
 }
@@ -272,12 +304,10 @@ fn random_hex(bytes: usize) -> Result<String, AskpassError> {
 
 /// The askpass client: what Ony's executable does when ssh runs it. Asks the app named in the
 /// environment and returns the answer, which the caller prints on stdout.
-#[cfg(unix)]
 pub fn ask(prompt: &str) -> Result<String, AskpassError> {
-    use std::os::unix::net::UnixStream;
     let socket = std::env::var_os(ENV_SOCKET).ok_or(AskpassError::NotConfigured)?;
     let token = std::env::var(ENV_TOKEN).map_err(|_| AskpassError::NotConfigured)?;
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = connect(&socket)?;
     stream.write_all(format!("{MAGIC}\n{token}\n{}\n", B64.encode(prompt)).as_bytes())?;
     stream.flush()?;
     let mut reader = BufReader::new(stream);
@@ -292,9 +322,141 @@ pub fn ask(prompt: &str) -> Result<String, AskpassError> {
     }
 }
 
-#[cfg(not(unix))]
-pub fn ask(_prompt: &str) -> Result<String, AskpassError> {
-    Err(AskpassError::Unsupported)
+#[cfg(unix)]
+fn connect(socket: &std::ffi::OsStr) -> std::io::Result<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(socket)
+}
+
+/// Opens the broker's pipe. Every instance is busy for the moment between one client being
+/// taken and the next instance being made, so a busy pipe is tried again for a while. The
+/// broker may learn who the client is but cannot act as it (SECURITY_IDENTIFICATION).
+#[cfg(windows)]
+fn connect(socket: &std::ffi::OsStr) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+    use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+    let start = Instant::now();
+    loop {
+        let opened =
+            std::fs::OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION).open(socket);
+        match opened {
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && start.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn connect(_socket: &std::ffi::OsStr) -> std::io::Result<std::fs::File> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// The named pipe the broker listens on, on Windows.
+#[cfg(windows)]
+mod pipe {
+    use std::ffi::OsStr;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::path::Path;
+    use std::ptr::null_mut;
+
+    use windows_sys::Win32::Foundation::{
+        GetLastError, LocalFree, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    fn wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(Some(0)).collect()
+    }
+
+    /// The security descriptor, in SDDL, that lets in this process's user alone: full
+    /// access for the user's SID, and nothing inherited.
+    fn this_user_only() -> io::Result<String> {
+        // SAFETY: each call gets a buffer of the size it asked for; the token handle is owned
+        // and closed, and the string ConvertSidToStringSidW allocates is freed.
+        unsafe {
+            let mut token: HANDLE = null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let token = OwnedHandle::from_raw_handle(token);
+            let mut len = 0u32;
+            GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut len);
+            // u64s, so that the TOKEN_USER at the start is aligned.
+            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+            if GetTokenInformation(token.as_raw_handle(), TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut sid = null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &mut sid) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let n = (0..).take_while(|&i| *sid.add(i) != 0).count();
+            let text = String::from_utf16_lossy(std::slice::from_raw_parts(sid, n));
+            LocalFree(sid.cast());
+            Ok(format!("D:P(A;;GA;;;{text})"))
+        }
+    }
+
+    /// One instance of the pipe `name`. `first` fails if the name is taken already, so the
+    /// broker never listens on a pipe somebody else made.
+    pub fn create(name: &Path, first: bool) -> io::Result<OwnedHandle> {
+        let sddl = wide(OsStr::new(&this_user_only()?));
+        let name = wide(name.as_os_str());
+        // SAFETY: the strings are NUL-terminated and outlive the calls; the security
+        // descriptor is freed once the pipe has been made with it.
+        unsafe {
+            let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut())
+                == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd,
+                bInheritHandle: 0,
+            };
+            let open = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+            let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+            let handle =
+                CreateNamedPipeW(name.as_ptr(), open, mode, PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, &attributes);
+            let error = io::Error::last_os_error();
+            LocalFree(sd);
+            if handle == INVALID_HANDLE_VALUE {
+                return Err(error);
+            }
+            Ok(OwnedHandle::from_raw_handle(handle))
+        }
+    }
+
+    /// Waits for a client. One that came, or came and went, before the wait counts as come.
+    pub fn accept(pipe: &OwnedHandle) -> io::Result<()> {
+        // SAFETY: a pipe handle made by `create`, and no OVERLAPPED, so the call blocks.
+        if unsafe { ConnectNamedPipe(pipe.as_raw_handle(), null_mut()) } != 0 {
+            return Ok(());
+        }
+        match unsafe { GetLastError() } {
+            ERROR_PIPE_CONNECTED | ERROR_NO_DATA => Ok(()),
+            e => Err(io::Error::from_raw_os_error(e as i32)),
+        }
+    }
 }
 
 /// The `main` of askpass mode: exit status 0 with the answer on stdout, or 1, which ssh takes
@@ -313,10 +475,9 @@ pub fn client_main(args: &[String]) -> i32 {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixStream;
     use std::sync::{mpsc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -335,7 +496,7 @@ mod tests {
         });
         let broker = Broker::start(&dir, handler).unwrap();
         let env: std::collections::HashMap<_, _> = broker.env(Path::new("ony")).into_iter().collect();
-        let mut client = UnixStream::connect(&env[ENV_SOCKET]).unwrap();
+        let mut client = connect(std::ffi::OsStr::new(&env[ENV_SOCKET])).unwrap();
         write!(client, "{MAGIC}\n{}\n{}\n", env[ENV_TOKEN], B64.encode("Password:")).unwrap();
         asked_rx.recv_timeout(Duration::from_secs(5)).expect("the handler was asked");
 

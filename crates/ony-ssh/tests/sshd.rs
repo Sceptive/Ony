@@ -97,11 +97,11 @@ fn available() -> bool {
     if !ok {
         eprintln!("skipped: sshd, ssh-keygen or ssh not found");
     }
-    ok && cfg!(unix)
+    ok
 }
 
 fn user() -> String {
-    std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap()
+    std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).or_else(|_| std::env::var("USERNAME")).unwrap()
 }
 
 fn environment(dir: &Path) -> Environment {
@@ -322,9 +322,6 @@ fn a_changed_host_key_is_refused() {
 
 #[test]
 fn broker_refuses_a_wrong_token() {
-    if !cfg!(unix) {
-        return;
-    }
     let dir = scratch("token");
     let broker = Broker::start(&dir.join("ask"), Arc::new(|_| Some("secret".into()))).unwrap();
     let client = env!("CARGO_BIN_EXE_ony-askpass");
@@ -347,12 +344,27 @@ fn broker_refuses_a_wrong_token() {
     assert!(bad.stdout.is_empty());
 
     // The socket only this user can open, in a folder only this user can enter.
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(dir.join("ask")).unwrap().permissions().mode() & 0o777, 0o700);
-    assert_eq!(std::fs::metadata(broker.socket()).unwrap().permissions().mode() & 0o777, 0o600);
-    let socket = broker.socket().to_path_buf();
-    drop(broker);
-    assert!(!socket.exists(), "dropping the broker removes its socket");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.join("ask")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(broker.socket()).unwrap().permissions().mode() & 0o777, 0o600);
+        let socket = broker.socket().to_path_buf();
+        drop(broker);
+        assert!(!socket.exists(), "dropping the broker removes its socket");
+    }
+    // A named pipe, which goes when the broker's thread has closed it.
+    #[cfg(windows)]
+    {
+        let pipe = broker.socket().to_path_buf();
+        assert!(pipe.to_string_lossy().starts_with(r"\\.\pipe\ony-askpass-"), "{}", pipe.display());
+        drop(broker);
+        let start = Instant::now();
+        while std::fs::OpenOptions::new().read(true).write(true).open(&pipe).is_ok() {
+            assert!(start.elapsed() < Duration::from_secs(5), "dropping the broker closes its pipe");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 /// A server on 127.0.0.1 that sends back what it reads, for something to tunnel to.

@@ -31,7 +31,7 @@ pub fn generate(path: &Path, passphrase: &str, comment: &str) -> Result<(), Stri
         ony_platform::paths::create_private_dir(dir).map_err(|e| e.to_string())?;
     }
     let command = Command {
-        program: "ssh-keygen".into(),
+        program: ssh_keygen(),
         args: vec![
             "-q".into(),
             "-t".into(),
@@ -73,6 +73,12 @@ pub fn generate(path: &Path, passphrase: &str, comment: &str) -> Result<(), Stri
     }
 }
 
+/// The ssh-keygen of the OpenSSH that Ony's connections use (`ony_ssh::exec::find`: on Windows
+/// the system's, before any other on PATH), or the name alone for the system to look up.
+fn ssh_keygen() -> PathBuf {
+    ony_ssh::exec::find("ssh-keygen").unwrap_or_else(|| PathBuf::from("ssh-keygen"))
+}
+
 /// A key path as typed: `~/` is the home folder.
 pub fn expand(path: &str) -> PathBuf {
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
@@ -92,7 +98,7 @@ pub fn public_key(path: &Path) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", PathBuf::from(public).display()))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -105,13 +111,13 @@ mod tests {
         let public = public_key(&key).unwrap();
         assert!(public.starts_with("ssh-ed25519 ") && public.ends_with(" ony-test"), "{public}");
         // The passphrase is the one typed: ssh-keygen -y opens the key with it.
-        let out = std::process::Command::new("ssh-keygen")
+        let out = std::process::Command::new(ssh_keygen())
             .args(["-y", "-P", "correct horse battery", "-f"])
             .arg(&key)
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let wrong = std::process::Command::new("ssh-keygen").args(["-y", "-P", "", "-f"]).arg(&key).output().unwrap();
+        let wrong = std::process::Command::new(ssh_keygen()).args(["-y", "-P", "", "-f"]).arg(&key).output().unwrap();
         assert!(!wrong.status.success());
         assert!(generate(&key, "", "again").is_err(), "an existing key is never replaced");
         std::fs::remove_dir_all(&dir).unwrap();
