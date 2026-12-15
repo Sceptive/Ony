@@ -111,6 +111,9 @@ pub struct Target {
 pub enum VncEvent {
     /// The session ended, failed connections included.
     Ended,
+    /// It ended for want of a password, or of a user name too (`user`): the window asks,
+    /// as it does for ssh, and answers with [`VncView::sign_in`].
+    AccountWanted { user: bool },
 }
 
 impl EventEmitter<VncEvent> for VncView {}
@@ -170,6 +173,8 @@ pub struct VncView {
     pointer_scale: f32,
     pointer_shown: bool,
     connected_once: bool,
+    /// The last sign-in asked for asked for a user name too.
+    asked_user: bool,
     tx: UnboundedSender<Event>,
     _pump: Task<()>,
     _clipboard_poll: Task<()>,
@@ -228,6 +233,7 @@ impl VncView {
             pointer_scale: 0.,
             pointer_shown: false,
             connected_once: false,
+            asked_user: false,
             tx,
             _pump: pump,
             _clipboard_poll: clipboard_poll,
@@ -238,6 +244,11 @@ impl VncView {
 
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
+    }
+
+    /// The host the connection goes to, as the questions name it.
+    pub fn host(&self) -> String {
+        self.target.config.host.clone()
     }
 
     /// Whether the session was up at least once (a failed connection was not).
@@ -374,6 +385,7 @@ impl VncView {
                 return;
             }
             Event::Disconnected { error, reason } => {
+                let wanted = self.account_wanted(reason.as_deref());
                 // The explanation first; LibVNCClient's own wording under it.
                 let text = match (reason, error) {
                     (Some(r), Some(e)) => format!("{}\n{e}", t(&r)),
@@ -386,9 +398,36 @@ impl VncView {
                 self.buttons = 0;
                 self.set_remote_pointer(None);
                 cx.emit(VncEvent::Ended);
+                if let Some(user) = wanted {
+                    self.asked_user = user;
+                    cx.emit(VncEvent::AccountWanted { user });
+                }
             }
         }
         cx.notify();
+    }
+
+    /// Whether a connection that ended for `reason` is to be given an account typed in, and
+    /// whether with a user name: none was set, or the one set was refused.
+    fn account_wanted(&self, reason: Option<&str>) -> Option<bool> {
+        let windows = self.target.config.auth == ony_vnc::Auth::Windows;
+        let no_user = self.target.config.username.is_empty();
+        match reason? {
+            "VNC.Reason.NoPassword" => Some(windows && no_user),
+            "VNC.Reason.MacNeedsUser" => Some(true),
+            "VNC.Reason.LogonFailed" => Some(self.asked_user || (windows && no_user)),
+            _ => None,
+        }
+    }
+
+    /// Connects again with the account typed in: the user name when it was asked for. Kept
+    /// for this tab only, never written to the file.
+    pub fn sign_in(&mut self, user: Option<String>, password: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(user) = user {
+            self.target.config.username = user;
+        }
+        self.target.config.password = password;
+        self.reconnect(window, cx);
     }
 
     /// What the clipboard holds, as text, and a mark that tells whether it changed: the

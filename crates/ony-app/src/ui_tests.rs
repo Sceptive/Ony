@@ -245,8 +245,10 @@ async fn cancelling_a_question_closes_the_tab_that_asked(cx: &mut TestAppContext
     let ask = |cx: &mut TestAppContext, tab: u64| {
         let (reply, answer) = std::sync::mpsc::channel();
         ws.update(cx, |w, _| {
-            w.pending
-                .push(crate::workspace::Pending { ask: crate::connect::Ask { prompt: "Password:".into(), reply }, tab })
+            w.pending.push(crate::workspace::Pending {
+                ask: crate::connect::Ask { prompt: "Password:".into(), reply, visible: false },
+                tab,
+            })
         });
         answer
     };
@@ -1128,6 +1130,77 @@ mod rdp {
         });
         assert!(named, "the label did not become the name on the certificate");
         assert!(cx.update(|cx| ws.read(cx).dirty), "the rename is a change to the file");
+    }
+
+    /// An RDP connection without a user name or password (as Quick Connect makes them): both
+    /// are asked for in the question bar, the user name shown as it is typed, and the tab
+    /// signs in with them. The test server takes any logon (TLS, no NLA), so the engine never
+    /// stops for want of one here, as it does toward an NLA server: the tab is made to say it.
+    #[gpui_kit::test]
+    async fn a_missing_account_is_asked_for_and_the_tab_signs_in(cx: &mut TestAppContext) {
+        setup(cx);
+        // SAFETY: the test server's own constructor.
+        let server =
+            Server(unsafe { ts::rdptest_start(ts::RDPTestServerOptions { modern: true, ..Default::default() }) });
+        assert!(!server.0.is_null());
+        let port = unsafe { ts::rdptest_port(server.0) } as u16;
+        cx.update(|cx| crate::prefs::Prefs::update(cx, |p| p.set("rdpServerVerification", "acceptAll")));
+        let (path, id) = file_with_connection("rdp-ask.ony");
+        let (window, ws) = open(cx, &path);
+        cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+        let node = cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+        });
+        ws.update(cx, |w, cx| {
+            w.change(
+                |c| {
+                    let n = c.get_mut(node).unwrap();
+                    n.set_attr("Protocol", "RDP");
+                    n.set_attr("Hostname", "127.0.0.1");
+                    n.set_attr("Port", port.to_string());
+                    n.set_attr("OnyRdpKeepAwake", "false");
+                },
+                cx,
+            )
+        });
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+        let up = wait_real(cx, window, 20, |_| unsafe { ts::rdptest_wait_for_desktop(server.0, 0.0) });
+        assert!(up, "the first session did not come up");
+        let view = cx.update(|cx| match &ws.read(cx).tabs[0].body {
+            Body::Rdp(v) => v.clone(),
+            _ => panic!("an RDP tab"),
+        });
+        view.update(cx, |_, cx| cx.emit(crate::rdp_view::RdpEvent::AccountWanted { user: true }));
+
+        let asked = wait_real(cx, window, 20, |cx| ws.read(cx).pending.len() == 2);
+        assert!(asked, "the user name and the password were not both asked for");
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            assert_eq!(w.pending[0].ask.prompt, "User name for 127.0.0.1:");
+            assert!(w.pending[0].ask.visible, "a user name is shown as it is typed");
+            assert_eq!(w.pending[1].ask.prompt, "Password for 127.0.0.1:");
+            assert!(!w.pending[1].ask.visible);
+        });
+        for answer in ["tester", "s3cret"] {
+            cx.update_window(window, |_, window, cx| {
+                ws.update(cx, |w, cx| {
+                    w.answer.update(cx, |s, cx| s.set_value(answer, window, cx));
+                    w.reply(true, window, cx)
+                })
+            })
+            .unwrap();
+        }
+        let mut logon: ts::RDPTestLogon = unsafe { std::mem::zeroed() };
+        let signed_in = wait_real(cx, window, 20, |_| {
+            // SAFETY: the server's own call; the user name is NUL-terminated in its array.
+            let got = unsafe { ts::rdptest_logon(server.0, &mut logon) };
+            got && unsafe { std::ffi::CStr::from_ptr(logon.user.as_ptr()) }.to_bytes() == b"tester"
+        });
+        assert!(signed_in, "the session did not sign in again with the answers");
+        let text =
+            |b: &[std::ffi::c_char]| unsafe { std::ffi::CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned();
+        assert_eq!((text(&logon.user), text(&logon.password)), ("tester".to_owned(), "s3cret".to_owned()));
     }
 
     #[gpui_kit::test]
@@ -2054,6 +2127,9 @@ mod vnc {
 
     impl Server {
         fn start() -> Server {
+            Server::playing(scenario)
+        }
+        fn playing(scenario: FakeVNCScenario) -> Server {
             let heard = Box::new(Heard::default());
             // SAFETY: `heard` stays where it is until the server is freed (Drop).
             let server = unsafe { fakevnc_start(scenario, &*heard as *const Heard as *mut c_void) };
@@ -2275,6 +2351,106 @@ mod vnc {
         assert!(downs.contains(&"key 63 down"), "ctrl+c goes as c, with ctrl held: {heard:?}");
         assert!(downs.contains(&"key ffc2 down"), "F5: {heard:?}");
         assert!(downs.contains(&"key ff0d down"), "Enter: {heard:?}");
+    }
+
+    /// A server asking for the VNC password: the challenge sent, and then, when `answered`,
+    /// the client's 16-byte answer written down ("answer <hex>") and the logon accepted.
+    unsafe fn password_server(s: *mut FakeVNC, ctx: *mut c_void, answered: bool) {
+        let heard = &*(ctx as *const Heard);
+        let mut client = [0 as std::ffi::c_char; 13];
+        let version = CString::new("RFB 003.008\n").unwrap();
+        let mut chosen = 0u8;
+        if !fakevnc_version(s, version.as_ptr(), client.as_mut_ptr())
+            || !fakevnc_offer(s, [2u8].as_ptr(), 1, &mut chosen)
+        {
+            return;
+        }
+        let challenge = [7u8; 16];
+        if !fakevnc_send(s, challenge.as_ptr().cast(), 16) {
+            return;
+        }
+        if !answered {
+            fakevnc_wait_for_close(s, 10.0);
+            return;
+        }
+        let mut answer = [0u8; 16];
+        if !fakevnc_recv(s, answer.as_mut_ptr().cast(), 16) {
+            return;
+        }
+        heard
+            .0
+            .lock()
+            .unwrap()
+            .push(format!("answer {}", answer.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+        let name = CString::new("Signed in").unwrap();
+        let mut shared = 0u8;
+        if fakevnc_security_result(s, true, std::ptr::null()) && fakevnc_init(s, W, H, name.as_ptr(), &mut shared) {
+            fakevnc_wait_for_close(s, 30.0);
+        }
+    }
+    unsafe extern "C" fn asks_for_a_password(s: *mut FakeVNC, ctx: *mut c_void) {
+        password_server(s, ctx, false)
+    }
+    unsafe extern "C" fn takes_the_password(s: *mut FakeVNC, ctx: *mut c_void) {
+        password_server(s, ctx, true)
+    }
+
+    /// A connection without a password to a server that wants one (as Quick Connect makes
+    /// them): the window asks for it in the question bar, as it does for ssh, and the tab
+    /// connects again with the answer. The fake server takes one client, so the second
+    /// connection goes to a second one, the connection's port changed while the question waits.
+    #[gpui_kit::test]
+    async fn a_missing_password_is_asked_for_and_the_tab_connects_again(cx: &mut TestAppContext) {
+        setup(cx);
+        let first = Server::playing(asks_for_a_password);
+        let second = Server::playing(takes_the_password);
+        let (path, id) = file_with_connection("vnc-ask.ony");
+        let (window, ws) = open(cx, &path);
+        cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+        let node = cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+        });
+        let port = |p: u16| {
+            move |c: &mut ony_core::ConfCons| {
+                let n = c.get_mut(node).unwrap();
+                n.set_attr("Hostname", "127.0.0.1");
+                n.set_attr("Port", p.to_string());
+                n.set_attr("VNCProxyType", "");
+            }
+        };
+        ws.update(cx, |w, cx| w.change(port(first.port()), cx));
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+
+        let asked = wait_real(cx, window, 20, |cx| !ws.read(cx).pending.is_empty());
+        assert!(asked, "no password was asked for");
+        let prompt = cx.update(|cx| ws.read(cx).pending[0].ask.prompt.clone());
+        assert_eq!(prompt, "Password for 127.0.0.1:");
+        assert_eq!(cx.update(|cx| ws.read(cx).pending.len()), 1, "VNC's password logon takes no user name");
+
+        ws.update(cx, |w, cx| w.change(port(second.port()), cx));
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |w, cx| {
+                w.answer.update(cx, |s, cx| s.set_value("typed-pw", window, cx));
+                w.reply(true, window, cx)
+            })
+        })
+        .unwrap();
+        let view = cx.update(|cx| match &ws.read(cx).tabs[0].body {
+            Body::Vnc(v) => v.clone(),
+            _ => panic!("a VNC tab"),
+        });
+        assert!(wait_real(cx, window, 20, |cx| view.read(cx).connected_once()), "not connected with the answer");
+        let heard = second.take();
+        assert!(
+            heard.iter().any(|l| l.starts_with("answer ") && l != &format!("answer {}", "00".repeat(16))),
+            "{heard:?}"
+        );
+        // Typed in, never saved: the file has no password.
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            assert_eq!(c.get(node).unwrap().attr("Password").unwrap_or(""), "");
+        });
     }
 
     /// A connection set to go through a proxy is not opened, and the tab says why.

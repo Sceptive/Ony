@@ -1209,26 +1209,42 @@ impl Workspace {
         }
         if let Some(Body::Vnc(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
             let view = view.clone();
-            self._subscriptions.push(cx.subscribe(&view, move |w, v, event: &crate::vnc_view::VncEvent, cx| {
-                let crate::vnc_view::VncEvent::Ended = event;
-                // A session that never came up stays, to say why.
-                if v.read(cx).connected_once() && Prefs::global(cx).close_tab_on_disconnect() {
-                    w.close_id(id, cx);
-                }
-                cx.notify();
-            }));
+            self._subscriptions.push(cx.subscribe_in(
+                &view,
+                window,
+                move |w, v, event: &crate::vnc_view::VncEvent, window, cx| {
+                    match event {
+                        // A session that never came up stays, to say why.
+                        crate::vnc_view::VncEvent::Ended => {
+                            if v.read(cx).connected_once() && Prefs::global(cx).close_tab_on_disconnect() {
+                                w.close_id(id, cx);
+                            }
+                        }
+                        crate::vnc_view::VncEvent::AccountWanted { user } => w.ask_account(id, *user, window, cx),
+                    }
+                    cx.notify();
+                },
+            ));
             return;
         }
         if let Some(Body::Rdp(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
             let view = view.clone();
-            self._subscriptions.push(cx.subscribe(&view, move |w, v, event: &crate::rdp_view::RdpEvent, cx| {
-                let crate::rdp_view::RdpEvent::Ended = event;
-                // A session that never came up stays, to say why.
-                if v.read(cx).connected_once() && Prefs::global(cx).close_tab_on_disconnect() {
-                    w.close_id(id, cx);
-                }
-                cx.notify();
-            }));
+            self._subscriptions.push(cx.subscribe_in(
+                &view,
+                window,
+                move |w, v, event: &crate::rdp_view::RdpEvent, window, cx| {
+                    match event {
+                        // A session that never came up stays, to say why.
+                        crate::rdp_view::RdpEvent::Ended => {
+                            if v.read(cx).connected_once() && Prefs::global(cx).close_tab_on_disconnect() {
+                                w.close_id(id, cx);
+                            }
+                        }
+                        crate::rdp_view::RdpEvent::AccountWanted { user } => w.ask_account(id, *user, window, cx),
+                    }
+                    cx.notify();
+                },
+            ));
             return;
         }
         let Some(Body::Terminal(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) else { return };
@@ -2025,13 +2041,59 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A VNC or RDP tab that ended for want of an account: its password, and its user name
+    /// first when `user`, asked in the question bar as ssh's are, and the tab connected again
+    /// with the answers. Cancelling either closes the tab, as it does for ssh.
+    pub(crate) fn ask_account(&mut self, tab: u64, user: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let host = match self.tabs.iter().find(|t| t.id == tab).map(|t| &t.body) {
+            Some(Body::Vnc(v)) => v.read(cx).host(),
+            Some(Body::Rdp(v)) => v.read(cx).host(),
+            _ => return,
+        };
+        let (user_tx, user_rx) = std::sync::mpsc::channel();
+        if user {
+            let prompt = tf("Ony.Prompt.UserFor", &[&host]);
+            self.on_ask(Ask { prompt, reply: user_tx, visible: true }, tab, window, cx);
+        }
+        let (password_tx, password_rx) = std::sync::mpsc::channel();
+        let prompt = tf("Ony.Prompt.PasswordFor", &[&host]);
+        self.on_ask(Ask { prompt, reply: password_tx, visible: false }, tab, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            // The bar answers on its own clock: looked at until both are in or refused.
+            let answer = async |rx: &std::sync::mpsc::Receiver<Option<String>>| loop {
+                match rx.try_recv() {
+                    Ok(a) => return a,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor().timer(std::time::Duration::from_millis(50)).await
+                    }
+                }
+            };
+            let name = if user {
+                match answer(&user_rx).await {
+                    Some(name) => Some(name),
+                    None => return,
+                }
+            } else {
+                None
+            };
+            let Some(password) = answer(&password_rx).await else { return };
+            let _ = this.update_in(cx, |w, window, cx| match w.tabs.iter().find(|t| t.id == tab).map(|t| &t.body) {
+                Some(Body::Vnc(v)) => v.update(cx, |v, cx| v.sign_in(name, password, window, cx)),
+                Some(Body::Rdp(v)) => v.update(cx, |v, cx| v.sign_in(name, password, window, cx)),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
     /// For the screenshot tool: a question as ssh would ask it, on the active tab. Prints
     /// whether the answer box then has the keyboard.
     #[allow(dead_code)]
     pub fn simulate_ask(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active else { return };
         let (reply, _) = std::sync::mpsc::channel();
-        self.on_ask(Ask { prompt: prompt.to_owned(), reply }, tab, window, cx);
+        self.on_ask(Ask { prompt: prompt.to_owned(), reply, visible: false }, tab, window, cx);
         let focused = self.answer.read(cx).focus_handle(cx).is_focused(window);
         eprintln!("answer box focused: {focused}");
     }
@@ -2647,7 +2709,7 @@ impl Workspace {
             );
         }
         let kind = classify(&p.ask.prompt);
-        let secret = !matches!(kind, Prompt::Confirm { .. });
+        let confirm = !p.ask.visible && matches!(kind, Prompt::Confirm { .. });
         let passphrase = matches!(kind, Prompt::Passphrase { ref key } if !key.is_empty());
         Some(
             div()
@@ -2691,7 +2753,7 @@ impl Workspace {
                             })),
                     )
                 })
-                .when(!secret, |d| d.child(Label::new(t("Ony.Prompt.Confirm")).text_xs()))
+                .when(confirm, |d| d.child(Label::new(t("Ony.Prompt.Confirm")).text_xs()))
                 .into_any_element(),
         )
     }
@@ -2989,7 +3051,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Keep the masked state in step with the question shown.
         if let Some(p) = self.pending.first() {
-            let secret = !matches!(classify(&p.ask.prompt), Prompt::Confirm { .. });
+            let secret = !p.ask.visible && !matches!(classify(&p.ask.prompt), Prompt::Confirm { .. });
             if self.answer_masked != secret {
                 self.answer_masked = secret;
                 self.answer.update(cx, |s, cx| s.set_masked(secret, window, cx));
