@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Host keys (docs/ONY_SEC_PLAN.md, S6). ssh runs with `StrictHostKeyChecking=ask`, so a
+//! Host keys (README, Security). ssh runs with `StrictHostKeyChecking=ask`, so a
 //! machine's first key is a question that reaches Ony through askpass ([`question`] reads it),
 //! and a key that changed is refused, in OpenSSH's words, which [`changed`] reads from what the
 //! session printed. [`forget`] takes the old key out of Ony's known_hosts, so the next

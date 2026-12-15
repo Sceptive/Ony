@@ -2,7 +2,7 @@
 // Ony
 
 //! Keeping a window out of screenshots and screen sharing while it shows a password
-//! (docs/ONY_SEC_PLAN.md, S7). macOS: `NSWindow.sharingType = .none`; Windows:
+//! (README, Security). macOS: `NSWindow.sharingType = .none`; Windows:
 //! `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`. Elsewhere nothing can ask for it, and
 //! the window stays as it is.
 //!

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Keeping passwords from going further than they have to (docs/ONY_SEC_PLAN.md): copies
-//! that expire (S5), and the choices the Security page of Settings holds.
+//! Keeping passwords from going further than they have to (README, Security): copies
+//! that expire, and the choices the Security page of Settings holds.
 
 use std::time::Duration;
 

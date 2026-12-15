@@ -2,7 +2,7 @@
 // Ony
 
 //! Asking the person at the computer to prove they are its owner, before Ony reads a master
-//! password from the secret store (docs/ONY_SEC_PLAN.md, S4). On macOS this is
+//! password from the secret store (README, Security). On macOS this is
 //! LocalAuthentication's device-owner policy: Touch ID, an Apple Watch, or the Mac's own
 //! password. Elsewhere there is nothing to ask with, and [`available`] says so.
 //!

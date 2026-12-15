@@ -415,7 +415,7 @@ fn rustls_config(trust: Option<Pin>) -> Result<ClientConfig, String> {
 }
 
 /// "Trust server certificate": accepts the certificate the connection remembers, or, when it
-/// remembers none, whatever the server shows, as the person said to (docs/ONY_SEC_PLAN.md, S6).
+/// remembers none, whatever the server shows, as the person said to (README, Security).
 /// The connection is still encrypted, and the handshake's signatures are still checked; who the
 /// certificate names, and who signed it, are not.
 #[derive(Debug)]

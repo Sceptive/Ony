@@ -18,7 +18,7 @@
 //! TLS: the crate trusts only the certificates it carries (Mozilla's) and one file, so the
 //! system's trusted certificates are written to a file of Ony's own for it. "Trust the server's
 //! certificate" accepts any certificate: the driver offers no hook to remember one, so it is not
-//! pinned (docs/ONY_SEC_PLAN.md, S6). Through a jump host's tunnel the connection is made to
+//! pinned (docs/ONY_SEC_PLAN.md). Through a jump host's tunnel the connection is made to
 //! 127.0.0.1, and the driver cannot be told the server's real name, so there the certificate's
 //! chain is checked but not the name on it.
 

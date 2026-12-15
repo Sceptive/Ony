@@ -69,8 +69,9 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 ## Security
 
 Ony treats the connection file as what it is: a list of every machine you can reach and the
-passwords to them. The full design is in [docs/ONY_SEC_PLAN.md](docs/ONY_SEC_PLAN.md); most of
-it is set in **Settings › Security**.
+passwords to them. Most of what follows is set in **Settings › Security**; how the file is
+encrypted and signed is in [docs/ONY_FORMAT.md](docs/ONY_FORMAT.md), and what is still to do in
+[docs/ONY_SEC_PLAN.md](docs/ONY_SEC_PLAN.md).
 
 <p align="center">
   <img src="docs/media/encryption.png" alt="Change encryption: AES-256-GCM or ChaCha20-Poly1305, Argon2id or PBKDF2-SHA1" width="49%">
@@ -89,22 +90,28 @@ it is set in **Settings › Security**.
 - **Tamper detection.** Every save is signed with an HMAC-SHA256 under the file key. If
   someone without the master password edits the file, for example to point a connection at
   another machine, Ony opens it read-only, says so, and waits for you to check and accept it.
-- **Locking.** An open file locks after a time without input (15 minutes by default), when the
-  screen locks or the Mac sleeps, or at once with *File › Lock* (⌃⌘L). Locking forgets the
-  master password and the keys. Open sessions keep running behind a lock screen until you unlock.
-- **Touch ID.** With the master password kept in the Keychain, Ony can read it only after Touch
-  ID, an Apple Watch or your Mac's password.
+  Removing the signature is noticed too. Putting back an older copy of the file, signed in its
+  day, is not: a signature cannot tell it from the real thing.
+- **Locking.** An open file locks after a time without input (1, 5, 15, 30 or 60 minutes, or
+  never; 15 by default), when the screen locks or the Mac sleeps, or at once with *File › Lock*
+  (⌃⌘L). Locking forgets the master password and the keys. Open sessions keep running behind a
+  lock screen until you unlock, and reconnecting one asks for the master password first.
+- **Touch ID.** With the master password kept in the Keychain, Ony reads it only after Touch
+  ID, an Apple Watch or your Mac's password. This is Ony's own check: another program can still
+  ask the Keychain for the item, and the Keychain then asks you.
 - **Passwords on the clipboard.** A copied password is marked as concealed, so clipboard
-  managers skip it and it stays on this Mac, and it is cleared after 30 seconds unless you
-  copied something else since. Passwords and keys are wiped from memory once used.
+  managers skip it and it stays on this Mac, and it is cleared after 30 seconds (10 to 120, or
+  never) unless you copied something else since. Passwords and keys are wiped from memory once used.
 - **SSH host keys.** The first time you connect to a machine, Ony shows its key's fingerprint
   and asks before trusting it. A changed key is refused and explained, and Ony offers to forget
   the old key and connect again.
 - **Database certificates.** When a PostgreSQL connection trusts the server's certificate,
-  Ony remembers the first certificate it sees and refuses any other.
+  Ony remembers the first certificate it sees and refuses any other. The drivers for SQL
+  Server, Oracle and MySQL/MariaDB do not show Ony the certificate, so there "trust" accepts any.
 - **Hidden from screen capture.** While a password may be on screen (a new master password, the
   connection editor, a question from ssh), Ony's windows are kept out of screenshots and screen
-  sharing.
+  sharing, on macOS and Windows; you can make that always or never instead. On macOS 15 and
+  later, screen-sharing tools built on ScreenCaptureKit can still capture them.
 - **The system's secret store.** Master passwords and key passphrases can be kept in the
   Keychain, Windows Credential Manager or Secret Service. On macOS this is off until you turn
   it on.
