@@ -95,12 +95,23 @@ impl Workspace {
         self.doc = None;
         self.locked = Some(data);
         self.relocked = true;
+        self.pause_remote_clipboards(true, cx);
         self.shown_password = None;
         // The keyboard leaves the sessions, which the lock pane covers.
         window.focus(&self.sidebar_focus, cx);
         self.refresh_tree(cx);
         cx.notify();
         true
+    }
+
+    /// Stops offering this computer's clipboard to the window's RDP sessions while it is locked
+    /// (VNC sends only to the tab with the keyboard, which the lock takes), or starts again.
+    pub(crate) fn pause_remote_clipboards(&mut self, paused: bool, cx: &mut Context<Self>) {
+        for tab in &self.tabs {
+            if let crate::workspace::Body::Rdp(view) = &tab.body {
+                view.update(cx, |v, _| v.pause_clipboard(paused));
+            }
+        }
     }
 
     /// Whether the window is locked over sessions that are still open.

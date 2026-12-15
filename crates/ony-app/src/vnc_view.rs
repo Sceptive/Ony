@@ -469,6 +469,11 @@ impl VncView {
             return;
         }
         self.clipboard_seen = mark;
+        // A password stays here (see `ony_platform::clipboard::Kinds::concealed`), and is not
+        // sent later either: this copy is marked as seen.
+        if !cfg!(test) && ony_platform::clipboard::concealed() {
+            return;
+        }
         let text = text.or_else(|| cx.read_from_clipboard().and_then(|c| c.text()));
         // A clipboard of several megabytes is skipped rather than cut: half a text pasted
         // would look like the whole of it.

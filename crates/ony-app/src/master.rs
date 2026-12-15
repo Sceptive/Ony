@@ -125,6 +125,7 @@ impl Workspace {
         let unreadable = doc.unreadable_secrets().len();
         self.doc = Some(doc);
         self.locked = None;
+        self.pause_remote_clipboards(false, cx);
         self.refresh_tree(cx);
         // A file in mRemoteNG 1.75's encryption was moved to the current one in memory: it
         // is written that way on the next save.
