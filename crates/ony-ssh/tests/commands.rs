@@ -274,6 +274,27 @@ fn prompts_are_classified() {
         Prompt::Confirm { .. }
     ));
     assert!(matches!(classify("Verification code: "), Prompt::Other { .. }));
+    // A server's question, as ssh labels it: never one of ssh's own, whatever it says.
+    assert_eq!(
+        classify("(me@db.example) Enter passphrase for key '/home/u/.ssh/id_ed25519': "),
+        Prompt::Server {
+            user: "me".into(),
+            host: "db.example".into(),
+            text: "Enter passphrase for key '/home/u/.ssh/id_ed25519':".into()
+        }
+    );
+    assert!(matches!(classify("(me@[::1]) Password: "), Prompt::Server { host, .. } if host == "[::1]"));
+    assert!(ony_ssh::host_keys::question(
+        "(me@evil) The authenticity of host 'x' can't be established.\nED25519 key fingerprint is SHA256:abc.\nAre you sure (yes/no)? "
+    )
+    .is_none());
+    use ony_ssh::askpass::labels_server_prompts;
+    assert!(labels_server_prompts("OpenSSH_10.3p1, LibreSSL 3.3.6"));
+    assert!(labels_server_prompts("OpenSSH_8.4p1 Debian-5, OpenSSL 1.1.1"));
+    assert!(labels_server_prompts("OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2"));
+    assert!(!labels_server_prompts("OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2"));
+    assert!(!labels_server_prompts("OpenSSH_7.9p1"));
+    assert!(!labels_server_prompts("Dropbear v2022.83"));
     // A sentence mentioning a password is not a password prompt.
     assert!(matches!(classify("Your password expires soon"), Prompt::Other { .. }));
 }

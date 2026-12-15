@@ -40,6 +40,10 @@ fn fingerprint(text: &str) -> Option<String> {
 /// Reads OpenSSH's "The authenticity of host 'h (addr)' can't be established. ED25519 key
 /// fingerprint is SHA256:…. Are you sure you want to continue connecting (yes/no/[fingerprint])?"
 pub fn question(prompt: &str) -> Option<Question> {
+    // A server's own question can be worded like this one; only ssh's counts.
+    if matches!(crate::askpass::classify(prompt), crate::Prompt::Server { .. }) {
+        return None;
+    }
     let start = prompt.find("authenticity of host '")? + "authenticity of host '".len();
     let quoted = &prompt[start..start + prompt[start..].find('\'')?];
     let host = quoted.split(" (").next()?.trim().to_owned();
