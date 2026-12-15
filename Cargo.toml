@@ -13,6 +13,7 @@ ony-core = { path = "crates/ony-core" }
 ony-db = { path = "crates/ony-db" }
 ony-engines-sys = { path = "crates/ony-engines-sys" }
 ony-rdp = { path = "crates/ony-rdp" }
+ony-vnc = { path = "crates/ony-vnc" }
 ony-i18n = { path = "crates/ony-i18n" }
 ony-update = { path = "crates/ony-update" }
 ony-platform = { path = "crates/ony-platform" }

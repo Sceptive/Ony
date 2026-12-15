@@ -856,7 +856,8 @@ fn the_interface_is_tokyo_night_whatever_the_old_preferences_say(cx: &mut TestAp
     });
 }
 
-/// A file with one VNC connection (which cannot start yet, so no program runs), its
+/// A file with one VNC connection (set to go through a proxy, which Ony does not open, so
+/// nothing connects and no program runs), its
 /// master password in the tests' store: it opens unlocked. Ony's own format, which is what
 /// `Document::save` writes; `confcons_xml` below makes the other kind.
 fn file_with_connection(name: &str) -> (PathBuf, String) {
@@ -864,7 +865,9 @@ fn file_with_connection(name: &str) -> (PathBuf, String) {
     let mut doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
     let id = "4f1c2a52-6a8e-4c43-9a51-2d1f0a7e0b10".to_owned();
     let mut attributes = std::collections::BTreeMap::new();
-    for (k, v) in [("Protocol", "VNC"), ("Hostname", "old.example.test"), ("Panel", "General")] {
+    for (k, v) in
+        [("Protocol", "VNC"), ("Hostname", "old.example.test"), ("Panel", "General"), ("VNCProxyType", "ProxyHTTP")]
+    {
         attributes.insert(k.to_owned(), v.to_owned());
     }
     {
@@ -1982,4 +1985,318 @@ fn the_default_file_prefers_onys_own_then_mremotengs() {
     let places = ony_platform::paths::Places::detect().expect("places");
     assert!(places.default_connections_file().ends_with("connections.ony"));
     assert!(places.legacy_connections_file().ends_with("confCons.xml"));
+}
+
+/// The VNC tab against the engine tests' VNC server (`FakeVNCServer.c`): the picture, where
+/// clicks land, the tab's menu commands, view only and the clipboard.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod vnc {
+    use std::ffi::{c_void, CString};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    use gpui_kit::{point, ClipboardItem};
+    use ony_engines_sys::vnc::fake::*;
+
+    use super::*;
+    use crate::vnc_view::{Target, VncView};
+
+    const W: i32 = 64;
+    const H: i32 = 48;
+
+    /// What the server heard, one line each: "pointer x,y mask", "key keysym down|up",
+    /// "clipboard text".
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<String>>);
+
+    /// The server's side: no logon, a grey desktop of W x H, a clipboard text, then every
+    /// message written down until the client goes.
+    unsafe extern "C" fn scenario(s: *mut FakeVNC, ctx: *mut c_void) {
+        let heard = &*(ctx as *const Heard);
+        let mut client = [0 as std::ffi::c_char; 13];
+        let version = CString::new("RFB 003.008\n").unwrap();
+        let mut chosen = 0u8;
+        let mut shared = 0u8;
+        let name = CString::new("Test desktop").unwrap();
+        if !fakevnc_version(s, version.as_ptr(), client.as_mut_ptr())
+            || !fakevnc_offer(s, [1u8].as_ptr(), 1, &mut chosen)
+            || !fakevnc_security_result(s, true, std::ptr::null())
+            || !fakevnc_init(s, W, H, name.as_ptr(), &mut shared)
+        {
+            return;
+        }
+        let grey = vec![0x00808080u32; (W * H) as usize];
+        let text = b"from the server";
+        if !fakevnc_send_raw(s, 0, 0, W, H, grey.as_ptr())
+            || !fakevnc_send_cut_text(s, text.as_ptr().cast(), text.len())
+        {
+            return;
+        }
+        let mut m = FakeVNCMessage::default();
+        while fakevnc_next(s, &mut m) {
+            let line = match m.kind {
+                FAKEVNC_POINTER => format!("pointer {},{} {}", m.px, m.py, m.mask),
+                FAKEVNC_KEY => format!("key {:x} {}", m.key, if m.down { "down" } else { "up" }),
+                FAKEVNC_CUT_TEXT => {
+                    let bytes: Vec<u8> = m.text[..m.text_length as usize].iter().map(|c| *c as u8).collect();
+                    format!("clipboard {}", String::from_utf8_lossy(&bytes))
+                }
+                _ => continue,
+            };
+            heard.0.lock().unwrap().push(line);
+        }
+    }
+
+    struct Server {
+        server: *mut FakeVNC,
+        heard: Box<Heard>,
+    }
+
+    impl Server {
+        fn start() -> Server {
+            let heard = Box::new(Heard::default());
+            // SAFETY: `heard` stays where it is until the server is freed (Drop).
+            let server = unsafe { fakevnc_start(scenario, &*heard as *const Heard as *mut c_void) };
+            assert!(!server.is_null(), "the test server did not start");
+            Server { server, heard }
+        }
+        fn port(&self) -> u16 {
+            // SAFETY: a live server.
+            unsafe { fakevnc_port(self.server) as u16 }
+        }
+        /// What the server heard since last asked.
+        fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *self.heard.0.lock().unwrap())
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            // SAFETY: started by `start`, freed once, before `heard` goes.
+            unsafe { fakevnc_free(self.server) };
+        }
+    }
+
+    /// Polls `f` with real waits between frames, for up to `seconds`.
+    fn wait_real(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        seconds: u64,
+        mut f: impl FnMut(&mut App) -> bool,
+    ) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.run_until_parked();
+            let _ = cx.update_window(window, |_, w, cx| TestWindowExt::render_frame(w, cx));
+            if cx.update(|cx| f(cx)) {
+                return true;
+            }
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn target(port: u16, scaling: ony_core::vnc::Scaling) -> Target {
+        Target {
+            config: ony_vnc::Config {
+                host: "127.0.0.1".into(),
+                port,
+                encodings: ony_core::vnc::Encoding::Hextile.libvnc_list(),
+                ..Default::default()
+            },
+            settings: ony_core::vnc::Settings { scaling, ..Default::default() },
+            local_port: None,
+        }
+    }
+
+    fn open_tab(cx: &mut TestAppContext, target: Target) -> (AnyWindowHandle, Entity<VncView>) {
+        let mut view = None;
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let v = cx.new(|cx| VncView::new(target, window, cx));
+                view = Some(v.clone());
+                Root::new(v, window, cx)
+            })
+            .into();
+        (window, view.unwrap())
+    }
+
+    /// Waits until the server has heard lines that `done` accepts; all it heard meanwhile.
+    fn heard_until(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        server: &Server,
+        mut done: impl FnMut(&[String]) -> bool,
+    ) -> Vec<String> {
+        let mut all = Vec::new();
+        wait_real(cx, window, 10, |_| {
+            all.extend(server.take());
+            done(&all)
+        });
+        all
+    }
+
+    #[gpui_kit::test]
+    async fn a_vnc_tab_shows_the_desktop_and_clicks_land_where_they_point(cx: &mut TestAppContext) {
+        setup(cx);
+        let server = Server::start();
+        let (window, view) = open_tab(cx, target(server.port(), ony_core::vnc::Scaling::Aspect));
+        assert!(wait_real(cx, window, 20, |cx| view.read(cx).shown().0), "no picture");
+        let (_, desktop, picture) = cx.update(|cx| view.read(cx).shown());
+        assert_eq!(desktop, (W as u32, H as u32));
+        // Fitted: the picture fills the tab one way at least, keeping its proportions.
+        let ratio = f32::from(picture.size.width) / f32::from(picture.size.height);
+        assert!((ratio - W as f32 / H as f32).abs() < 0.05, "picture {picture:?}");
+        assert!(picture.size.width > gpui_kit::px(W as f32), "a desktop smaller than the tab is enlarged");
+
+        // A click a quarter of the way in lands a quarter of the way into the desktop.
+        server.take();
+        // Clicks are placed from the tab's corner; the picture is letterboxed inside it.
+        let area = cx.update(|cx| view.read(cx).area());
+        let offset = point(
+            picture.origin.x - area.origin.x + picture.size.width / 4.,
+            picture.origin.y - area.origin.y + picture.size.height / 4.,
+        );
+        cx.update_window(window, |_, w, cx| {
+            TestWindowExt::render_frame(w, cx);
+            w.click_at("vnc", offset, cx)
+        })
+        .unwrap();
+        let heard =
+            heard_until(cx, window, &server, |h| h.iter().any(|l| l.ends_with(" 0") && l.starts_with("pointer")));
+        let press = heard.iter().find(|l| l.starts_with("pointer") && l.ends_with(" 1")).expect("a press");
+        let (x, y) = press["pointer ".len()..press.len() - 2].split_once(',').unwrap();
+        let (x, y): (i32, i32) = (x.parse().unwrap(), y.parse().unwrap());
+        assert!((x - W / 4).abs() <= 1 && (y - H / 4).abs() <= 1, "clicked at {x},{y}; heard {heard:?}");
+
+        // Ctrl+Alt+Del from the tab's menu.
+        view.update(cx, |v, _| v.send_ctrl_alt_del());
+        let heard = heard_until(cx, window, &server, |h| h.len() >= 6);
+        assert_eq!(
+            heard,
+            ["key ffe3 down", "key ffe9 down", "key ffff down", "key ffff up", "key ffe9 up", "key ffe3 up"]
+        );
+        drop(view);
+    }
+
+    /// One remote pixel per point: the desktop as large as it is, centred in a larger tab.
+    /// Switched from the menu, it is fitted again.
+    #[gpui_kit::test]
+    async fn without_scaling_the_desktop_keeps_its_size(cx: &mut TestAppContext) {
+        setup(cx);
+        let server = Server::start();
+        let (window, view) = open_tab(cx, target(server.port(), ony_core::vnc::Scaling::None));
+        assert!(wait_real(cx, window, 20, |cx| view.read(cx).shown().0), "no picture");
+        let picture = cx.update(|cx| view.read(cx).shown().2);
+        assert_eq!((picture.size.width, picture.size.height), (gpui_kit::px(W as f32), gpui_kit::px(H as f32)));
+        view.update(cx, |v, cx| v.set_fits(true, cx));
+        assert!(wait_real(cx, window, 5, |cx| view.read(cx).shown().2.size.width > gpui_kit::px(W as f32)));
+    }
+
+    /// View only: the picture comes, nothing goes.
+    #[gpui_kit::test]
+    async fn view_only_sends_nothing(cx: &mut TestAppContext) {
+        setup(cx);
+        let server = Server::start();
+        let mut t = target(server.port(), ony_core::vnc::Scaling::Aspect);
+        t.settings.view_only = true;
+        let (window, view) = open_tab(cx, t);
+        assert!(wait_real(cx, window, 20, |cx| view.read(cx).shown().0), "no picture");
+        let picture = cx.update(|cx| view.read(cx).shown().2);
+        cx.update_window(window, |_, w, cx| {
+            TestWindowExt::render_frame(w, cx);
+            w.click_at("vnc", point(picture.size.width / 2., picture.size.height / 2.), cx)
+        })
+        .unwrap();
+        view.update(cx, |v, _| v.send_ctrl_alt_del());
+        wait_real(cx, window, 1, |_| false);
+        let heard: Vec<String> = server.take().into_iter().filter(|l| !l.starts_with("clipboard")).collect();
+        assert_eq!(heard, Vec::<String>::new());
+        // Let go of view only: the next click goes.
+        view.update(cx, |v, cx| v.set_view_only(false, cx));
+        cx.update_window(window, |_, w, cx| {
+            TestWindowExt::render_frame(w, cx);
+            w.click_at("vnc", point(picture.size.width / 2., picture.size.height / 2.), cx)
+        })
+        .unwrap();
+        let heard = heard_until(cx, window, &server, |h| h.iter().any(|l| l.starts_with("pointer")));
+        assert!(heard.iter().any(|l| l.starts_with("pointer")), "heard {heard:?}");
+    }
+
+    /// The server's clipboard text arrives here; what is copied here goes to the server of
+    /// the tab with the keyboard. Off in Settings, neither.
+    #[gpui_kit::test]
+    async fn the_clipboard_text_goes_both_ways(cx: &mut TestAppContext) {
+        setup(cx);
+        cx.update(|cx| Prefs::update(cx, |p| p.set("vncClipboard", true)));
+        let server = Server::start();
+        let (window, view) = open_tab(cx, target(server.port(), ony_core::vnc::Scaling::Aspect));
+        assert!(wait_real(cx, window, 20, |cx| view.read(cx).shown().0), "no picture");
+        let arrived = wait_real(cx, window, 10, |cx| {
+            cx.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some("from the server")
+        });
+        assert!(arrived, "the server's clipboard did not arrive");
+
+        cx.update_window(window, |_, w, cx| {
+            w.activate_window();
+            let focus = view.read(cx).focus_handle().clone();
+            w.focus(&focus, cx);
+            cx.write_to_clipboard(ClipboardItem::new_string("copied here".to_owned()));
+        })
+        .unwrap();
+        let heard = heard_until(cx, window, &server, |h| h.iter().any(|l| l.starts_with("clipboard")));
+        assert!(heard.contains(&"clipboard copied here".to_owned()), "heard {heard:?}");
+    }
+
+    /// Keys as GPUI names them (Windows, Linux): typing goes as the character typed, a
+    /// shortcut as the key's own character, and the keys that type nothing by name. (On a
+    /// Mac the keys come from the system's key monitor, which the tests do not have.)
+    #[cfg(not(target_os = "macos"))]
+    #[gpui_kit::test]
+    async fn keys_reach_the_server_as_keysyms(cx: &mut TestAppContext) {
+        setup(cx);
+        let server = Server::start();
+        let (window, view) = open_tab(cx, target(server.port(), ony_core::vnc::Scaling::Aspect));
+        assert!(wait_real(cx, window, 20, |cx| view.read(cx).shown().0), "no picture");
+        cx.update_window(window, |_, w, cx| {
+            let focus = view.read(cx).focus_handle().clone();
+            w.focus(&focus, cx);
+        })
+        .unwrap();
+        server.take();
+        cx.simulate_keystrokes(window, "a->a shift-2->\" ctrl-c f5 enter");
+        let heard = heard_until(cx, window, &server, |h| h.iter().filter(|l| l.ends_with("down")).count() >= 5);
+        let downs: Vec<&str> = heard.iter().filter(|l| l.ends_with("down")).map(String::as_str).collect();
+        assert!(downs.contains(&"key 61 down"), "a: {heard:?}");
+        assert!(downs.contains(&"key 22 down"), "shift+2 types a quote on this layout: {heard:?}");
+        assert!(downs.contains(&"key 63 down"), "ctrl+c goes as c, with ctrl held: {heard:?}");
+        assert!(downs.contains(&"key ffc2 down"), "F5: {heard:?}");
+        assert!(downs.contains(&"key ff0d down"), "Enter: {heard:?}");
+    }
+
+    /// A connection set to go through a proxy is not opened, and the tab says why.
+    #[gpui_kit::test]
+    async fn a_connection_through_a_proxy_is_not_opened(cx: &mut TestAppContext) {
+        setup(cx);
+        let (path, id) = file_with_connection("vnc-proxy.ony");
+        let (window, ws) = open(cx, &path);
+        cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+        let node = cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+        });
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+        let view = cx.update(|cx| match &ws.read(cx).tabs[0].body {
+            Body::Vnc(view) => view.clone(),
+            _ => panic!("a VNC connection opens a VNC tab"),
+        });
+        cx.update(|cx| {
+            let v = view.read(cx);
+            assert_eq!(v.status().as_deref(), Some(t("Ony.VNC.Reason.ProxyUnsupported")));
+            assert!(v.ended() && !v.connected_once());
+        });
+    }
 }

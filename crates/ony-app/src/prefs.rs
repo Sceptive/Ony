@@ -485,6 +485,10 @@ impl Prefs {
     pub fn diagnostic_logging(&self) -> bool {
         self.bool("diagnosticLogging", false)
     }
+    /// Text goes both ways between this computer and every VNC server (mRemoteNXT's key).
+    pub fn vnc_clipboard(&self) -> bool {
+        self.bool("vncClipboard", true)
+    }
     /// Hosts found too old for the graphics pipeline, lowercased. Kept here, not in the
     /// file: mRemoteNG drops attributes it does not know.
     pub fn legacy_graphics_hosts(&self) -> Vec<String> {

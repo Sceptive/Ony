@@ -68,6 +68,7 @@ pub(crate) const DEFAULT_PANEL: &str = "General";
 pub(crate) enum Body {
     Terminal(Entity<TerminalView>),
     Rdp(Entity<crate::rdp_view::RdpView>),
+    Vnc(Entity<crate::vnc_view::VncView>),
     /// An HTTP or HTTPS page.
     Web(Entity<crate::web_view::WebTab>),
     /// A database: its objects, a query and its results.
@@ -79,6 +80,7 @@ pub(crate) enum Body {
 /// What a tunnelled tab opens once its tunnel is up.
 enum Tunnelled {
     Rdp(Box<crate::rdp_view::Target>),
+    Vnc(Box<crate::vnc_view::Target>),
     Database(ony_db::Target),
 }
 
@@ -576,7 +578,7 @@ impl Workspace {
 
     /// The connections open (tabs still running).
     pub fn session_count(&self) -> usize {
-        self.tabs.iter().filter(|t| matches!(t.body, Body::Terminal(_) | Body::Rdp(_))).count()
+        self.tabs.iter().filter(|t| matches!(t.body, Body::Terminal(_) | Body::Rdp(_) | Body::Vnc(_))).count()
     }
 
     pub(crate) fn doc(&self) -> Option<&Document> {
@@ -1028,6 +1030,11 @@ impl Workspace {
             let view = cx.new(|cx| crate::rdp_view::RdpView::new(target, store, window, cx));
             return Some((name, panel, Body::Rdp(view), None));
         }
+        if !sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Vnc {
+            let target = crate::vnc_view::target(doc, node, &self.paths.data);
+            let view = cx.new(|cx| crate::vnc_view::VncView::new(target, window, cx));
+            return Some((name, panel, Body::Vnc(view), None));
+        }
         if !sftp && ony_db::Engine::from_protocol(c.protocol_type(node)).is_some() {
             let target = crate::db_view::target(doc, node);
             let saved = self.saved_queries(source, cx);
@@ -1075,6 +1082,8 @@ impl Workspace {
         // What to open once the tunnel is up, with everything read from the file now.
         let pending = if ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Rdp {
             Tunnelled::Rdp(Box::new(crate::rdp_view::target(doc, node, &Prefs::global(cx).shared_folder_path())))
+        } else if ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Vnc {
+            Tunnelled::Vnc(Box::new(crate::vnc_view::target(doc, node, &self.paths.data)))
         } else {
             Tunnelled::Database(crate::db_view::target(doc, node))
         };
@@ -1124,6 +1133,10 @@ impl Workspace {
                     target.local_port = Some(port);
                     let store = crate::rdp_view::trust_store(&self.paths.data);
                     Body::Rdp(cx.new(|cx| crate::rdp_view::RdpView::new(*target, store, window, cx)))
+                }
+                Tunnelled::Vnc(mut target) => {
+                    target.local_port = Some(port);
+                    Body::Vnc(cx.new(|cx| crate::vnc_view::VncView::new(*target, window, cx)))
                 }
                 Tunnelled::Database(mut target) => {
                     target.local_port = Some(port);
@@ -1192,6 +1205,18 @@ impl Workspace {
                     }
                 },
             ));
+            return;
+        }
+        if let Some(Body::Vnc(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
+            let view = view.clone();
+            self._subscriptions.push(cx.subscribe(&view, move |w, v, event: &crate::vnc_view::VncEvent, cx| {
+                let crate::vnc_view::VncEvent::Ended = event;
+                // A session that never came up stays, to say why.
+                if v.read(cx).connected_once() && Prefs::global(cx).close_tab_on_disconnect() {
+                    w.close_id(id, cx);
+                }
+                cx.notify();
+            }));
             return;
         }
         if let Some(Body::Rdp(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
@@ -1761,6 +1786,10 @@ impl Workspace {
                 let focus = view.read(cx).focus_handle().clone();
                 window.focus(&focus, cx);
             }
+            Body::Vnc(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
             Body::Web(view) => {
                 let focus = view.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
@@ -1867,6 +1896,7 @@ impl Workspace {
         let Some(doc) = &self.doc else { return };
         let shared = Prefs::global(cx).shared_folder_path();
         let file = self.path.clone();
+        let data = self.paths.data.clone();
         let c = doc.cons();
         let mut renames = Vec::new();
         for tab in &mut self.tabs {
@@ -1879,6 +1909,10 @@ impl Workspace {
                 renames.push((tab.id, name));
                 if let Body::Rdp(view) = &tab.body {
                     let target = crate::rdp_view::target(doc, n, &shared);
+                    view.update(cx, |v, _| v.set_target(target));
+                }
+                if let Body::Vnc(view) = &tab.body {
+                    let target = crate::vnc_view::target(doc, n, &data);
                     view.update(cx, |v, _| v.set_target(target));
                 }
                 if let Body::Web(view) = &tab.body {
@@ -2176,8 +2210,46 @@ impl Workspace {
             let can_change = self.doc.is_some() && editable;
             let can_protect = self.read_only_because() == Some(ReadOnlyReason::BuiltInPassword);
             let can_lock = self.doc.is_some() && !can_protect;
-            move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+            // The tab on screen's own commands, which the menu bar has under View.
+            let session = match self.active_tab().map(|t| &t.body) {
+                Some(Body::Rdp(v)) => Some((Some(v.clone()), None)),
+                Some(Body::Vnc(v)) => Some((None, Some(v.clone()))),
+                _ => None,
+            };
+            move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
                 let (a, b, c, d, e) = (this.clone(), this.clone(), this.clone(), this.clone(), this.clone());
+                let menu = match session.clone() {
+                    None => menu,
+                    Some((rdp, vnc)) => {
+                        let (fits, view_only) =
+                            vnc.as_ref().map_or((false, false), |v| (v.read(cx).fits(), v.read(cx).view_only()));
+                        let (v1, v2, v3) = (vnc.clone(), vnc.clone(), vnc.clone());
+                        let menu =
+                            menu.item(PopupMenuItem::new(t("Context.SendCtrlAltDel")).on_click(move |_, _, cx| {
+                                if let Some(r) = &rdp {
+                                    r.update(cx, |r, _| r.send_ctrl_alt_del());
+                                }
+                                if let Some(v) = &v1 {
+                                    v.update(cx, |v, _| v.send_ctrl_alt_del());
+                                }
+                            }));
+                        let menu = match (v2, v3) {
+                            (Some(v2), Some(v3)) => menu
+                                .item(PopupMenuItem::new(t("Context.VNCScale")).checked(fits).on_click(
+                                    move |_, _, cx| {
+                                        v2.update(cx, |v, cx| v.set_fits(!fits, cx));
+                                    },
+                                ))
+                                .item(PopupMenuItem::new(t("Context.VNCViewOnly")).checked(view_only).on_click(
+                                    move |_, _, cx| {
+                                        v3.update(cx, |v, cx| v.set_view_only(!view_only, cx));
+                                    },
+                                )),
+                            _ => menu,
+                        };
+                        menu.separator()
+                    }
+                };
                 menu.item(PopupMenuItem::new(t("Menu.NewWindow")).on_click(|_, _, cx| cx.dispatch_action(&NewWindow)))
                     .item(PopupMenuItem::new(t("Menu.NewFile")).on_click(|_, _, cx| app::new_file(cx)))
                     .item(PopupMenuItem::new(t("Menu.OpenFile")).on_click(|_, _, cx| app::open_file(cx)))
@@ -2800,6 +2872,7 @@ impl Workspace {
                     .into_any_element()
             }
             Some(OpenTab { body: Body::Rdp(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
+            Some(OpenTab { body: Body::Vnc(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
             Some(OpenTab { body: Body::Web(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
             Some(OpenTab { body: Body::Database(view), .. }) => {
                 div().size_full().child(view.clone()).into_any_element()

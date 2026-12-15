@@ -11,6 +11,7 @@
 //! [`FrameSlot`], and [`Event::Frame`] says only that there is one, once until it is taken.
 
 pub mod anchors;
+pub mod keys;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

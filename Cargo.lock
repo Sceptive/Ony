@@ -5682,6 +5682,7 @@ dependencies = [
  "ony-ssh",
  "ony-term",
  "ony-update",
+ "ony-vnc",
  "ony-web",
  "raw-window-handle",
  "serde",

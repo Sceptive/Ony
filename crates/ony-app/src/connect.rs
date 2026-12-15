@@ -102,7 +102,9 @@ pub fn tunnelled(cons: &ony_core::ConfCons, node: NodeId) -> bool {
 
 /// The protocols that take a jump host through a tunnel.
 pub fn tunnellable(protocol: &str) -> bool {
-    protocol == "RDP" || (ony_db::Engine::from_protocol(protocol).is_some() && protocol != "SQLite")
+    protocol == "RDP"
+        || protocol == "VNC"
+        || (ony_db::Engine::from_protocol(protocol).is_some() && protocol != "SQLite")
 }
 
 /// A tunnel to `node` through its jump hosts: ssh to the last one, through those before it,

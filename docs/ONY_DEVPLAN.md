@@ -497,7 +497,7 @@ The first plan:
 
 ### Phase 4: VNC, about 5 to 6 weeks
 
-**Status: the engine is done (macOS, Linux, Windows); the tab is next.**
+**Status: the engine and the tab are done (built and tested on Windows); the OculiX suite is left.**
 
 - `ony-engines-sys` builds mRemoteNXT's `VNCCore.c` and its copy of LibVNCServer 0.9.15's
   client half (`c/libvncclient`) with `cc`, against OpenSSL, libjpeg(-turbo) and zlib:
@@ -525,8 +525,27 @@ The first plan:
   `FakeVNCServer.c` (the servers' halves of the logons redone in Rust with RustCrypto), plus
   the provider regression, a session dropped mid-connection, and text with a NUL; the
   settings tests in `ony_core::vnc`.
-- Left: the tab (frame view, keysym mapping, clipboard, scaling, view only, Ctrl+Alt+Del),
-  the editor's VNC page and the clipboard setting; the OculiX suite.
+- The tab (`crates/ony-app/src/vnc_view.rs`, after `VNCView.swift`): the desktop fitted into
+  the tab keeping its proportions, or at one remote pixel per point with scroll bars (the
+  wheel belongs to the remote desktop); the mouse, the wheel as RFB's wheel buttons, and the
+  keys as X11 keysyms (`ony_vnc::keys`): Command stands in for Ctrl as in RDP, except toward a
+  Mac, where it is Command; off macOS the keys come named by GPUI, and AltGr's characters go
+  as themselves. Ctrl+Alt+Del, Scale to fit and View only are in the View menu and in the
+  toolbar's menu (the only menu on Windows and Linux) while a VNC tab is on screen; the
+  last two are for the open tab, the editor keeps the value used next time.
+- The clipboard (Settings, `vncClipboard`, on by default): text both ways, sent to the
+  server of the tab with the keyboard only. Through GPUI's clipboard off macOS, where
+  `ony_platform::clipboard` reads nothing. The remote pointer is drawn as the system's
+  pointer only on macOS (`ony_platform::cursor`); elsewhere the system's arrow shows.
+- A jump host reaches a VNC server through an SSH tunnel, as for RDP and the databases.
+- The editor's VNC display section: authentication, scaling, colours, encoding and view
+  only, each with its Inherit flag.
+- Tests: `ony_vnc::keys`' unit tests; the UI tests (`ui_tests::vnc`) against
+  `FakeVNCServer.c`: the picture and where a click lands, one pixel per point, view only,
+  Ctrl+Alt+Del, the clipboard both ways, the keys by name (off macOS), and a proxied
+  connection that is not opened.
+- Left: the OculiX suite (TigerVNC, and Screen Sharing on a Mac), which needs a real screen;
+  the build on macOS and Linux, written but not yet compiled there.
 
 The first plan:
 

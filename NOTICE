@@ -47,8 +47,9 @@ of the Homebrew package it comes from; the app's Contents/Frameworks lists them.
 The VNC engine in crates/ony-engines-sys/c (vnc/VNCCore.c, and the tests' test/FakeVNCServer.c)
 is mRemoteNXT's too, copied from the same commit, with Ony's changes marked "Ony:" as above.
 Ported to Rust from mRemoteNXT, with the same note in their headers: crates/ony-core/src/vnc.rs
-(from Sources/MRNGCore/VNC.swift) and crates/ony-vnc/tests/engine.rs (from
-Tests/EngineTests/VNCEngineTests.m).
+(from Sources/MRNGCore/VNC.swift), crates/ony-vnc/tests/engine.rs (from
+Tests/EngineTests/VNCEngineTests.m), and crates/ony-app/src/vnc_view.rs and
+crates/ony-vnc/src/keys.rs (from App/VNCView.swift).
 
 It is built on the client half of LibVNCServer 0.9.15 (https://github.com/LibVNC/libvncserver),
 licensed GPL-2.0-or-later (crates/ony-engines-sys/c/libvncclient/COPYING), as kept in

@@ -346,3 +346,5 @@
 "Ony.Shortcut.Press" = "Press a shortcut…";
 "Ony.Shortcut.Default" = "Default";
 "Ony.Shortcut.None" = "None";
+"Ony.Settings.VNCClipboardNote" = "Text copied on this computer goes to the server of the VNC tab on screen, and text copied there comes back. For every VNC connection; files and images are not shared.";
+"Ony.VNC.Reason.ProxyUnsupported" = "This connection goes through a proxy, set in mRemoteNG. Ony does not support VNC proxies yet, and does not connect around it.";
