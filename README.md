@@ -147,6 +147,9 @@ A database connection opens as a tab of its own, with no other client to install
   - Several query tabs per connection, with SQL syntax highlighting and line numbers.
   - Opening and saving `.sql` files.
   - Your queries are kept with the connection, so they are there next time.
+  - Completion of database, schema, table and column names as you type. After a dot it lists
+    what is inside the name before it: `shop.` the tables of `shop`, and `o.` the columns of
+    the table that `FROM orders o` calls `o`.
 - **Running.**
   - **⌘↩** (or Shift-↩) runs the selection, or the whole tab when nothing is selected; **Esc**
     stops it.

@@ -200,6 +200,16 @@ impl Session for MssqlSession {
             .collect())
     }
 
+    fn columns(&mut self, database: &str, schema: &str, table: &str) -> Result<Vec<String>, String> {
+        let sql = format!(
+            "SELECT c.name FROM {db}.sys.columns c JOIN {db}.sys.objects o ON o.object_id = c.object_id \
+             JOIN {db}.sys.schemas s ON s.schema_id = o.schema_id \
+             WHERE s.name = @P1 AND o.name = @P2 ORDER BY c.column_id",
+            db = self.named(database)
+        );
+        Ok(self.strings(&sql, &[&schema, &table])?.into_iter().map(|mut r| r.remove(0)).collect())
+    }
+
     fn run(&mut self, run: &Run, out: &mut dyn FnMut(Event)) -> Result<(), RunError> {
         let cancel = Arc::new(Notify::new());
         *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());

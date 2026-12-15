@@ -98,6 +98,16 @@ impl Session for SqliteSession {
         Ok(objects)
     }
 
+    fn columns(&mut self, database: &str, _schema: &str, table: &str) -> Result<Vec<String>, String> {
+        let mut stmt = self.conn.prepare("SELECT name FROM pragma_table_info(?1, ?2)").map_err(|e| e.to_string())?;
+        let names = stmt
+            .query_map([table, database], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(names)
+    }
+
     // SQLite cannot move to another database the way `USE` does: a name without a database
     // in front is looked for in `main`, then in each attached one. So `run.database` changes
     // nothing here; the object list puts the database in front of the names it writes.

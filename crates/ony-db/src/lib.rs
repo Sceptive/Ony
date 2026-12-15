@@ -26,7 +26,7 @@ mod sqlite;
 mod sqlserver;
 mod value;
 
-pub use connection::Connection;
+pub use connection::{Connection, Lookup};
 pub use value::Value;
 
 use std::fmt;
@@ -226,6 +226,9 @@ pub trait Session: Send {
     /// The tables and views of a schema, by name; `schema` is empty for an engine without
     /// schemas.
     fn objects(&mut self, database: &str, schema: &str) -> Result<Vec<Object>, String>;
+    /// The column names of a table or view, in their order; `schema` as for
+    /// [`objects`](Session::objects). Empty when there is no such table.
+    fn columns(&mut self, database: &str, schema: &str, table: &str) -> Result<Vec<String>, String>;
     /// Runs SQL, saying what happens through `out`, and returns when it has finished, failed
     /// or been cancelled. The [`Event::Done`], [`Event::Cancelled`] or [`Event::Error`] that
     /// ends it is the caller's to send.

@@ -5776,6 +5776,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "image",
+ "lsp-types",
  "ony-core",
  "ony-db",
  "ony-engines-sys",

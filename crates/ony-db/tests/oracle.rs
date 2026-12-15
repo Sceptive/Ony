@@ -121,6 +121,7 @@ fn the_object_list_shows_schemas_and_their_tables() {
     let objects = block_on(conn.objects("ONY_TEST", "")).unwrap().unwrap();
     assert!(objects.contains(&Object { name: "ONY_ITEMS".into(), kind: ObjectKind::Table }), "{objects:?}");
     assert!(objects.contains(&Object { name: "ONY_ITEMS_V".into(), kind: ObjectKind::View }), "{objects:?}");
+    assert_eq!(block_on(conn.columns("ONY_TEST", "", "ONY_ITEMS_V")).unwrap().unwrap(), ["ID", "NAME"]);
 }
 
 #[test]

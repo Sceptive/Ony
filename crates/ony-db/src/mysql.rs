@@ -212,6 +212,16 @@ impl Session for MysqlSession {
             .collect())
     }
 
+    fn columns(&mut self, database: &str, _: &str, table: &str) -> Result<Vec<String>, String> {
+        self.conn
+            .exec(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+                (database, table),
+            )
+            .map_err(|e| describe(&e))
+    }
+
     fn run(&mut self, run: &Run, out: &mut dyn FnMut(Event)) -> Result<(), RunError> {
         self.enter(&run.database).map_err(RunError::Failed)?;
         self.cancelled.store(false, Ordering::SeqCst);

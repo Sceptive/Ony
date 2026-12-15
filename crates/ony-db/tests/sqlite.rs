@@ -89,6 +89,10 @@ fn the_object_list_shows_main_and_its_tables_and_views_by_name() {
             Object { name: "orders".into(), kind: ObjectKind::Table },
         ]
     );
+    let columns = |table| block_on(conn.columns("main", "", table)).unwrap().unwrap();
+    assert_eq!(columns("orders"), ["id", "customer", "total", "note"]);
+    assert_eq!(columns("big_orders"), ["id", "customer", "total", "note"]);
+    assert_eq!(columns("nothing_here"), Vec::<String>::new());
 }
 
 #[test]

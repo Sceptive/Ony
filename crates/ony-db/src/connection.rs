@@ -20,12 +20,13 @@ enum Request {
     Databases(oneshot::Sender<Result<Vec<String>, String>>),
     Schemas(String, oneshot::Sender<Result<Vec<String>, String>>),
     Objects(String, String, oneshot::Sender<Result<Vec<Object>, String>>),
+    Columns([String; 3], oneshot::Sender<Result<Vec<String>, String>>),
     Run(Run, stream::UnboundedSender<Event>),
 }
 
 /// A connected session, owned by its thread.
 pub struct Connection {
-    requests: mpsc::Sender<Request>,
+    lookup: Lookup,
     cancel: CancelHandle,
     certificate: Option<String>,
 }
@@ -45,8 +46,11 @@ impl Connection {
                 }
             };
             let (requests, incoming) = mpsc::channel();
-            let connection =
-                Connection { requests, cancel: session.cancel_handle(), certificate: session.certificate() };
+            let connection = Connection {
+                lookup: Lookup { requests },
+                cancel: session.cancel_handle(),
+                certificate: session.certificate(),
+            };
             if answer.send(Ok(connection)).is_err() {
                 return;
             }
@@ -63,6 +67,53 @@ impl Connection {
         self.certificate.as_deref()
     }
 
+    /// What asks the session for names from elsewhere (see [`Lookup`]).
+    pub fn lookup(&self) -> Lookup {
+        self.lookup.clone()
+    }
+
+    /// The databases the session can see (see [`Session::databases`]).
+    pub fn databases(&self) -> oneshot::Receiver<Result<Vec<String>, String>> {
+        self.lookup.databases()
+    }
+
+    pub fn schemas(&self, database: &str) -> oneshot::Receiver<Result<Vec<String>, String>> {
+        self.lookup.schemas(database)
+    }
+
+    pub fn objects(&self, database: &str, schema: &str) -> oneshot::Receiver<Result<Vec<Object>, String>> {
+        self.lookup.objects(database, schema)
+    }
+
+    /// The columns of a table (see [`Session::columns`]).
+    pub fn columns(&self, database: &str, schema: &str, table: &str) -> oneshot::Receiver<Result<Vec<String>, String>> {
+        self.lookup.columns(database, schema, table)
+    }
+
+    /// Runs SQL. The stream ends after [`Event::Done`], [`Event::Cancelled`] or
+    /// [`Event::Error`]; a run asked for while another is under way starts when it ends.
+    pub fn run(&self, run: Run) -> stream::UnboundedReceiver<Event> {
+        let (tx, rx) = stream::unbounded();
+        let _ = self.lookup.requests.send(Request::Run(run, tx));
+        rx
+    }
+
+    /// Stops the run under way, if there is one.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+}
+
+/// Asks a session for the names in its catalog, for what needs them without owning the
+/// connection: a query editor's completion. The session stays open while a
+/// `Lookup` of it is kept, so whoever holds one drops it with the [`Connection`]. Requests
+/// are answered in turn with runs, so one asked during a long run waits for it.
+#[derive(Clone)]
+pub struct Lookup {
+    requests: mpsc::Sender<Request>,
+}
+
+impl Lookup {
     /// The databases the session can see (see [`Session::databases`]).
     pub fn databases(&self) -> oneshot::Receiver<Result<Vec<String>, String>> {
         let (tx, rx) = oneshot::channel();
@@ -82,17 +133,12 @@ impl Connection {
         rx
     }
 
-    /// Runs SQL. The stream ends after [`Event::Done`], [`Event::Cancelled`] or
-    /// [`Event::Error`]; a run asked for while another is under way starts when it ends.
-    pub fn run(&self, run: Run) -> stream::UnboundedReceiver<Event> {
-        let (tx, rx) = stream::unbounded();
-        let _ = self.requests.send(Request::Run(run, tx));
+    /// The columns of a table (see [`Session::columns`]).
+    pub fn columns(&self, database: &str, schema: &str, table: &str) -> oneshot::Receiver<Result<Vec<String>, String>> {
+        let (tx, rx) = oneshot::channel();
+        let names = [database.to_owned(), schema.to_owned(), table.to_owned()];
+        let _ = self.requests.send(Request::Columns(names, tx));
         rx
-    }
-
-    /// Stops the run under way, if there is one.
-    pub fn cancel(&self) {
-        self.cancel.cancel();
     }
 }
 
@@ -107,6 +153,9 @@ fn serve(session: &mut dyn Session, incoming: mpsc::Receiver<Request>) {
             }
             Request::Objects(db, schema, tx) => {
                 let _ = tx.send(session.objects(&db, &schema));
+            }
+            Request::Columns([db, schema, table], tx) => {
+                let _ = tx.send(session.columns(&db, &schema, &table));
             }
             Request::Run(run, tx) => {
                 let started = Instant::now();

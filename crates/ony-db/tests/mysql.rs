@@ -119,6 +119,9 @@ fn the_object_list_shows_databases_then_tables_and_views() {
             objects.contains(&Object { name: "list_orders_big".into(), kind: ObjectKind::View }),
             "{name}: {objects:?}"
         );
+        let columns = block_on(conn.columns("shop", "", "list_orders_big")).unwrap().unwrap();
+        assert_eq!(columns, ["id", "customer", "total", "placed", "at", "ratio", "flags", "note"], "{name}");
+        assert_eq!(block_on(conn.columns("shop", "", "nothing_here")).unwrap().unwrap(), Vec::<String>::new());
     }
 }
 

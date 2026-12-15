@@ -252,6 +252,15 @@ impl Session for OracleSession {
             .collect())
     }
 
+    fn columns(&mut self, database: &str, _schema: &str, table: &str) -> Result<Vec<String>, String> {
+        let (owner, table) = (database.to_owned(), table.to_owned());
+        let rows = self.strings(
+            "SELECT column_name FROM all_tab_columns WHERE owner = :1 AND table_name = :2 ORDER BY column_id",
+            &[&owner, &table],
+        )?;
+        Ok(rows.into_iter().filter_map(|r| r.into_iter().next()).collect())
+    }
+
     fn run(&mut self, run: &Run, out: &mut dyn FnMut(Event)) -> Result<(), RunError> {
         self.stop.store(false, Ordering::Relaxed);
         let failed = |e: oracledb::Error| RunError::Failed(describe(&e));
