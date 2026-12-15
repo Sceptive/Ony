@@ -272,8 +272,15 @@ impl WriteFile for Writing {
         Ok(self.0.write_all(block)?)
     }
 
-    fn finish(self: Box<Self>) -> Result<()> {
+    fn checkpoint(&mut self) -> Result<()> {
         Ok(self.0.sync_all()?)
+    }
+
+    fn finish(mut self: Box<Self>, sync: bool) -> Result<()> {
+        if sync {
+            self.checkpoint()?;
+        }
+        Ok(())
     }
 }
 

@@ -105,8 +105,10 @@ pub trait WriteFile: Send {
     /// Adds a block. An error may be an earlier block's: blocks are under way while this
     /// returns.
     fn write(&mut self, block: &[u8]) -> Result<()>;
-    /// Waits until everything is written, and on the disk where the place can say so.
-    fn finish(self: Box<Self>) -> Result<()>;
+    /// Waits until everything so far is written, and on the disk where the place can say so.
+    fn checkpoint(&mut self) -> Result<()>;
+    /// Waits until everything is written; with `sync`, as [`WriteFile::checkpoint`] does.
+    fn finish(self: Box<Self>, sync: bool) -> Result<()>;
 }
 
 pub trait Place: Send + Sync {

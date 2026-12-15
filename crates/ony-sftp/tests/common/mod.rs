@@ -47,7 +47,7 @@ pub fn put(place: &dyn Place, path: &PlacePath, how: WriteMode, data: &[u8]) -> 
     for part in data.chunks(100_000) {
         w.write(part)?;
     }
-    w.finish()
+    w.finish(true)
 }
 
 pub fn get(place: &dyn Place, path: &PlacePath, from: u64) -> Result<Vec<u8>, Error> {

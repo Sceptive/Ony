@@ -110,14 +110,19 @@ goes through this computer in this plan.
 
 ### Transfers that do not lose data
 
-- **A file is written beside its destination** as `.<name>.ony-part` and renamed when complete,
-  so an interrupted copy never leaves half a file under the real name. If the folder allows
-  no new file but the existing one is writable, Ony asks before writing over it directly.
+- **A file is written beside its destination** as `.<name>.<number>.ony-part` and renamed when
+  complete, so an interrupted copy never leaves half a file under the real name. The number is
+  made from the source, its size and its date. If the folder allows no new file but the existing
+  one is writable, Ony asks before writing over it directly.
 - **A name that already exists is a question**: Replace, Skip, Keep both, or Cancel, with both
   sizes and dates, and "for all".
 - **A move deletes the original only** once the copy is complete and its size matches.
 - **An interrupted copy can be resumed** from its `.ony-part`, when the source's size and date
-  are unchanged.
+  are unchanged. Every 32 MB is flushed to the disk, and a resumed copy goes back past the last
+  flush and compares a piece first: after a crash, what came later can be length without
+  contents. So a copy that lost the line before about 36 MB starts again.
+- **One file reached by two connections is recognised** before a move would replace it with its
+  own copy and then delete the original.
 - One file that fails does not stop the rest; the failures are listed at the end, with Retry.
 - Times and permissions are kept where the destination has them. Windows has no Unix
   permissions, so an upload from Windows gets the server's defaults.
@@ -186,8 +191,10 @@ Each step is a branch and pull request of its own, and leaves Ony working.
 ## Risks
 
 - **`ssh -s` over pipes on Windows**: checked on 2026-12-15 against an OpenSSH 8.9 server, and it
-  works. 100 MB arrived intact each way, but writing (13 MB/s) was far slower than reading
-  (167 MB/s); step 2 looks at why.
+  works. **Sending is slow there**: Windows' `ssh.exe` takes about 14 MB/s from a plain pipe,
+  whatever writes to it, so Ony uploads at 12 MB/s on a machine where it downloads at 129 MB/s
+  and `sftp.exe` uploads at 65. Server to server is an upload too. `sftp.exe` seems to pass its
+  pipes in a way of Win32-OpenSSH's own, which is not documented. Left as it is.
 - **The person's `~/.ssh/config`** can contain settings that break an SFTP channel
   (`RemoteCommand`, forwarded ports). Ony turns them off on its command line, as `sftp` does.
 - **Servers without SFTP**, or whose login script prints text, break the protocol's first

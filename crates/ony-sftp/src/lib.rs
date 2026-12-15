@@ -15,11 +15,13 @@ mod remote;
 mod session;
 #[cfg(feature = "test-server")]
 pub mod test_server;
+mod transfer;
 
 pub use local::Local;
 pub use place::{Entry, Kind, Listing, Name, Place, PlacePath, ReadFile, WriteFile, WriteMode};
 pub use remote::Remote;
 pub use session::{Canceller, Session, Starting};
+pub use transfer::{Ask, Choice, Event, Failed, Item, Job, Progress, Question, Summary, Transfers, Work};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -42,6 +44,16 @@ pub enum Error {
     /// There is less of a file than there was to go on from: going on would leave a hole.
     #[error("the file is shorter than expected")]
     ShorterThanExpected,
+    #[error("a folder cannot go into itself")]
+    IntoItself,
+    #[error("too many folders inside one another")]
+    TooDeep,
+    /// Copied, but the original is not what was read any more, so a move kept it.
+    #[error("the original changed while it was copied, so it was kept")]
+    Changed,
+    /// The destination is the source, by way of another connection.
+    #[error("this is the same file, reached another way")]
+    Same,
     /// A name that cannot be used in this place.
     #[error("the name cannot be used here: {0}")]
     BadName(String),

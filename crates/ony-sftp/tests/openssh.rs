@@ -13,7 +13,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use common::{behaves, name, Scratch};
-use ony_sftp::{Place, PlacePath, Remote, Starting};
+use ony_sftp::{Event, Item, Job, Local, Place, PlacePath, Remote, Starting, Transfers, Work};
 use ony_ssh::command::{sftp_subsystem, write_files};
 use ony_ssh::{Broker, Endpoint, Environment, SshAuth};
 
@@ -46,15 +46,21 @@ fn openssh_sftp_server_is_a_place() {
     behaves(&place, &home);
 }
 
-#[test]
-fn a_server_through_ssh_is_a_place() {
+/// A session through ssh, to the machine the environment names, and what has to live with it.
+struct Login {
+    place: Arc<Remote>,
+    _broker: Broker,
+    _files: Scratch,
+}
+
+fn login(name: &str) -> Option<Login> {
     let (Ok(machine), Ok(key)) = (std::env::var("ONY_TEST_SFTP"), std::env::var("ONY_TEST_SFTP_KEY")) else {
         eprintln!("skipped: ONY_TEST_SFTP and ONY_TEST_SFTP_KEY are not set");
-        return;
+        return None;
     };
     let (user, rest) = machine.split_once('@').unwrap();
     let (host, port) = rest.rsplit_once(':').unwrap();
-    let s = Scratch::new("ssh");
+    let s = Scratch::new(name);
     let env = Environment {
         ssh: ony_ssh::exec::find("ssh").unwrap(),
         sftp: PathBuf::new(),
@@ -71,15 +77,56 @@ fn a_server_through_ssh_is_a_place() {
         Arc::new(|prompt| ony_ssh::host_keys::question(prompt).map(|_| "yes".to_owned()));
     let broker = Broker::start(&s.0.join("ask"), handler).unwrap();
     let session = Starting::spawn(&launch, &broker.env(&askpass_client())).unwrap().finish().unwrap();
-    let place = Remote::new(Arc::new(session));
-    let own = name(&format!("ony-sftp-test-{}", std::process::id()));
+    Some(Login { place: Arc::new(Remote::new(Arc::new(session))), _broker: broker, _files: s })
+}
+
+/// Runs `f` in a new folder on the server, removed whatever comes of it.
+fn in_folder(place: &Remote, label: &str, f: impl FnOnce(&PlacePath)) {
+    let own = name(&format!("ony-sftp-test-{label}-{}", std::process::id()));
     let folder = place.join(&place.home().unwrap(), &own).unwrap();
     place.make_folder(&folder).unwrap();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| behaves(&place, &folder)));
-    clear(&place, &folder);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&folder)));
+    clear(place, &folder);
     if let Err(e) = result {
         std::panic::resume_unwind(e);
     }
+}
+
+#[test]
+fn a_server_through_ssh_is_a_place() {
+    let Some(l) = login("ssh") else { return };
+    in_folder(&l.place, "place", |folder| behaves(&*l.place, folder));
+}
+
+/// Up, from one login to another, and down again. With `--nocapture`, how fast.
+#[test]
+fn files_go_up_across_and_down_through_ssh() {
+    let (Some(one), Some(two)) = (login("one"), login("two")) else { return };
+    let s = Scratch::new("down");
+    let here = PlacePath::local(&s.0).unwrap();
+    let data = common::noise(64 * 1024 * 1024);
+    std::fs::write(s.0.join("f"), &data).unwrap();
+    let local: Arc<dyn Place> = Arc::new(Local);
+    in_folder(&one.place, "one", |a| {
+        in_folder(&two.place, "two", |b| {
+            carry("up", &local, &here, &(one.place.clone() as _), a);
+            carry("across", &(one.place.clone() as _), a, &(two.place.clone() as _), b);
+            std::fs::remove_file(s.0.join("f")).unwrap();
+            carry("down", &(two.place.clone() as _), b, &local, &here);
+        });
+    });
+    assert!(std::fs::read(s.0.join("f")).unwrap() == data);
+}
+
+fn carry(way: &str, from: &Arc<dyn Place>, at: &PlacePath, to: &Arc<dyn Place>, into: &PlacePath) {
+    let items = vec![Item { path: from.join(at, &name("f")).unwrap(), into: into.clone() }];
+    let (tx, events) = std::sync::mpsc::channel();
+    let transfers = Transfers::new(move |_, e| drop(tx.send(e)));
+    let start = std::time::Instant::now();
+    transfers.add(Job { work: Work::Copy, from: from.clone(), to: to.clone(), same: false, source: way.into(), items });
+    let summary = events.iter().find_map(|e| if let Event::Done(s) = e { Some(s) } else { None }).unwrap();
+    assert_eq!((summary.files, summary.failed.len()), (1, 0), "{way}: {summary:?}");
+    println!("{way}: {:.0} MB/s", 64.0 / start.elapsed().as_secs_f64());
 }
 
 fn clear(place: &Remote, folder: &PlacePath) {

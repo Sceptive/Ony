@@ -28,6 +28,10 @@ pub struct Faults {
     pub longest_read: Option<usize>,
     /// posix-rename and fsync are not offered.
     pub no_extensions: bool,
+    /// A file that is not there cannot be made; those that are can be written.
+    pub no_new_files: bool,
+    /// A file of this name cannot be read.
+    pub unreadable: Option<Vec<u8>>,
     /// Changes to files and folders are refused.
     pub read_only: bool,
 }
@@ -155,6 +159,13 @@ impl Server {
             p::OPEN => {
                 let flags = f.u32().map_err(bad)?;
                 if self.faults.read_only && flags & p::F_WRITE != 0 {
+                    return fail(io::ErrorKind::PermissionDenied);
+                }
+                let name = first.rsplit(|b| *b == b'/').next();
+                if flags & p::F_READ != 0 && self.faults.unreadable.as_deref() == name {
+                    return fail(io::ErrorKind::PermissionDenied);
+                }
+                if self.faults.no_new_files && flags & p::F_CREAT != 0 && !self.path(&first)?.exists() {
                     return fail(io::ErrorKind::PermissionDenied);
                 }
                 let file = OpenOptions::new()

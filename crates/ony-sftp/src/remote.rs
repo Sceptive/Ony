@@ -348,7 +348,7 @@ impl WriteFile for Writing {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<()> {
+    fn checkpoint(&mut self) -> Result<()> {
         self.settle(0)?;
         let session = self.handle.session.clone();
         if session.offers(FSYNC) {
@@ -358,6 +358,14 @@ impl WriteFile for Writing {
                 Err(e) => return Err(e),
             }
         }
+        Ok(())
+    }
+
+    fn finish(mut self: Box<Self>, sync: bool) -> Result<()> {
+        if sync {
+            self.checkpoint()?;
+        }
+        self.settle(0)?;
         // A full disk or quota may only be told here.
         self.handle.close()
     }
