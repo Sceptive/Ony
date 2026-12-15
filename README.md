@@ -31,7 +31,7 @@ Phase 1 (foundation and SSH) has started. Done so far:
   - the terminal runs on Alacritty's engine, with selection, mouse reporting, themes and IME;
   - the interface is in mRemoteNXT's seven languages.
 
-  VNC comes in a later phase.
+  - VNC tabs: LibVNCClient through mRemoteNXT's engine, with VNC, Apple and UltraVNC Windows sign-ins, VeNCrypt with TLS, scaling, view only and the clipboard's text.
 
 ## Master passwords
 

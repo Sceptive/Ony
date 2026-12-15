@@ -28,6 +28,7 @@ mod switcher;
 mod terminal_view;
 mod theme;
 mod tools;
+mod vnc_view;
 mod web_view;
 mod workspace;
 

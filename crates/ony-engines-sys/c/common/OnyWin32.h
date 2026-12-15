@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Ony
  *
- * The few POSIX calls RDPCore.c, RDPProbe.c and RDPTestServer.c make, on Windows, where
- * MSVC has none of them: a mutex, a condition variable, pthread_once, threads that are
- * joined or detached, clock_gettime and usleep. Each is the Win32 call that does the same,
+ * The few POSIX calls the C engines make (RDPCore.c, RDPProbe.c, RDPTestServer.c, VNCCore.c
+ * and FakeVNCServer.c), on Windows, where MSVC has none of them: a mutex, a condition
+ * variable, pthread_once, threads that are joined or detached (with the stack size asked
+ * for), pthread_self, clock_gettime, usleep, and Winsock started once with a socket pair in
+ * place of a pipe. Each is the Win32 call that does the same,
  * so the engine's own files keep mRemoteNXT's code and only include this in place of
  * <pthread.h> and <unistd.h>. Nothing else of pthreads is here: what the files do not use
  * is not offered.
@@ -111,6 +113,37 @@ static inline int pthread_once(pthread_once_t *once, void (*routine)(void)) {
 
 typedef HANDLE pthread_t;
 
+// Only what is asked of a thread here: detached or not, and the size of its stack.
+typedef struct {
+    int detached;
+    size_t stack_size;
+} pthread_attr_t;
+#define PTHREAD_CREATE_JOINABLE 0
+#define PTHREAD_CREATE_DETACHED 1
+
+static inline int pthread_attr_init(pthread_attr_t *a) {
+    a->detached = 0;
+    a->stack_size = 0;
+    return 0;
+}
+static inline int pthread_attr_destroy(pthread_attr_t *a) {
+    (void)a;
+    return 0;
+}
+static inline int pthread_attr_setdetachstate(pthread_attr_t *a, int state) {
+    a->detached = state == PTHREAD_CREATE_DETACHED;
+    return 0;
+}
+static inline int pthread_attr_setstacksize(pthread_attr_t *a, size_t size) {
+    a->stack_size = size;
+    return 0;
+}
+
+/// Only ever printed, to tell threads apart in a log.
+static inline void *pthread_self(void) {
+    return (void *)(uintptr_t)GetCurrentThreadId();
+}
+
 struct ony_thread_start {
     void *(*routine)(void *);
     void *argument;
@@ -122,18 +155,21 @@ static unsigned __stdcall ony_thread_trampoline(void *start) {
     s.routine(s.argument);
     return 0;
 }
-static inline int pthread_create(pthread_t *thread, const void *attr, void *(*routine)(void *), void *argument) {
-    (void)attr;
+static inline int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*routine)(void *),
+                                 void *argument) {
     struct ony_thread_start *start = malloc(sizeof *start);
     if (!start) return ENOMEM;
     start->routine = routine;
     start->argument = argument;
-    uintptr_t handle = _beginthreadex(NULL, 0, ony_thread_trampoline, start, 0, NULL);
+    unsigned stack = attr ? (unsigned)attr->stack_size : 0;   // 0: the executable's default
+    uintptr_t handle = _beginthreadex(NULL, stack, ony_thread_trampoline, start, 0, NULL);
     if (!handle) {
         free(start);
         return EAGAIN;
     }
     *thread = (HANDLE)handle;
+    // Detached: the thread runs on, and the handle to it is not kept.
+    if (attr && attr->detached) CloseHandle(*thread);
     return 0;
 }
 static inline int pthread_join(pthread_t thread, void **result) {
@@ -165,6 +201,61 @@ static inline size_t strlcat(char *dst, const char *src, size_t size) {
     size_t used = strnlen(dst, size);
     if (used == size) return size + strlen(src);   // no NUL in dst: nothing fits
     return used + strlcpy(dst + used, src, size - used);
+}
+
+// MARK: Sockets: Winsock started once, and a connected pair of sockets in place of the
+// pipe a thread is woken through (Winsock's select and poll take nothing but sockets).
+
+static BOOL CALLBACK ony_winsock_once(PINIT_ONCE once, PVOID parameter, PVOID *context) {
+    (void)once;
+    (void)parameter;
+    (void)context;
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    return TRUE;
+}
+/// Starts Winsock for the process the first time it is called; without it every socket call
+/// fails and no host name is found. Each file keeps its own once-flag, which is harmless:
+/// WSAStartup counts, and the process ends with Winsock started.
+static inline void ony_start_winsock(void) {
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, ony_winsock_once, NULL, NULL);
+}
+
+/// Two connected TCP sockets on 127.0.0.1, both non-blocking, the writing end ([1]) without
+/// Nagle's delay. false, with both INVALID_SOCKET, if any step fails.
+static inline BOOL ony_socket_pair(SOCKET pair[2]) {
+    pair[0] = pair[1] = INVALID_SOCKET;
+    SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == INVALID_SOCKET) return FALSE;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int len = sizeof addr;
+    BOOL ok = bind(listener, (struct sockaddr *)&addr, sizeof addr) == 0 &&
+              getsockname(listener, (struct sockaddr *)&addr, &len) == 0 && listen(listener, 1) == 0;
+    if (ok) {
+        pair[1] = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        ok = pair[1] != INVALID_SOCKET && connect(pair[1], (struct sockaddr *)&addr, sizeof addr) == 0;
+    }
+    if (ok) {
+        pair[0] = accept(listener, NULL, NULL);
+        ok = pair[0] != INVALID_SOCKET;
+    }
+    closesocket(listener);
+    if (!ok) {
+        if (pair[0] != INVALID_SOCKET) closesocket(pair[0]);
+        if (pair[1] != INVALID_SOCKET) closesocket(pair[1]);
+        pair[0] = pair[1] = INVALID_SOCKET;
+        return FALSE;
+    }
+    u_long on = 1;
+    BOOL noDelay = TRUE;
+    ioctlsocket(pair[0], FIONBIO, &on);
+    ioctlsocket(pair[1], FIONBIO, &on);
+    setsockopt(pair[1], IPPROTO_TCP, TCP_NODELAY, (const char *)&noDelay, sizeof noDelay);
+    return TRUE;
 }
 
 // MARK: usleep, to the millisecond, which is as fine as Windows sleeps.

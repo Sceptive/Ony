@@ -487,6 +487,8 @@ struct Snap {
     db_tls: String,
     db_trust_cert: bool,
     db_read_only: bool,
+    /// The VNC settings, as the file has them through the folders.
+    vnc: ony_core::vnc::Settings,
 }
 
 fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
@@ -512,6 +514,11 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         INHERIT_DB_TLS_ATTRIBUTE,
         INHERIT_DB_TRUST_CERT_ATTRIBUTE,
         INHERIT_DB_READ_ONLY_ATTRIBUTE,
+        "InheritVNCAuthMode",
+        "InheritVNCSmartSizeMode",
+        "InheritVNCColors",
+        "InheritVNCEncoding",
+        "InheritVNCViewOnly",
     ];
     let inherits = flags
         .into_iter()
@@ -591,6 +598,7 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         db_tls: cons.db_tls(n).to_owned(),
         db_trust_cert: cons.db_trust_cert(n),
         db_read_only: cons.db_read_only(n),
+        vnc: ony_core::vnc::settings(cons, n),
     })
 }
 
@@ -908,6 +916,9 @@ impl Editor {
                 cx,
             ));
         }
+        if s.protocol == "VNC" || s.container {
+            rows.extend(self.vnc_rows(s, cx));
+        }
         if s.db || s.container {
             rows.extend(self.database_rows(s, cx));
         }
@@ -1168,6 +1179,90 @@ impl Editor {
                 .child(div().flex_1().overflow_hidden().child(v.clone()))
                 .into_any_element()
         }));
+        rows
+    }
+}
+
+impl Editor {
+    /// The VNC display section: mRemoteNG's own attributes, each with its Inherit flag.
+    fn vnc_rows(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use ony_core::vnc::{Encoding, Logon, Scaling};
+        let v = &s.vnc;
+        let mut rows = vec![section(t("Editor.Page.VNCDisplay"), cx)];
+        let mut pick = |id: &'static str,
+                        label: &str,
+                        key: &'static str,
+                        flag: &'static str,
+                        options: Vec<(String, String)>,
+                        current: String,
+                        hint: Option<&str>,
+                        cx: &mut Context<Self>| {
+            let shown = options.iter().find(|(o, _)| *o == current).map(|(_, l)| l.clone()).unwrap_or_default();
+            let picker =
+                self.menu_button(id, shown, options, current, move |e, v, _, cx| e.pick_value(key, flag, v, cx), cx);
+            let notes = hint.map(|h| vec![h.to_owned()]).unwrap_or_default();
+            rows.push(self.row(s, label, Some((key, flag)), picker, notes, cx));
+        };
+        let option = |value: &str, label: &str| (value.to_owned(), label.to_owned());
+        pick(
+            "vnc-auth",
+            t("Editor.Field.VNCAuthMode"),
+            "VNCAuthMode",
+            "InheritVNCAuthMode",
+            vec![option("AuthVNC", t("Editor.VNC.AuthVNC")), option("AuthWin", t("Editor.VNC.AuthWin"))],
+            if v.logon == Logon::Windows { "AuthWin" } else { "AuthVNC" }.to_owned(),
+            Some(t("Editor.VNC.AuthHint")),
+            cx,
+        );
+        pick(
+            "vnc-scaling",
+            t("Editor.Field.VNCSmartSizeMode"),
+            "VNCSmartSizeMode",
+            "InheritVNCSmartSizeMode",
+            vec![
+                option("SmartSAspect", t("Editor.VNC.SmartSAspect")),
+                option("SmartSFree", t("Editor.VNC.SmartSFree")),
+                option("SmartSNo", t("Editor.VNC.SmartSNo")),
+            ],
+            match v.scaling {
+                Scaling::Aspect => "SmartSAspect",
+                Scaling::Free => "SmartSFree",
+                Scaling::None => "SmartSNo",
+            }
+            .to_owned(),
+            Some(t("Editor.VNC.ScalingHint")),
+            cx,
+        );
+        pick(
+            "vnc-colors",
+            t("Editor.Field.VNCColors"),
+            "VNCColors",
+            "InheritVNCColors",
+            vec![option("ColNormal", t("Editor.VNC.ColNormal")), option("Col8Bit", t("Editor.VNC.Col8Bit"))],
+            if v.eight_bit_color { "Col8Bit" } else { "ColNormal" }.to_owned(),
+            None,
+            cx,
+        );
+        pick(
+            "vnc-encoding",
+            t("Editor.Field.VNCEncoding"),
+            "VNCEncoding",
+            "InheritVNCEncoding",
+            Encoding::ALL.iter().map(|e| option(e.attribute(), e.attribute().trim_start_matches("Enc"))).collect(),
+            v.encoding.attribute().to_owned(),
+            Some(t("Editor.VNC.EncodingHint")),
+            cx,
+        );
+        pick(
+            "vnc-view-only",
+            t("Context.VNCViewOnly"),
+            "VNCViewOnly",
+            "InheritVNCViewOnly",
+            vec![option("false", t("Ony.Editor.Db.No")), option("true", t("Ony.Editor.Db.Yes"))],
+            v.view_only.to_string(),
+            None,
+            cx,
+        );
         rows
     }
 }

@@ -420,6 +420,12 @@ impl SettingsView {
                 cx,
             ))
             .child(row(
+                "",
+                toggle("vnc-clipboard", t("Settings.VNCClipboard"), "vncClipboard", true, cx),
+                Some(t("Ony.Settings.VNCClipboardNote")),
+                cx,
+            ))
+            .child(row(
                 t("Ony.Settings.Switcher"),
                 choice("switcher-tabs", switcher_shown, switcher_options, switcher_now, |v, _, cx| {
                     let n: u64 = v.parse().unwrap_or(2);

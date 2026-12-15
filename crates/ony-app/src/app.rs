@@ -44,6 +44,8 @@ actions!(
         About,
         CheckForUpdates,
         SendCtrlAltDel,
+        ToggleVncScale,
+        ToggleVncViewOnly,
     ]
 );
 
@@ -81,6 +83,7 @@ pub fn init(cx: &mut App) {
     ony_i18n::set_language(&Prefs::global(cx).language_choice());
     crate::theme::install(cx);
     crate::rdp_view::init(cx);
+    crate::vnc_view::init(&crate::connect::Paths::detect().data, cx);
     crate::db_view::init(cx);
     crate::switcher::init(cx);
 
@@ -212,8 +215,11 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action(t("Menu.PreviousTab"), PreviousTab),
                 MenuItem::action(t("Ony.Menu.ToggleTabBars"), ToggleTabBars),
                 MenuItem::separator(),
-                // An RDP tab with the keyboard takes it; elsewhere it does nothing.
+                // An RDP or VNC tab with the keyboard takes it; elsewhere it does nothing.
                 MenuItem::action(t("Context.SendCtrlAltDel"), SendCtrlAltDel),
+                // A VNC tab with the keyboard: for the open tab only.
+                MenuItem::action(t("Context.VNCScale"), ToggleVncScale),
+                MenuItem::action(t("Context.VNCViewOnly"), ToggleVncViewOnly),
             ],
             disabled: false,
         },

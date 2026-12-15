@@ -497,6 +497,58 @@ The first plan:
 
 ### Phase 4: VNC, about 5 to 6 weeks
 
+**Status: the engine and the tab are done (built and tested on Windows); the OculiX suite is left.**
+
+- `ony-engines-sys` builds mRemoteNXT's `VNCCore.c` and its copy of LibVNCServer 0.9.15's
+  client half (`c/libvncclient`) with `cc`, against OpenSSL, libjpeg(-turbo) and zlib:
+  Homebrew's and the distribution's through pkg-config, vcpkg's static libraries on Windows
+  (`vcpkg.json`). `rfbconfig.h`, written by hand in mRemoteNXT for macOS, has a branch per
+  system; on Windows the build defines `WIN32`, which upstream tests before it reads it.
+- The Windows port of `VNCCore.c` and `FakeVNCServer.c` is in `#ifdef`s marked "Ony:": the
+  wake-up pipe is a pair of loopback sockets (Winsock's `select` and `poll` take nothing
+  else), the socket options and errors are Winsock's, and the pthread calls come from
+  `c/common/OnyWin32.h`, now shared with the RDP engine, which also starts Winsock.
+- Found by the tests and fixed in LibVNCClient: its DES calls loaded OpenSSL's legacy and
+  default providers and unloaded them after each use, which deactivated the default
+  provider for the rest of the process. Random numbers and Diffie-Hellman then failed:
+  MS-Logon II's secret came out as 0, Apple's logon could not make its keys. The app hid it
+  only because the RDP engine holds both providers. They are now loaded once and kept.
+- `ony-vnc`: the safe session (events, the latest-frame slot, pointer, keysyms, clipboard).
+  VNCCore may be freed only after its `onDisconnected`, which comes on its own thread, so
+  the engine is freed by the second of the two ends: the session dropped, or the
+  connection ended. `ony_vnc::anchors` writes the system's trusted certificates as the PEM
+  file VeNCrypt X509 servers are checked against.
+- `ony_core::vnc`: the connection's settings (`VNC.swift`): logon, encoding and its list
+  for LibVNCClient, scaling, 8-bit colour, view only, and whether a proxy is set (such a
+  connection is refused, as in mRemoteNXT).
+- Tests: `crates/ony-vnc/tests/engine.rs`, mRemoteNXT's 27 engine tests ported against
+  `FakeVNCServer.c` (the servers' halves of the logons redone in Rust with RustCrypto), plus
+  the provider regression, a session dropped mid-connection, and text with a NUL; the
+  settings tests in `ony_core::vnc`.
+- The tab (`crates/ony-app/src/vnc_view.rs`, after `VNCView.swift`): the desktop fitted into
+  the tab keeping its proportions, or at one remote pixel per point with scroll bars (the
+  wheel belongs to the remote desktop); the mouse, the wheel as RFB's wheel buttons, and the
+  keys as X11 keysyms (`ony_vnc::keys`): Command stands in for Ctrl as in RDP, except toward a
+  Mac, where it is Command; off macOS the keys come named by GPUI, and AltGr's characters go
+  as themselves. Ctrl+Alt+Del, Scale to fit and View only are in the View menu and in the
+  toolbar's menu (the only menu on Windows and Linux) while a VNC tab is on screen; the
+  last two are for the open tab, the editor keeps the value used next time.
+- The clipboard (Settings, `vncClipboard`, on by default): text both ways, sent to the
+  server of the tab with the keyboard only. Through GPUI's clipboard off macOS, where
+  `ony_platform::clipboard` reads nothing. The remote pointer is drawn as the system's
+  pointer only on macOS (`ony_platform::cursor`); elsewhere the system's arrow shows.
+- A jump host reaches a VNC server through an SSH tunnel, as for RDP and the databases.
+- The editor's VNC display section: authentication, scaling, colours, encoding and view
+  only, each with its Inherit flag.
+- Tests: `ony_vnc::keys`' unit tests; the UI tests (`ui_tests::vnc`) against
+  `FakeVNCServer.c`: the picture and where a click lands, one pixel per point, view only,
+  Ctrl+Alt+Del, the clipboard both ways, the keys by name (off macOS), and a proxied
+  connection that is not opened.
+- Left: the OculiX suite (TigerVNC, and Screen Sharing on a Mac), which needs a real screen;
+  the build on macOS and Linux, written but not yet compiled there.
+
+The first plan:
+
 - `VNCCore.c` and libvncclient, including the Windows threading port, wrapped as `ony-vnc`.
 - Reuses `FrameView`. Keysym mapping. Auth: None, VNC, VeNCrypt/TLS with the system CA store, ARD, MS-Logon II. Clipboard.
 - **Tests:**

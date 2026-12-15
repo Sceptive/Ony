@@ -151,6 +151,7 @@ impl Workspace {
         match self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
             Some(Body::Terminal(v)) => v.read(cx).exited(),
             Some(Body::Rdp(v)) => v.read(cx).ended(),
+            Some(Body::Vnc(v)) => v.read(cx).ended(),
             Some(Body::Database(v)) => v.read(cx).failed(),
             Some(Body::Message(_)) => true,
             Some(Body::Web(_)) | None => false,

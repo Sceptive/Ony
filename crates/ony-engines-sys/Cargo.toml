@@ -1,6 +1,6 @@
 [package]
 name = "ony-engines-sys"
-description = "The C engines Ony shares with mRemoteNXT: RDPCore.c over FreeRDP 3, and its test server"
+description = "The C engines Ony shares with mRemoteNXT: RDPCore.c over FreeRDP 3, VNCCore.c over LibVNCClient, and their test servers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

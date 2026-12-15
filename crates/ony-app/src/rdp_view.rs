@@ -87,7 +87,7 @@ pub fn init(cx: &mut App) {
 }
 
 /// Where the engine's diagnostic log goes: the folder each system keeps logs in.
-fn log_folder() -> std::path::PathBuf {
+pub(crate) fn log_folder() -> std::path::PathBuf {
     if cfg!(target_os = "macos") {
         if let Some(home) = std::env::var_os("HOME") {
             return std::path::PathBuf::from(home).join("Library/Logs/Ony");

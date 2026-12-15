@@ -24,6 +24,7 @@ mod schema;
 pub mod secrets;
 pub mod serializer;
 pub mod ssh_config;
+pub mod vnc;
 mod yaml;
 
 pub use document::{Document, Opened, ReadOnlyReason, SaveError};
