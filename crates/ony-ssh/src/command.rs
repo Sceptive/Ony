@@ -116,6 +116,30 @@ pub fn sftp(env: &Environment, target: &Endpoint, hops: &[Endpoint]) -> Result<L
     Ok(Launch { program: env.sftp.clone(), args, env: Vec::new(), files })
 }
 
+/// ssh running the server's SFTP subsystem, to be spoken to over its standard input and output
+/// (the file manager, `ony-sftp`). What a configuration may add to a session is turned off: it
+/// would open ports, or put something other than SFTP on the line.
+pub fn sftp_subsystem(env: &Environment, target: &Endpoint, hops: &[Endpoint]) -> Result<Launch, CommandError> {
+    let mut args = vec!["-p".to_owned(), target.port.to_string()];
+    for option in [
+        "ForwardX11=no",
+        "ForwardAgent=no",
+        "PermitLocalCommand=no",
+        "ClearAllForwardings=yes",
+        "RemoteCommand=none",
+        "RequestTTY=no",
+        // A server that stops answering ends the session, so the pane says so.
+        "ServerAliveInterval=15",
+        "ServerAliveCountMax=3",
+    ] {
+        args.extend(["-o".to_owned(), option.to_owned()]);
+    }
+    let files = common_args(env, target, hops, &mut args)?;
+    // After `--`, a host that starts with a dash is a host and not an option.
+    args.extend(["-s".to_owned(), "--".to_owned(), target.destination(), "sftp".to_owned()]);
+    Ok(Launch { program: env.ssh.clone(), args, env: Vec::new(), files })
+}
+
 pub(crate) fn common_args(
     env: &Environment,
     target: &Endpoint,

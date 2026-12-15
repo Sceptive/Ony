@@ -1,0 +1,22 @@
+[package]
+name = "ony-sftp"
+description = "Ony's SFTP: the protocol over the system's ssh, and one interface over this computer's files and a server's"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# A small SFTP server over a temporary folder, for tests here and in ony-app.
+test-server = []
+
+[dependencies]
+ony-ssh.workspace = true
+thiserror = "2"
+
+# The drives there are, for the list above C:\.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+ony-sftp = { path = ".", features = ["test-server"] }

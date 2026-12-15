@@ -62,6 +62,18 @@ fn sftp_uses_uppercase_port_and_no_user_leaves_the_host_alone() {
 }
 
 #[test]
+fn the_sftp_subsystem_has_a_plain_line_and_takes_no_host_for_an_option() {
+    let l = command::sftp_subsystem(&env(), &ep("", "-oProxyCommand=x", 2222, SshAuth::Auto), &[]).unwrap();
+    assert_eq!(l.program, PathBuf::from("/usr/bin/ssh"));
+    assert_eq!(&l.args[..2], ["-p", "2222"]);
+    assert_eq!(&l.args[l.args.len() - 4..], ["-s", "--", "-oProxyCommand=x", "sftp"]);
+    let joined = l.args.join(" ");
+    for option in ["RemoteCommand=none", "RequestTTY=no", "ClearAllForwardings=yes", "ForwardAgent=no"] {
+        assert!(joined.contains(option), "{option} in {joined}");
+    }
+}
+
+#[test]
 fn key_login_offers_that_key_only() {
     let auth = SshAuth::Key { identity_file: "/home/u/.ssh/id work".into() };
     let l = command::ssh(&env(), &ep("u", "h", 22, auth), &[]).unwrap();

@@ -5789,6 +5789,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ony-sftp"
+version = "0.1.0-dev.2"
+dependencies = [
+ "ony-sftp",
+ "ony-ssh",
+ "thiserror 2.0.21",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "ony-ssh"
 version = "0.1.0-dev.2"
 dependencies = [

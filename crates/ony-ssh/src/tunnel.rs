@@ -156,7 +156,7 @@ impl Waiter {
 }
 
 /// ssh's last meaningful line: its own warnings about adding a host key are left out.
-fn last_words(text: &str) -> Option<String> {
+pub fn last_words(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
         .rfind(|l| !l.is_empty() && !l.starts_with("Warning: Permanently added"))
