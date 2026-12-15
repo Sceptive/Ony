@@ -30,6 +30,13 @@ browser is bundled. Beyond what mRemoteNXT does, Ony connects directly to **SQL 
 (Apple silicon, macOS 26 or newer). It is signed with Sceptive's Developer ID, notarized by
 Apple, and updates itself.
 
+Ony follows the system's appearance, in Tokyo Night dark or light:
+
+<p align="center">
+  <img src="docs/media/light-sql.png" alt="The SQL tab in the light theme" width="49%">
+  <img src="docs/media/light-encryption.png" alt="The Change encryption dialog in the light theme" width="49%">
+</p>
+
 ## Contents
 
 - [Security](#security)
