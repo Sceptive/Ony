@@ -27,7 +27,7 @@ engine's SHA-256 checked and passed as `ONY_OCULIX_JAR_SHA256`. Attach
 | Only system libraries linked | checked (`otool -L`) |
 | Licences in the bundle: LICENSE, NOTICE, IBM Plex and Norwester OFL | done |
 | Notarized and stapled | **to do**: `xcrun notarytool store-credentials ony-notary` once, then the build with `ONY_NOTARY_PROFILE=ony-notary`; Gatekeeper rejects the DMG until then ("Unnotarized Developer ID") |
-| Bundle identifier | **to decide**: `app.ony.Ony` is the placeholder (`ONY_BUNDLE_ID`) |
+| Bundle identifier | `com.sceptive.ony` on macOS (`ONY_BUNDLE_ID` overrides it); `.ony` files are `com.sceptive.ony.connections`. Linux keeps `app.ony.Ony` |
 | Sparkle updates | **to decide**: where the appcast lives, the EdDSA key (`generate_keys`), `ONY_SPARKLE_FRAMEWORK` |
 
 ## By hand, on a Mac

@@ -8,7 +8,7 @@
 #   scripts/package-macos.sh
 #
 # Settings, all from the environment and all optional:
-#   ONY_BUNDLE_ID          bundle identifier (default app.ony.Ony; set the real one to ship)
+#   ONY_BUNDLE_ID          bundle identifier (default com.sceptive.ony, the shipped one)
 #   ONY_SIGN_IDENTITY      a "Developer ID Application: …" identity from the keychain; without
 #                          it the app is signed ad hoc and runs only on this Mac
 #   ONY_NOTARY_PROFILE     a notarytool keychain profile (xcrun notarytool store-credentials);
@@ -40,7 +40,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 short=${version%%-*}                  # CFBundleShortVersionString takes numbers only
 build=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 arch=$(uname -m)
-bundle_id=${ONY_BUNDLE_ID:-app.ony.Ony}
+bundle_id=${ONY_BUNDLE_ID:-com.sceptive.ony}
 identity=${ONY_SIGN_IDENTITY:-}
 # FreeRDP and OpenSSL from Homebrew are built for the macOS they were installed on.
 min_macos=26.0

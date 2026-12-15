@@ -175,7 +175,7 @@ if [ "$os" = macos ] && [ -n "${ONY_SIGN_IDENTITY:-}" ]; then
     step "Signing with $ONY_SIGN_IDENTITY"
     for bin in "${binaries[@]}"; do
         # One identifier for all of them: the keychain item stays Ony's, whichever runs.
-        codesign --force --options runtime --identifier "${ONY_BUNDLE_ID:-app.ony.Ony}" \
+        codesign --force --options runtime --identifier "${ONY_BUNDLE_ID:-com.sceptive.ony}" \
             --sign "$ONY_SIGN_IDENTITY" "$out/$bin"
     done
 elif [ "$os" = macos ]; then
