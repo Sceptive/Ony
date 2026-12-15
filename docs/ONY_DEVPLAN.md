@@ -37,7 +37,7 @@ Decisions taken with the user:
 - **Builds are native:** `scripts/build.sh` builds on the machine it runs on, for that machine. No containers, VMs or cross-builds.
 - **Naming:** `ony-*` crates, `onyprobe`, `ONY_*` environment variables and `Ony*` attributes, replacing `mrng`/`MRNG`/`NXT`. The one exception is the existing `NXTJumpConnectionId`, which is already in users' files: Ony still reads and writes it unchanged.
 
-## Status (2026-12-12)
+## Status (2026-12-14)
 
 Done in Phase 1, with tests:
 
@@ -49,7 +49,7 @@ Done in Phase 1, with tests:
   - one window per file, with New, Open and Close, the window title, and a question before closing or quitting with unsaved changes;
   - windows and sessions restored at start;
   - master-password dialogs: unlock, the protect question for mR3m files (otherwise read-only), and change, with the new password shown once;
-  - tree: search, drag and drop, multi-select, Move to and Copy to, and the Delete key;
+  - tree: drag and drop, multi-select, Move to and Copy to, and the Delete key. The tree has no search box of its own: Tab Tab's switcher (below) searches the file's connections;
   - editor: icon picker, external-tool picker, and Generate key… / Copy public key (`ssh-keygen` in a pseudo-terminal, so the passphrase never appears on a command line);
   - tabs grouped by panel;
   - the settings window, with mRemoteNXT's preference keys;
@@ -58,16 +58,20 @@ Done in Phase 1, with tests:
 - **Interface theme:** one fixed theme, Tokyo Night, with Tokyo Night Light when the system is light (`resources/theme/tokyo-night.json`, colours from enkia's Tokyo Night, MIT), set in IBM Plex Mono. Nothing to choose in Settings. The terminal's "Implicit" theme takes its background, text, cursor and ANSI colours from it. Escape in a dialog is its Discard or Cancel.
 - **Terminal:** mouse selection (word and line), copy-on-select, mouse reporting (SGR and the original encoding), IME marked text, the six themes, font size, external tools (`ONY_PASSWORD`), and remembered key passphrases.
 - **Packaging** (`scripts/build.sh --package`):
-  - macOS: .app and DMG, signed with `ONY_SIGN_IDENTITY` and notarized with `ONY_NOTARY_PROFILE`, with Sparkle through `ony-update` when a feed is given. Tried here: ad-hoc signed only.
+  - macOS: .app and DMG, signed with `ONY_SIGN_IDENTITY` and notarized with `ONY_NOTARY_PROFILE`, with Sparkle through `ony-update` when a feed is given. Done 2026-12-14: Developer ID (team GBWF586RFG), notarized and stapled, Gatekeeper accepts both the DMG and the app, bundle ID `com.sceptive.ony`. Releases go to `Sceptive/Ony-releases`, whose GitHub Pages serves the Sparkle feed, through `scripts/release-macos.sh` ([MACOS_RELEASE.md](MACOS_RELEASE.md)).
   - Windows: MSI (cargo-wix, signtool, WinSparkle) and Linux: .deb, AppImage, Flatpak. Written, not yet run.
 - **`scripts/build.sh`** and **`scripts/install-deps.sh`**.
 - **Ony's own format, `.ony`** (2026-12-12, C8, [ONY_FORMAT.md](ONY_FORMAT.md)): the same key and value tree as `confCons.xml`, as YAML, which can be read, hand-edited and reviewed in a diff. Ony saves this and only this; opening a `confCons.xml` converts it to `<stem>.ony` beside it and never writes to the XML, so mRemoteNG keeps working on its own file. `connections.ony` is the default file, falling back to an existing `confCons.xml`. Save As is new. Read by a pure-Rust YAML event parser (`granit-parser`), with no type coercion: every value stays the string it was written as, so `Port: 22` reads back as `"22"` exactly as it does from XML. A duplicate mapping key, an anchor, an alias, a tag or an unknown key is refused rather than quietly losing data. Fuzzed in both directions.
 - **The compatibility suite against mRemoteNXT was removed** (2026-12-11): `scripts/compat-check.sh`, the CI job that built mRemoteNXT's `mrngprobe`, and `onyprobe --dump-resolved`. Reading mRemoteNXT files is tested by `ony-core`'s own tests on the 9 fixtures in `tests/fixtures`.
 - **Quick Connect SSH sign-in:** Automatic, password, key file or agent, with Choose key file, Generate key and Copy public key, remembered for the next Quick Connect.
-- **Quick Connect takes a network as well as a host** (2026-12-10, `ony-scan`): `10.0.0.0/24`, `10.0.0.5-20` or `10.0.0.5-10.0.1.9` typed into the field and Return scans it instead of connecting, on the port of the protocol beside the field (3389 for RDP, 22 for SSH) or on a port typed after the range. Every address that answers becomes a connection, as it is found, in a folder of the open file named after the range and the protocol: `10.0.0.0/24 (RDP)`, which is a change to save or discard like any other. A TCP connect that is closed at once, 64 at a time with a 500 ms timeout, so it needs no privilege and sends nothing; the toolbar says how far it has gone and stops it, as Return does again. Each host is labelled with the name it has: the resolver's reverse lookup first (`getnameinfo`, so DNS, the hosts file and whatever else that machine's resolver uses), and for RDP, where that gives nothing, the name on the certificate the server offers -- `ony_rdp::probe` reads it and refuses the connection there, before CredSSP, so no account is ever sent and no logon is recorded. The label is the name; `Hostname` stays the address that answered. IPv4 only, at most 4096 addresses at once, and a scan needs a file open to put its findings in. mRemoteNG has a port scanner of its own; this is the same idea reached from the field you were already typing in.
+- **Quick Connect takes a network as well as a host** (2026-12-10, `ony-scan`): `10.0.0.0/24`, `10.0.0.5-20` or `10.0.0.5-10.0.1.9` typed into the field and Return scans it instead of connecting, on the port of the protocol beside the field (3389 for RDP, 22 for SSH) or on a port typed after the range. Every address that answers becomes a connection, as it is found, in a folder of the open file named after the range and the protocol: `10.0.0.0/24 (RDP)`, which is a change to save or discard like any other. A TCP connect that is closed at once, 16 at a time with a 3-second timeout by default (both in Settings › Advanced; 64 at once and half a second missed machines behind a VPN), so it needs no privilege and sends nothing; the toolbar says how far it has gone and stops it, as Return does again. Each host is labelled with the name it has: the resolver's reverse lookup first (`getnameinfo`, so DNS, the hosts file and whatever else that machine's resolver uses), and for RDP, where that gives nothing, the name on the certificate the server offers -- `ony_rdp::probe` reads it and refuses the connection there, before CredSSP, so no account is ever sent and no logon is recorded. The label is the name; `Hostname` stays the address that answered. IPv4 only, at most 4096 addresses at once, and a scan needs a file open to put its findings in. mRemoteNG has a port scanner of its own; this is the same idea reached from the field you were already typing in.
 - **GPUI view tests** (`crates/ony-app/src/ui_tests.rs`): unlocking, Escape in dialogs, every theme.
 - **The OculiX Phase 1 suite** (`tests/gui`, `scripts/gui-tests.sh`): written, not yet run.
-- **macOS package:** signed with Developer ID and the hardened runtime; notarization waits for a notarytool profile. Sign-off checklist: `docs/PHASE1_SIGNOFF.md`. Linux and Windows are left out of Phase 1's sign-off.
+- **macOS package:** signed with Developer ID and the hardened runtime, notarized and stapled. Sign-off checklist: `docs/PHASE1_SIGNOFF.md`. Linux and Windows are left out of Phase 1's sign-off.
+- **Databases** (2026-12-13, [ONY_DB_PLAN.md](ONY_DB_PLAN.md)): SQL Server, PostgreSQL, Oracle (beta) and SQLite in a tab of their own, with read-only connections and, ahead of that plan's phase 2, jump hosts through an SSH tunnel.
+- **Security** (2026-12-14, [ONY_SEC_PLAN.md](ONY_SEC_PLAN.md)): Argon2id, ChaCha20-Poly1305, the file's signature, locking, Touch ID, expiring clipboard passwords, asking before trusting a host key, and windows kept out of screen capture.
+- **Tab Tab** (2026-12-14): the switcher over open tabs and the file's connections, on two or three Tabs or off; Ctrl-W closes a tab and Ctrl-R reconnects an ended one, both rebindable.
+- **Local network access** on macOS: `NSLocalNetworkUsageDescription` in the bundle, since every LAN connection and every scan needs the permission.
 
 Found along the way and fixed in Ony; mRemoteNXT still has them:
 
@@ -114,6 +118,50 @@ Phase 2 (RDP), in progress; macOS first, and since 2026-12-10 built on Linux as 
   - the RDPEngine tests that need RDPProbe;
   - the OculiX Phase 2 suite;
   - a session against a real Windows computer.
+
+## What is left (2026-12-14)
+
+Checked against the code on 2026-12-14. The other plans keep their own lists:
+[ONY_DB_PLAN.md](ONY_DB_PLAN.md), [ONY_SEC_PLAN.md](ONY_SEC_PLAN.md),
+[LINUX_SUPPORT.md](LINUX_SUPPORT.md) and [PHASE1_SIGNOFF.md](PHASE1_SIGNOFF.md).
+
+**Before the first release (macOS):**
+
+- Run `scripts/release-macos.sh` end to end: the feed entry it writes and `--publish` have not
+  been run yet. The README's download link waits for that release.
+- The hand checks in PHASE1_SIGNOFF.md, among them the notarized DMG on a second Mac and the
+  local network prompt on a Mac that has never run Ony.
+- CI on `main`: the last run was cancelled; run it once by hand (it is `workflow_dispatch` only).
+
+**Never run:** the OculiX suites of every phase (`tests/gui`), on any system.
+
+**Phase 1:**
+
+- C6, the one-time import of mRemoteNXT's settings, Keychain items and known_hosts: nothing of
+  it exists. Only `confCons.xml` and `~/.ssh/config` are imported.
+- Royal TS import: planned in the table above, not started.
+
+**Phase 2 (RDP):**
+
+- files on the clipboard (text and pictures work);
+- the wait-for-the-server panel and the statistics window;
+- opening `.rdp` files and `rdp://` links (Quick Connect takes `rdp://host` as an address, nothing else does);
+- typing through a "closest" keyboard layout (it is typed as characters);
+- Command+W sent to the session (it always closes the tab);
+- the RDP rows in Settings: only Keep remote desktops awake is there, the rest are read with mRemoteNXT's keys;
+- the RDPEngine tests that need RDPProbe;
+- risk 3's GPUI patch for native key codes, which Linux's shortcut positions wait for;
+- a session against a real Windows computer.
+
+**Phase 3 (HTTP/HTTPS):** Linux (LINUX_SUPPORT.md item 6).
+
+**Phase 4 (VNC):** the build on Linux.
+
+**Windows:** CI does not build it (`windows-latest` is commented out of `ci.yml`'s matrix). The
+web view and VNC were built and tested on Windows when they were written; nothing since, and no
+package has been built or installed. Bringing the CI job back comes first.
+
+**Cutover:** marking mRemoteNXT as superseded, once Ony is released.
 
 ## Feasibility: feasible, about 38 to 45 engineer-weeks across four phases
 
@@ -325,7 +373,7 @@ Nothing compares Ony with mRemoteNXT any more: the script, the CI job and `--dum
   - `ssh` and `sftp` are found in the system's usual places, then on PATH. On Windows that is `%SystemRoot%\System32\OpenSSH`.
 - **Prompts go through askpass.** ssh is started with `SSH_ASKPASS=<ony binary> SSH_ASKPASS_REQUIRE=force`. The binary then runs in askpass mode and asks the app over a per-session channel, with a token in the environment:
   - macOS and Linux: a Unix socket (0600) in a 0700 folder. **Done.**
-  - Windows: a named pipe with an ACL, using the `interprocess` crate. Still to do.
+  - Windows: a named pipe with a random name and a DACL that admits only this user. **Done.**
 
   The app answers:
   - the password for each machine, matched to the host named in the prompt;
@@ -348,7 +396,7 @@ ony/
   crates/ony-core           confCons model/parser/serializer, crypto, random master password   [done]
                             later: .rdp/rdp://, Royal TS, QuickConnect
   crates/onyprobe           reads a file and reports what Ony makes of it (ONY_PASSWORD env)    [done]
-  crates/ony-ssh            ssh/sftp commands, key/agent login, jump config, askpass            [done, Windows pipe to do]
+  crates/ony-ssh            ssh/sftp commands, key/agent login, jump config, askpass            [done]
   crates/ony-platform       paths (Application Support / XDG / %APPDATA%), keyring, prefs JSON, test mode (ONY_TEST_PROFILE)
   crates/ony-scan           the address ranges Quick Connect takes, and the TCP connects that find what answers. std only   [done, tested]
   crates/ony-i18n           loads resources/<lang>.lproj/Localizable.strings; %@ %d %1$d formatter; t()
@@ -412,7 +460,7 @@ ony/
   - Linux: Flatpak on the GNOME runtime, which has WebKitGTK, plus AppImage and .deb.
 - **Tests:**
   - Unit (done for `ony-ssh` and `ony-core`): commands, jump configuration, askpass protocol, master-password rules. GPUI view tests: done for unlocking, dialogs and themes.
-  - Integration against local `sshd` (done): key with passphrase, wrong passphrase, refusal, agent, two hops with different keys, host-key change, wrong askpass token. Remembered passphrase: done (unit, `connect.rs`). Still to do: the Windows pipe.
+  - Integration against local `sshd` (done): key with passphrase, wrong passphrase, refusal, agent, two hops with different keys, host-key change, wrong askpass token. Remembered passphrase: done (unit, `connect.rs`). The Windows pipe: done.
   - **OculiX:**
     - opening an mRemoteNG file and seeing the "protect?" prompt, then the read-only mode;
     - new file and the random password dialog;
@@ -545,7 +593,7 @@ The first plan:
   Ctrl+Alt+Del, the clipboard both ways, the keys by name (off macOS), and a proxied
   connection that is not opened.
 - Left: the OculiX suite (TigerVNC, and Screen Sharing on a Mac), which needs a real screen;
-  the build on macOS and Linux, written but not yet compiled there.
+  the build on Linux, written but not yet compiled there.
 
 The first plan:
 

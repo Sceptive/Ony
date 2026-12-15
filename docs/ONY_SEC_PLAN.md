@@ -1,5 +1,16 @@
 # Ony security plan
 
+**Status (2026-12-14): S1 to S7 are done** (`60bb567`), and the encryption, the signature and
+the Security page are in the README. What is left:
+
+- **S4's Keychain access-control list.** It waited for a signed build with a team; Ony now has
+  one (Developer ID, team GBWF586RFG), so the data protection Keychain is possible.
+- **S3 off macOS:** no screen-lock detection on Linux or Windows; only idle time and sleep lock
+  a file there.
+- **S4 off macOS:** Touch ID is macOS only; Windows Hello is not planned yet.
+- **S6 for SQL Server and Oracle:** their drivers do not expose the server's certificate, so
+  only PostgreSQL remembers it.
+
 Seven changes that make a stolen file, an unattended Mac and a hostile network cost an attacker
 more. Each one says what is wrong today, what changes, how it is checked, and what it does not
 cover. They are listed in the order they are built; the numbers are used in commit subjects.
