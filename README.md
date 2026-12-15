@@ -239,11 +239,13 @@ Router pages, dashboards and appliance consoles open in a tab, in the system's o
 
 ## Quick Connect
 
-Type `[protocol://][user@]host[:port]` and press Return. Schemes are `ssh`, `rdp`, `vnc`,
-`http`, `https`, `mssql`, `postgres`, `mysql` (or `mariadb`) and `oracle`, and a path names
-the database. The last 20
-addresses are remembered. Quick connections live outside your file until you decide to keep
-them.
+A new window starts with the keyboard in Quick Connect. Type
+`[protocol://][user@]host[:port]` and press Return. Schemes are `ssh`, `rdp`, `vnc`, `http`,
+`https`, `mssql`, `postgres`, `mysql` (or `mariadb`) and `oracle`, and a path names the
+database. The last 20 addresses are remembered. Quick connections live outside your file until
+you decide to keep one: *File › Save Current Tab as Connection…*, or right-click its tab, puts
+it in the selected folder, with the user and database you signed in with, and opens the editor
+to name it.
 
 ## Organising connections
 

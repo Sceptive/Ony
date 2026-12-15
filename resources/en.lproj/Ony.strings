@@ -217,6 +217,7 @@
 /* Saving somewhere else, and bringing in a confCons.xml. Ony reads mRemoteNG's format and
    writes only its own, so opening an XML file converts it and leaves the original alone. */
 "Ony.Menu.SaveAs" = "Save As…";
+"Ony.Menu.SaveTabAsConnection" = "Save Current Tab as Connection…";
 /* mRemoteNG's own label names its file; Ony opens either format. */
 "Ony.Menu.OpenFile" = "Open configuration…";
 "Ony.SaveAs.Refused.Body" = "%@ could not be written: %@";

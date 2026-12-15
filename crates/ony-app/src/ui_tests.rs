@@ -418,6 +418,69 @@ async fn the_completion_menu_is_chosen_from_with_keys_and_the_mouse(cx: &mut Tes
     cx.run_until_parked();
 }
 
+/// A window that restores no tab starts with the keyboard in Quick Connect; a Quick Connect
+/// tab saves as a connection of the file, with what its sign-in form was given, and the tab
+/// is a Quick Connect tab again when the new connection is discarded.
+#[gpui_kit::test]
+async fn a_quick_connect_tab_saves_as_a_connection(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _id) = file_with_connection("quick-save.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.run_until_parked();
+    let quick_focused = cx
+        .update_window(window, |_, w, cx| {
+            gpui_kit::Focusable::focus_handle(ws.read(cx).quick_field.read(cx), cx).is_focused(w)
+        })
+        .unwrap();
+    assert!(quick_focused, "Quick Connect has the keyboard at launch");
+
+    // A database tab: it waits on its sign-in form, so nothing connects anywhere.
+    cx.update_window(window, |_, window, cx| {
+        ws.update(cx, |w, cx| w.quick_connect_text("mysql://ony_test@127.0.0.1:1/shop", window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let tab = cx.update(|cx| ws.read(cx).active.expect("a tab"));
+    assert!(cx.update(|cx| ws.read(cx).can_save_tab(tab)));
+    let saved = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            let cons = w.doc.as_ref().unwrap().cons();
+            cons.all_nodes().into_iter().find(|&n| cons.get(n).is_some_and(|x| x.attr("Protocol") == Some("MySQL")))
+        })
+    };
+    let save = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.save_tab_as_connection(tab, window, cx)))
+            .unwrap();
+        cx.run_until_parked();
+    };
+
+    save(cx);
+    let node = saved(cx).expect("the connection in the file");
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        let n = w.doc.as_ref().unwrap().cons().get(node).unwrap();
+        assert_eq!(n.attr("Hostname"), Some("127.0.0.1"));
+        assert_eq!(n.attr("Port"), Some("1"));
+        assert_eq!(n.attr("Username"), Some("ony_test"));
+        assert_eq!(n.attr(ony_core::model::DB_NAME_ATTRIBUTE), Some("shop"));
+        assert!(w.editor_open, "the editor opens to name it");
+        assert!(w.tabs.iter().any(|t| t.id == tab && t.source == crate::workspace::Source::File(node)));
+        assert!(!w.can_save_tab(tab), "saved once");
+    });
+
+    // Discard: the connection goes, and the tab is Quick Connect's again.
+    let editor = cx.update(|cx| ws.read(cx).editor.clone().and_then(|e| e.upgrade()).expect("the editor"));
+    cx.update_window(window, |_, window, cx| editor.update(cx, |e, cx| e.discard(window, cx))).unwrap();
+    cx.run_until_parked();
+    assert_eq!(saved(cx), None);
+    assert!(cx.update(|cx| ws.read(cx).can_save_tab(tab)), "a Quick Connect tab again");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// A terminal window running `script` in `sh`, focused, once `ready` is on its screen.
 #[cfg(unix)]
 async fn terminal_running(
