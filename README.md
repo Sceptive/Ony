@@ -151,6 +151,9 @@ A database connection opens as a tab of its own, with no other client to install
   - SQL Server batches split at `GO`, and Oracle scripts split as SQL\*Plus does.
   - Rows stream into the grid as they arrive. A statement with several results gets one result
     tab each, with the time it took and the row count.
+- **Copying and exporting.** Right-click a row to copy the value under the pointer, the row, or
+  every row with the column names, as tab-separated text that pastes into a spreadsheet as
+  columns. *Export to CSV…* writes the result to a file.
 - **Schema browser.** Databases, schemas, tables and views load as you open them;
   double-click a table to see its first rows.
 - **Read-only connections.** Ony reads the SQL before running it and asks before anything that

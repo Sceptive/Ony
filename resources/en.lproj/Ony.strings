@@ -274,6 +274,13 @@
 "Ony.Db.MessagesTab" = "Messages · %@";
 "Ony.Db.NoMessages" = "Nothing yet.";
 "Ony.Db.Truncated" = "Only the first %@ rows were kept.";
+"Ony.Db.CopyValue" = "Copy value";
+"Ony.Db.CopyRow" = "Copy row";
+"Ony.Db.CopyAll" = "Copy all rows with column names";
+"Ony.Db.ExportCsv" = "Export to CSV…";
+"Ony.Db.ExportFailed" = "The CSV file could not be written";
+"Ony.Db.ExportedPart" = "Only part of the result was exported";
+"Ony.Db.ExportedPartBody" = "The file has the first %@ rows, which is as many as the result kept. Add a WHERE or a LIMIT to the query to export the rest in parts.";
 "Ony.Db.Affected" = "%@ rows changed.";
 "Ony.Db.ReadOnlyTitle" = "This connection is read-only";
 "Ony.Db.ReadOnlyBody" = "This would change something:\n\n%@\n\nRun it anyway?";

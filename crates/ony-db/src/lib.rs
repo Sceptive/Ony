@@ -14,6 +14,7 @@
 //! the servers only when a test names one.
 
 mod connection;
+pub mod export;
 #[cfg(feature = "oracle")]
 mod oracle;
 mod postgres;

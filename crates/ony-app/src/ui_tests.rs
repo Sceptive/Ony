@@ -17,7 +17,6 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestAppContextExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, TestAppContext};
 
-#[cfg(unix)]
 use gpui_kit::{point, px, ClipboardItem, Modifiers, MouseButton, MouseDownEvent, Pixels, Point};
 
 use crate::dialogs::{self, Choice, Style};
@@ -230,6 +229,77 @@ async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(c
     cx.run_until_parked();
 }
 
+/// The result grid's right-click menu copies a value, a row and every row as tab-separated
+/// text, and the result exports as CSV.
+#[gpui_kit::test]
+async fn the_result_grid_copies_rows_and_exports_csv(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("db-copy.ony");
+    let db = profile().join("db-copy.sqlite");
+    std::fs::write(&db, b"").unwrap();
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+    });
+    ws.update(cx, |w, cx| {
+        w.change(
+            |c| {
+                let n = c.get_mut(node).unwrap();
+                n.set_attr("Protocol", "SQLite");
+                n.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, db.to_string_lossy());
+            },
+            cx,
+        )
+    });
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    let view = cx.update(|cx| match &ws.read(cx).tabs.last().unwrap().body {
+        Body::Database(v) => v.clone(),
+        _ => panic!("a SQLite connection opens a database tab"),
+    });
+    wait_until(cx, window, 10, |cx| view.read(cx).ready());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_query("SELECT 1 AS id, 'a,b' AS name, NULL AS n UNION ALL SELECT 2, 'say \"hi\"', 3.5;", window, cx);
+            v.run_now(window, cx);
+        })
+    })
+    .unwrap();
+    wait_until(cx, window, 10, |cx| !view.read(cx).running() && !view.read(cx).result_rows().is_empty());
+
+    let clipboard = |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    let cell = |cx: &mut TestAppContext, selector: &'static str| {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        vcx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} on screen")).center()
+    };
+
+    let at = cell(cx, "db-cell-0-1");
+    pick_from_menu(cx, window, at, 1);
+    assert_eq!(clipboard(cx).as_deref(), Some("a,b"), "Copy value: the cell under the pointer");
+
+    let at = cell(cx, "db-cell-1-0");
+    pick_from_menu(cx, window, at, 2);
+    assert_eq!(clipboard(cx).as_deref(), Some("2\t\"say \"\"hi\"\"\"\t3.5"), "Copy row");
+
+    pick_from_menu(cx, window, at, 3);
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("id\tname\tn\n1\ta,b\tNULL\n2\t\"say \"\"hi\"\"\"\t3.5"),
+        "Copy all rows, with the column names"
+    );
+
+    let csv = profile().join("db-copy.csv");
+    cx.update_window(window, |_, window, cx| view.update(cx, |v, cx| v.export_csv_to(0, &csv, window, cx))).unwrap();
+    assert_eq!(std::fs::read_to_string(&csv).unwrap(), "id,name,n\r\n1,\"a,b\",\r\n2,\"say \"\"hi\"\"\",3.5\r\n");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// A terminal window running `script` in `sh`, focused, once `ready` is on its screen.
 #[cfg(unix)]
 async fn terminal_running(
@@ -269,7 +339,6 @@ fn screen_has(view: &Entity<crate::terminal_view::TerminalView>, text: &str, cx:
 }
 
 /// Right-clicks at `at` and picks the `nth` item of the menu that opens, from the keyboard.
-#[cfg(unix)]
 fn pick_from_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>, nth: usize) {
     let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
     vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
