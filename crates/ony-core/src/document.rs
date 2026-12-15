@@ -348,6 +348,25 @@ impl Document {
         self.rekey_in(&master, scheme, kdf)
     }
 
+    /// Whether the whole file is encrypted (`fullFileEncryption`): the tree, names, hosts and
+    /// user names included, not only the stored passwords.
+    pub fn whole_file_encrypted(&self) -> bool {
+        self.cons.full_file_encryption
+    }
+
+    /// [`change_encryption`](Self::change_encryption), and encrypting the whole file or only its
+    /// stored passwords from the next save on. Nothing changes when encrypting fails.
+    pub fn change_encryption_of(
+        &mut self,
+        scheme: Scheme,
+        kdf: Kdf,
+        whole_file: bool,
+    ) -> Result<Unreadable, ProtectError> {
+        let unreadable = self.change_encryption(scheme, kdf)?;
+        self.cons.full_file_encryption = whole_file;
+        Ok(unreadable)
+    }
+
     /// [`change_encryption`](Self::change_encryption) keeping the key derivation.
     pub fn change_scheme(&mut self, scheme: Scheme) -> Result<Unreadable, ProtectError> {
         let kdf = self.kdf();

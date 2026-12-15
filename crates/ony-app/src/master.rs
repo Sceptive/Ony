@@ -276,7 +276,11 @@ impl Workspace {
         if !self.editable() || window.has_active_dialog(cx) {
             return;
         }
-        let Some((current, current_kdf)) = self.doc.as_ref().map(|d| (d.scheme(), d.kdf())) else { return };
+        let Some((current, current_kdf, current_whole)) =
+            self.doc.as_ref().map(|d| (d.scheme(), d.kdf(), d.whole_file_encrypted()))
+        else {
+            return;
+        };
         let ws = cx.entity().downgrade();
         let form = cx.new(|_| EncryptionForm {
             ws,
@@ -284,24 +288,28 @@ impl Workspace {
             chosen: current,
             current_kdf,
             chosen_kdf: current_kdf,
+            current_whole,
+            chosen_whole: current_whole,
             error: None,
         });
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.w(px(480.)).close_button(false).overlay_closable(false).child(form.clone())
+            dialog.w(px(680.)).close_button(false).overlay_closable(false).child(form.clone())
         });
     }
 
     /// Seals every stored password again in `scheme`, with keys `kdf` makes, under the same
-    /// master password, and saves the file.
+    /// master password, encrypting the whole file as well when `whole_file` says so, and
+    /// saves the file.
     pub(crate) fn change_encryption(
         &mut self,
         scheme: Scheme,
         kdf: Kdf,
+        whole_file: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let Some(doc) = self.doc.as_mut() else { return Ok(()) };
-        let unreadable = doc.change_encryption(scheme, kdf).map_err(|e| e.to_string())?;
+        let unreadable = doc.change_encryption_of(scheme, kdf, whole_file).map_err(|e| e.to_string())?;
         self.dirty = true;
         self.save_now(cx);
         if !unreadable.is_empty() {
@@ -657,13 +665,16 @@ pub struct EncryptionForm {
     chosen: Scheme,
     current_kdf: Kdf,
     chosen_kdf: Kdf,
+    /// The whole file, not only its stored passwords (`fullFileEncryption`).
+    current_whole: bool,
+    chosen_whole: bool,
     error: Option<String>,
 }
 
 impl EncryptionForm {
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (scheme, kdf) = (self.chosen, self.chosen_kdf);
-        let result = self.ws.update(cx, |w, cx| w.change_encryption(scheme, kdf, window, cx)).unwrap_or(Ok(()));
+        let (scheme, kdf, whole) = (self.chosen, self.chosen_kdf, self.chosen_whole);
+        let result = self.ws.update(cx, |w, cx| w.change_encryption(scheme, kdf, whole, window, cx)).unwrap_or(Ok(()));
         match result {
             Ok(()) => window.close_dialog(cx),
             Err(e) => {
@@ -691,7 +702,7 @@ impl Render for EncryptionForm {
                 cx.notify();
             }));
             let button = if s == self.chosen { button.primary() } else { button.outline() };
-            div().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
+            div().flex_1().min_w_0().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
         });
         // Argon2id with the file's own costs if it has them, else a new file's.
         let argon = match self.current_kdf {
@@ -709,7 +720,21 @@ impl Render for EncryptionForm {
                 cx.notify();
             }));
             let button = if k == self.chosen_kdf { button.primary() } else { button.outline() };
-            div().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
+            div().flex_1().min_w_0().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
+        });
+        let scopes = [false, true].into_iter().map(|whole| {
+            let (key, name, note) = if whole {
+                ("scope-whole", t("Ony.Encryption.WholeFile"), t("Ony.Encryption.WholeFileNote"))
+            } else {
+                ("scope-passwords", t("Ony.Encryption.PasswordsOnly"), t("Ony.Encryption.PasswordsOnlyNote"))
+            };
+            let label = if whole == self.current_whole { tf("Ony.Encryption.InUse", &[name]) } else { name.to_owned() };
+            let button = Button::new(key).label(label).w_full().on_click(cx.listener(move |this, _, _, cx| {
+                this.chosen_whole = whole;
+                cx.notify();
+            }));
+            let button = if whole == self.chosen_whole { button.primary() } else { button.outline() };
+            div().flex_1().min_w_0().flex().flex_col().gap_1().child(button).child(Label::new(note).text_xs())
         });
         div()
             .flex()
@@ -718,9 +743,11 @@ impl Render for EncryptionForm {
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Title")))
             .child(Label::new(t("Ony.Encryption.Body")).text_sm())
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Cipher")))
-            .children(options)
+            .child(div().flex().gap_3().children(options))
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Kdf")))
-            .children(derivations)
+            .child(div().flex().gap_3().children(derivations))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Encryption.Scope")))
+            .child(div().flex().gap_3().children(scopes))
             .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(cx.theme().danger).child(e)))
             .child(
                 div()
@@ -735,7 +762,11 @@ impl Render for EncryptionForm {
                     .child(
                         Button::new("encryption-apply")
                             .label(t("Master.Apply"))
-                            .disabled(self.chosen == self.current && self.chosen_kdf == self.current_kdf)
+                            .disabled(
+                                self.chosen == self.current
+                                    && self.chosen_kdf == self.current_kdf
+                                    && self.chosen_whole == self.current_whole,
+                            )
                             .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
                     ),
             )

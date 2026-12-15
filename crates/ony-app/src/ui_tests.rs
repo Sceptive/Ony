@@ -911,8 +911,10 @@ async fn changing_the_encryption_reseals_and_saves_the_file(cx: &mut TestAppCont
     cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
 
     cx.update_window(window, |_, window, cx| {
-        ws.update(cx, |w, cx| w.change_encryption(Scheme::ChaCha20Poly1305, ony_core::keys::Kdf::DEFAULT, window, cx))
-            .unwrap()
+        ws.update(cx, |w, cx| {
+            w.change_encryption(Scheme::ChaCha20Poly1305, ony_core::keys::Kdf::DEFAULT, false, window, cx)
+        })
+        .unwrap()
     })
     .unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
@@ -926,6 +928,50 @@ async fn changing_the_encryption_reseals_and_saves_the_file(cx: &mut TestAppCont
     assert_eq!(keys.scheme(), Scheme::ChaCha20Poly1305);
     assert_eq!(keys.open(&sealed).as_deref(), Some("s3cret"));
     assert!(cx.update(|cx| !ws.read(cx).dirty), "saved");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// The whole file, from Change encryption: saved sealed, so its host names and user names are
+/// no longer in the text, and opened with its password as before; then back to passwords only.
+#[gpui_kit::test]
+async fn the_whole_file_can_be_encrypted_and_back(cx: &mut TestAppContext) {
+    use ony_core::crypto::Scheme;
+    use ony_core::keys::Kdf;
+    setup(cx);
+    let (path, _) = file_with_connection("whole.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let host = cx.update(|cx| {
+        let d = ws.read(cx).doc.as_ref().unwrap();
+        d.cons().hostname(d.cons().roots()[0]).to_owned()
+    });
+    assert!(!host.is_empty() && std::fs::read_to_string(&path).unwrap().contains(&host));
+    let change = |cx: &mut TestAppContext, whole: bool| {
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |w, cx| w.change_encryption(Scheme::AesGcm, Kdf::DEFAULT, whole, window, cx)).unwrap()
+        })
+        .unwrap();
+    };
+
+    change(cx, true);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("fullFileEncryption: true\n") && text.contains("\nsealed: "), "{text}");
+    assert!(!text.contains(&host), "the host name is sealed");
+    match ony_core::Document::open(text.as_bytes(), Some(PASSWORD)).unwrap() {
+        ony_core::Opened::Ready(d) => {
+            assert!(d.whole_file_encrypted());
+            assert_eq!(d.cons().hostname(d.cons().roots()[0]), host);
+            assert_eq!(d.integrity(), ony_core::document::Integrity::Verified);
+        }
+        ony_core::Opened::NeedsPassword(_) => panic!("the master password changed"),
+    }
+    assert!(cx.update(|cx| ws.read(cx).doc.as_ref().unwrap().whole_file_encrypted()));
+
+    change(cx, false);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("fullFileEncryption: false\n") && text.contains(&host), "readable again");
 
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
     cx.run_until_parked();

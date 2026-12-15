@@ -225,7 +225,8 @@ mRemoteNG does not read this scheme. Ony moves a file between the two with *Chan
 encryption…*, which seals every value again under the same master password.
 
 **Whole-file encryption.** When `fullFileEncryption` is `true`, the `nodes` sequence is not
-written. Instead `sealed` holds one single-line base64 scalar: the same encryption applied to the
+written. Ony sets it with *Change encryption…* (*The whole file*), and keeps it on a file
+mRemoteNG saved with "Encrypt complete connection file". Instead `sealed` holds one single-line base64 scalar: the same encryption applied to the
 serialised `nodes` text. Reading it decrypts and parses that text.
 
 The plaintext inside a `.ony` `sealed` value is **YAML**, so it is not interchangeable with the
