@@ -8,7 +8,7 @@ checks, packages and test runs come later. Each line says how it was checked and
 | Check | Command | State |
 |---|---|---|
 | Format, clippy (`-D warnings`), every test: unit, sshd integration, GPUI view tests | `scripts/build.sh --debug --test` | passes here, 2026-12-09 (120 tests) |
-| CI on macOS | GitHub Actions | not run yet: nothing is pushed |
+| CI on macOS | GitHub Actions, run by hand (`workflow_dispatch`) | passed on 2026-12-13 (macOS and Ubuntu); the last run on `main`, 2026-12-14, was cancelled: run it again |
 
 ## GUI suite (OculiX)
 
@@ -26,9 +26,9 @@ engine's SHA-256 checked and passed as `ONY_OCULIX_JAR_SHA256`. Attach
 | Starts signed, under the hardened runtime | checked: runs, stays up |
 | Only system libraries linked | checked (`otool -L`) |
 | Licences in the bundle: LICENSE, NOTICE, IBM Plex and Norwester OFL | done |
-| Notarized and stapled | **to do**: `xcrun notarytool store-credentials ony-notary` once, then the build with `ONY_NOTARY_PROFILE=ony-notary`; Gatekeeper rejects the DMG until then ("Unnotarized Developer ID") |
+| Notarized and stapled | done 2026-12-14 with the `ony-notary` profile: accepted and stapled; `spctl` says "Notarized Developer ID" for the DMG and the app |
 | Bundle identifier | `com.sceptive.ony` on macOS (`ONY_BUNDLE_ID` overrides it); `.ony` files are `com.sceptive.ony.connections`. Linux keeps `app.ony.Ony` |
-| Sparkle updates | **to decide**: where the appcast lives, the EdDSA key (`generate_keys`), `ONY_SPARKLE_FRAMEWORK` |
+| Sparkle updates | decided and wired: the feed is `https://sceptive.github.io/Ony-releases/appcast.xml` (GitHub Pages of `Sceptive/Ony-releases`), the public key is in `packaging/macos/sparkle-public-key`, and `scripts/release-macos.sh` signs each DMG. **To do:** a first real release through it, and an update seen arriving in an older build |
 
 ## By hand, on a Mac
 
@@ -38,3 +38,4 @@ engine's SHA-256 checked and passed as `ONY_OCULIX_JAR_SHA256`. Attach
 - [ ] The unlock dialog with Remember off: Return opens the file.
 - [ ] A real ssh password prompt, focus in the answer box.
 - [ ] The notarized DMG opened on a second Mac that never ran Ony: no Gatekeeper warning.
+- [ ] On that Mac, the first connection to a LAN machine: macOS asks for local network access with Ony's sentence.

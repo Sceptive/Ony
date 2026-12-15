@@ -4,8 +4,8 @@ Revision 1. Normative. Written on 2026-12-11, and corrected against the implemen
 on 2026-12-12.
 
 `.ony` is Ony's own connection file: the same key/value tree as mRemoteNG's `confCons.xml`,
-written as YAML. The plan that introduced it is [ONY_FORMAT_PLAN.md](ONY_FORMAT_PLAN.md); the
-project plan is [ONY_DEVPLAN.md](ONY_DEVPLAN.md).
+written as YAML. How Ony converts a `confCons.xml` to it, and why it never writes XML, is C8 in
+the project plan, [ONY_DEVPLAN.md](ONY_DEVPLAN.md).
 
 Ony reads `confCons.xml` and never writes it. Opening one converts it to `.ony` beside it and
 leaves the original byte-for-byte unchanged.

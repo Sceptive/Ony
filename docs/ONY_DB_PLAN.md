@@ -1,8 +1,17 @@
 # Database connections: the plan
 
-Written on 2026-12-13. Not started. Decided on 2026-12-13: SQLite joins phase 1, Oracle ships
-while its driver is in beta, connections can be read-only, and the SSH jump host waits for
-phase 2.
+Written on 2026-12-13. Decided on 2026-12-13: SQLite joins phase 1, Oracle ships while its
+driver is in beta, connections can be read-only, and the SSH jump host waits for phase 2.
+
+**Status (2026-12-14):** phase 1 is built and merged, and two things from phase 2 came early:
+the SSH jump host (a tunnel, as RDP and VNC have it) and the query tabs kept with the connection
+across restarts (`OnyDbQueries`). What is left:
+
+- the UI tests with a fake `Session` (step 6); `DbView`'s UI test runs against SQLite instead;
+- checking that restored database tabs reconnect, and how much each driver adds to the package (step 7);
+- the rest of phase 2: MySQL and MariaDB, the other sign-ins, completion of table and column
+  names, copying rows and exporting to CSV;
+- Oracle's driver leaving beta, then dropping "(beta)" from the editor.
 
 ## What it is
 
@@ -225,12 +234,12 @@ Each step is a pull request of its own.
 
 - **More engines**: MySQL and MariaDB (`mysql`, MIT or Apache-2.0), then whichever users ask
   for (ClickHouse, DuckDB, and others).
-- **Through an SSH jump host**, using the jump connection a connection already names
-  (`NXTJumpConnectionId`): many databases are only reachable through a bastion.
+- ~~**Through an SSH jump host**~~ **done** (2026-12-13), using the jump connection a
+  connection already names (`NXTJumpConnectionId`); SQLite has none.
 - **Other sign-ins**: Windows authentication and Kerberos for SQL Server, Microsoft Entra ID for
   Azure SQL, Oracle wallets.
-- **Comfort**: completion of table and column names, query history kept across restarts,
-  copying rows and exporting a result to CSV.
+- **Comfort**: completion of table and column names, copying rows and exporting a result to
+  CSV. Queries kept across restarts: done, per connection, in the file.
 
 ## Decided
 
