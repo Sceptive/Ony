@@ -291,7 +291,7 @@
 "Ony.Db.SignIn.Database" = "Database";
 "Ony.Db.SignIn.DatabaseHint" = "The server's default";
 "Ony.Db.SignIn.Trust" = "Trust the server's certificate";
-"Ony.Db.SignIn.Note" = "For a self-signed certificate, which SQL Server has out of the box; the connection is still encrypted. What you type here is for this tab only.";
+"Ony.Db.SignIn.Note" = "For a self-signed certificate, which SQL Server and MySQL make for themselves; the connection is still encrypted. What you type here is for this tab only.";
 "Ony.Db.SignIn.Connect" = "Connect";
 
 /* Settings: light or dark, and the Advanced page */
@@ -305,6 +305,7 @@
 
 /* Oracle */
 "Ony.Protocol.OracleBeta" = "Oracle (beta)";
+"Ony.Protocol.MySql" = "MySQL / MariaDB";
 "Ony.Db.SignIn.Service" = "Service name";
 "Ony.Db.SignIn.ServiceHint" = "Such as FREEPDB1 or ORCLPDB1";
 "Ony.Db.SignIn.NoteOracle" = "What you type here is for this tab only.";

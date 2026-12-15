@@ -36,8 +36,8 @@ use crate::workspace::Workspace;
 /// Telnet is not here: Ony does not open it. A connection that has it keeps it, and the
 /// picker shows it as the protocol this connection uses, as it does any other value.
 /// Then Ony's database protocols.
-const PROTOCOLS: [&str; 11] =
-    ["RDP", "SSH2", "SSH1", "VNC", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "SQLite"];
+const PROTOCOLS: [&str; 12] =
+    ["RDP", "SSH2", "SSH1", "VNC", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "MySQL", "SQLite"];
 pub(crate) const SSH_AUTH_MODES: [&str; 4] = ["auto", "password", "key", "agent"];
 const LABEL_WIDTH: f32 = 130.;
 

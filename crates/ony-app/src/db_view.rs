@@ -1710,6 +1710,10 @@ fn peek_sql(engine: Engine, db: &str, schema: Option<&str>, name: &str) -> Strin
             format!("SELECT * FROM {schema}{} LIMIT 100;", dq(name))
         }
         Engine::Oracle => format!("SELECT * FROM {}.{} FETCH FIRST 100 ROWS ONLY", dq(db), dq(name)),
+        Engine::MySql => {
+            let bq = |s: &str| format!("`{}`", s.replace('`', "``"));
+            format!("SELECT * FROM {}.{} LIMIT 100;", bq(db), bq(name))
+        }
         Engine::Sqlite => {
             let db = if db == "main" { String::new() } else { format!("{}.", dq(db)) };
             format!("SELECT * FROM {db}{} LIMIT 100;", dq(name))

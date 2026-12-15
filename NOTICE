@@ -65,7 +65,13 @@ unchanged.
 
 AWS-LC (https://github.com/aws/aws-lc), licensed ISC and Apache-2.0 with parts under OpenSSL's
 and other permissive licences, is compiled into the same crate through aws-lc-rs for the TLS
-of PostgreSQL, SQL Server and Oracle connections; its source comes with the crate, unchanged.
+of PostgreSQL, SQL Server, Oracle, MySQL and MariaDB connections; its source comes with the
+crate, unchanged.
+
+The mysql crate (https://github.com/blackbeam/rust-mysql-simple, MIT or Apache-2.0) is
+compiled into the same crate for MySQL and MariaDB connections. Through it comes webpki-roots
+(https://github.com/rustls/webpki-roots), Mozilla's list of trusted certificate authorities,
+licensed CDLA-Permissive-2.0.
 
 Oracle's driver for Rust, oracledb (https://github.com/oracle/rust-oracledb), Copyright (c)
 2026 Oracle and/or its affiliates, licensed UPL-1.0 or Apache-2.0, is compiled into the same

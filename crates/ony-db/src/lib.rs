@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Database connections: SQL Server, PostgreSQL, Oracle and SQLite (docs/ONY_DB_PLAN.md).
+//! Database connections: SQL Server, PostgreSQL, Oracle, SQLite, and MySQL and MariaDB
+//! (docs/ONY_DB_PLAN.md).
 //!
 //! An engine's driver is a [`Session`]: the databases it can see, their schemas and objects,
 //! and running SQL. A [`Connection`] owns a session on a thread of its own and answers on
@@ -15,6 +16,7 @@
 
 mod connection;
 pub mod export;
+mod mysql;
 #[cfg(feature = "oracle")]
 mod oracle;
 mod postgres;
@@ -38,6 +40,8 @@ pub enum Engine {
     Postgres,
     Oracle,
     Sqlite,
+    /// MySQL and MariaDB, which speak the same protocol.
+    MySql,
 }
 
 impl Engine {
@@ -49,6 +53,7 @@ impl Engine {
             "PostgreSQL" => Some(Engine::Postgres),
             "Oracle" => Some(Engine::Oracle),
             "SQLite" => Some(Engine::Sqlite),
+            "MySQL" => Some(Engine::MySql),
             _ => None,
         }
     }
@@ -60,6 +65,7 @@ impl Engine {
             Engine::Postgres => "PostgreSQL",
             Engine::Oracle => "Oracle",
             Engine::Sqlite => "SQLite",
+            Engine::MySql => "MySQL",
         }
     }
 
@@ -246,6 +252,7 @@ pub(crate) fn open_session(target: &Target) -> Result<Box<dyn Session>, String> 
         Some(Engine::Sqlite) => Ok(Box::new(sqlite::SqliteSession::open(target)?)),
         Some(Engine::Postgres) => Ok(Box::new(postgres::PgSession::open(target)?)),
         Some(Engine::SqlServer) => Ok(Box::new(sqlserver::MssqlSession::open(target)?)),
+        Some(Engine::MySql) => Ok(Box::new(mysql::MysqlSession::open(target)?)),
         #[cfg(feature = "oracle")]
         Some(Engine::Oracle) => Ok(Box::new(oracle::OracleSession::open(target)?)),
         #[cfg(not(feature = "oracle"))]
@@ -298,7 +305,7 @@ mod tests {
 
     #[test]
     fn protocol_names_go_both_ways() {
-        for e in [Engine::SqlServer, Engine::Postgres, Engine::Oracle, Engine::Sqlite] {
+        for e in [Engine::SqlServer, Engine::Postgres, Engine::Oracle, Engine::Sqlite, Engine::MySql] {
             assert_eq!(Engine::from_protocol(e.protocol()), Some(e));
         }
         assert_eq!(Engine::from_protocol("RDP"), None);

@@ -50,14 +50,15 @@ use crate::tools;
 
 /// The types offered for a new connection: the ones that open. The editor's own list is
 /// longer, for files that already have the others.
-pub(crate) const NEW_CONNECTION_TYPES: [&str; 11] =
-    ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "SQLite"];
+pub(crate) const NEW_CONNECTION_TYPES: [&str; 12] =
+    ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "MySQL", "SQLite"];
 
 /// A protocol as menus name it: Oracle marked beta while its driver is one
 /// (docs/ONY_DB_PLAN.md); the others as they are written.
 pub(crate) fn protocol_label(protocol: &str) -> String {
     match protocol {
         "Oracle" => t("Ony.Protocol.OracleBeta").to_owned(),
+        "MySQL" => t("Ony.Protocol.MySql").to_owned(),
         other => other.to_owned(),
     }
 }
