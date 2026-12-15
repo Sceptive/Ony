@@ -74,7 +74,7 @@ encrypted and signed is in [docs/ONY_FORMAT.md](docs/ONY_FORMAT.md), and what is
 [docs/ONY_SEC_PLAN.md](docs/ONY_SEC_PLAN.md).
 
 <p align="center">
-  <img src="docs/media/encryption.png" alt="Change encryption: AES-256-GCM or ChaCha20-Poly1305, Argon2id or PBKDF2-SHA1" width="49%">
+  <img src="docs/media/encryption.png" alt="Change encryption: AES-256-GCM or ChaCha20-Poly1305, Argon2id or PBKDF2-SHA1, passwords only or the whole file" width="49%">
   <img src="docs/media/tampered.png" alt="A file changed outside Ony opens read-only" width="49%">
 </p>
 
@@ -86,7 +86,8 @@ encrypted and signed is in [docs/ONY_FORMAT.md](docs/ONY_FORMAT.md), and what is
   graphics cards. PBKDF2-SHA1 remains available for files that need it.
 - **AES-256-GCM or ChaCha20-Poly1305.** Every stored password is sealed with an authenticated
   cipher. *File › Change encryption…* moves a file between ciphers and key derivations, sealing
-  every value again.
+  every value again, and can encrypt the whole file: names, hosts, user names and folders too,
+  not only the passwords.
 - **Tamper detection.** Every save is signed with an HMAC-SHA256 under the file key. If
   someone without the master password edits the file, for example to point a connection at
   another machine, Ony opens it read-only, says so, and waits for you to check and accept it.

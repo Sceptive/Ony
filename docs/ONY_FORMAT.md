@@ -201,9 +201,19 @@ A byte-order mark at the very start of the file is skipped. Ony never writes one
 Two independent layers, both unchanged from `confCons.xml`.
 
 **Stored passwords.** `Password`, `RDGatewayPassword`, `VNCProxyPassword` and
-`RDGatewayAccessToken` hold base64 of `[salt 16][nonce 16][ciphertext][tag 16]`, AES-GCM with a
-PBKDF2-HMAC-SHA1 key. They are ordinary attribute values, so they cross between the formats
-untouched and nothing about them is specific to YAML.
+`RDGatewayAccessToken` hold base64 of `[salt 16][nonce][ciphertext][tag 16]`, each value with a
+salt of its own. The cipher and the key depend on the header:
+
+- **Cipher:** AES-256-GCM with a 16-byte nonce (`encryptionEngine: AES`, `blockCipherMode:
+  GCM`, as mRemoteNG), or ChaCha20-Poly1305 with a 12-byte nonce (`ChaCha20`, `Poly1305`; see
+  below).
+- **Key:** with `kdf: pbkdf2-sha1` (or no `kdf`), PBKDF2-HMAC-SHA1(master password, the value's
+  salt, `kdfIterations`), as mRemoteNG; with `kdf: argon2id`, derived from the file key (see
+  Argon2id below), which is what new files use.
+
+They are ordinary attribute values, so in a file mRemoteNG can read (AES-GCM, PBKDF2-SHA1) they
+cross between the formats untouched, and nothing about them is specific to YAML. User names,
+host names and everything else are plain text unless the whole file is encrypted (below).
 
 **ChaCha20-Poly1305.** A `.ony` whose header says `encryptionEngine: ChaCha20` and
 `blockCipherMode: Poly1305` seals the same values, the root `protected` and the `sealed` nodes
@@ -215,7 +225,8 @@ mRemoteNG does not read this scheme. Ony moves a file between the two with *Chan
 encryption…*, which seals every value again under the same master password.
 
 **Whole-file encryption.** When `fullFileEncryption` is `true`, the `nodes` sequence is not
-written. Instead `sealed` holds one single-line base64 scalar: the same encryption applied to the
+written. Ony sets it with *Change encryption…* (*The whole file*), and keeps it on a file
+mRemoteNG saved with "Encrypt complete connection file". Instead `sealed` holds one single-line base64 scalar: the same encryption applied to the
 serialised `nodes` text. Reading it decrypts and parses that text.
 
 The plaintext inside a `.ony` `sealed` value is **YAML**, so it is not interchangeable with the
