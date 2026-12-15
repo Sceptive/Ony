@@ -23,7 +23,8 @@ fn main() {
     }
     let probe = std::env::var_os("CARGO_FEATURE_TEST_SERVER").is_some();
 
-    let mut libs = vec!["freerdp3", "freerdp-client3", "winpr3", "openssl"];
+    // libjpeg and zlib are the VNC engine's: Tight's JPEG rectangles and the zlib encodings.
+    let mut libs = vec!["freerdp3", "freerdp-client3", "winpr3", "openssl", "libjpeg", "zlib"];
     if probe {
         libs.push("freerdp-server3");
     }
@@ -33,6 +34,7 @@ fn main() {
     build
         .includes(&includes)
         .include("c/rdp")
+        .include("c/common")
         // The sources are mRemoteNXT's, kept as they are; their warnings are theirs.
         .warnings(false);
     if windows {
@@ -55,15 +57,72 @@ fn main() {
     build.file(if apple { "c/rdp/RDPSound.c" } else { "c/rdp/RDPSoundNone.c" });
     build.compile("ony_engines");
 
-    if !windows {
-        // zlib: the diagnostic log's rotated files are gzipped. On Windows it is among what
-        // the .pc files name (vcpkg's zlib).
-        println!("cargo:rustc-link-lib=z");
-    }
+    vnc(&includes, windows, probe);
     if apple {
         for framework in ["CoreFoundation", "AudioToolbox", "CoreAudio"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
+    }
+}
+
+/// The VNC engine: VNCCore.c over the client half of LibVNCServer 0.9.15 (c/libvncclient,
+/// mRemoteNXT's copy, configured by its hand-written include/rfb/rfbconfig.h), with the fake
+/// server for the tests. Its own library, so upstream's code builds with its own include
+/// paths and defines.
+fn vnc(includes: &[PathBuf], windows: bool, probe: bool) {
+    let mut build = cc::Build::new();
+    build
+        .includes(includes)
+        .include("c/libvncclient/include")
+        .include("c/libvncclient/src/common")
+        .include("c/vnc")
+        .include("c/common")
+        .warnings(false);
+    if windows {
+        // Upstream's own test for Windows, made before rfbconfig.h is read; and Winsock 2
+        // without the old winsock.h that windows.h would otherwise bring in first.
+        build
+            .flag("/std:c11")
+            .flag("/experimental:c11atomics")
+            .define("WIN32", None)
+            .define("WIN32_LEAN_AND_MEAN", None)
+            .define("_WIN32_WINNT", "0x0A00")
+            .define("_CRT_NONSTDC_NO_DEPRECATE", None)
+            .define("_CRT_SECURE_NO_WARNINGS", None)
+            .define("_WINSOCK_DEPRECATED_NO_WARNINGS", None);
+    } else {
+        build.flag("-std=gnu11").flag("-fno-strict-aliasing");
+    }
+    // The files compiled alone; rre.c, corre.c, hextile.c, ultra.c, zlib.c, tight.c, trle.c,
+    // zrle.c, zywrletemplate.c and vncauth.c are pulled into rfbclient.c and vncviewer.c with
+    // #include, as upstream's CMake list has it.
+    for file in [
+        "libvncclient/cursor.c",
+        "libvncclient/listen.c",
+        "libvncclient/rfbclient.c",
+        "libvncclient/sockets.c",
+        "libvncclient/tls_openssl.c",
+        "libvncclient/vncviewer.c",
+        "common/crypto_openssl.c",
+        "common/minilzo.c",
+        "common/sockets.c",
+        "common/turbojpeg.c",
+    ] {
+        build.file(format!("c/libvncclient/src/{file}"));
+    }
+    build.file("c/vnc/VNCCore.c");
+    if probe {
+        build.file("c/test/FakeVNCServer.c").include("c/test");
+    }
+    build.compile("ony_vnc");
+
+    if !windows {
+        // zlib: the zlib encodings, and the RDP diagnostic log's rotated files, which are
+        // gzipped. pkg-config named it, and libjpeg, already; listed again here so that the
+        // link order puts them after this library. On Windows they are among what the .pc
+        // files name (vcpkg's libraries), linked by name in the final link.
+        println!("cargo:rustc-link-lib=jpeg");
+        println!("cargo:rustc-link-lib=z");
     }
 }
 

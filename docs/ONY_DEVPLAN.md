@@ -497,6 +497,39 @@ The first plan:
 
 ### Phase 4: VNC, about 5 to 6 weeks
 
+**Status: the engine is done (macOS, Linux, Windows); the tab is next.**
+
+- `ony-engines-sys` builds mRemoteNXT's `VNCCore.c` and its copy of LibVNCServer 0.9.15's
+  client half (`c/libvncclient`) with `cc`, against OpenSSL, libjpeg(-turbo) and zlib:
+  Homebrew's and the distribution's through pkg-config, vcpkg's static libraries on Windows
+  (`vcpkg.json`). `rfbconfig.h`, written by hand in mRemoteNXT for macOS, has a branch per
+  system; on Windows the build defines `WIN32`, which upstream tests before it reads it.
+- The Windows port of `VNCCore.c` and `FakeVNCServer.c` is in `#ifdef`s marked "Ony:": the
+  wake-up pipe is a pair of loopback sockets (Winsock's `select` and `poll` take nothing
+  else), the socket options and errors are Winsock's, and the pthread calls come from
+  `c/common/OnyWin32.h`, now shared with the RDP engine, which also starts Winsock.
+- Found by the tests and fixed in LibVNCClient: its DES calls loaded OpenSSL's legacy and
+  default providers and unloaded them after each use, which deactivated the default
+  provider for the rest of the process. Random numbers and Diffie-Hellman then failed:
+  MS-Logon II's secret came out as 0, Apple's logon could not make its keys. The app hid it
+  only because the RDP engine holds both providers. They are now loaded once and kept.
+- `ony-vnc`: the safe session (events, the latest-frame slot, pointer, keysyms, clipboard).
+  VNCCore may be freed only after its `onDisconnected`, which comes on its own thread, so
+  the engine is freed by the second of the two ends: the session dropped, or the
+  connection ended. `ony_vnc::anchors` writes the system's trusted certificates as the PEM
+  file VeNCrypt X509 servers are checked against.
+- `ony_core::vnc`: the connection's settings (`VNC.swift`): logon, encoding and its list
+  for LibVNCClient, scaling, 8-bit colour, view only, and whether a proxy is set (such a
+  connection is refused, as in mRemoteNXT).
+- Tests: `crates/ony-vnc/tests/engine.rs`, mRemoteNXT's 27 engine tests ported against
+  `FakeVNCServer.c` (the servers' halves of the logons redone in Rust with RustCrypto), plus
+  the provider regression, a session dropped mid-connection, and text with a NUL; the
+  settings tests in `ony_core::vnc`.
+- Left: the tab (frame view, keysym mapping, clipboard, scaling, view only, Ctrl+Alt+Del),
+  the editor's VNC page and the clipboard setting; the OculiX suite.
+
+The first plan:
+
 - `VNCCore.c` and libvncclient, including the Windows threading port, wrapped as `ony-vnc`.
 - Reuses `FrameView`. Keysym mapping. Auth: None, VNC, VeNCrypt/TLS with the system CA store, ARD, MS-Logon II. Clipboard.
 - **Tests:**

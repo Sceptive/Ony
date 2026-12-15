@@ -1,0 +1,27 @@
+[package]
+name = "ony-vnc"
+description = "Ony's VNC sessions: a safe interface over the VNC engine (VNCCore.c over LibVNCClient)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# The system's trusted certificates, written out for VeNCrypt (see anchors).
+rustls-native-certs = "0.8"
+base64 = "0.22"
+
+# The engine is built where its C is (macOS, Linux and Windows; see ony-engines-sys).
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+ony-engines-sys = { workspace = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dev-dependencies]
+ony-engines-sys = { workspace = true, features = ["test-server"] }
+# The servers' halves of the logons in tests/engine.rs, worked out here and not with the
+# OpenSSL calls the client makes, so a mistake on both sides cannot cancel out: DES for the
+# VNC password and MS-Logon II, Diffie-Hellman with MD5 and AES-128 for Apple's logon.
+des = "0.8"
+aes = "0.8"
+cbc = "0.1"
+md-5 = "0.10"
+num-bigint = "0.4"

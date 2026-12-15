@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! The C interface of `c/rdp/RDPCore.h`, by hand: the header is small and plain C, and
-//! writing it out keeps libclang out of the build. Every type and order here follows the
-//! header; change both together.
+//! The C interface of `c/rdp/RDPCore.h` (and, in [`vnc`], of `c/vnc/VNCCore.h`), by hand:
+//! the headers are small and plain C, and writing them out keeps libclang out of the build.
+//! Every type and order here follows the header; change both together.
 //!
-//! On macOS, Linux and Windows. The safe interface is `ony-rdp`.
+//! On macOS, Linux and Windows. The safe interfaces are `ony-rdp` and `ony-vnc`.
 
 #![allow(non_camel_case_types)]
 #![cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -254,5 +254,164 @@ pub mod test_server {
     #[repr(C)]
     pub struct RDPProbeClipboard {
         _private: [u8; 0],
+    }
+}
+
+/// The C interface of `c/vnc/VNCCore.h`, by hand as above: the VNC engine over LibVNCClient.
+/// Every type and order here follows the header; change both together. The safe interface
+/// is `ony-vnc`.
+pub mod vnc {
+    use std::ffi::{c_char, c_int, c_void};
+
+    /// `VNCCore *`, opaque.
+    #[repr(C)]
+    pub struct VNCCore {
+        _private: [u8; 0],
+    }
+
+    pub type Ctx = *mut c_void;
+
+    /// `VNCCoreCallbacks`: every member optional (NULL).
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct VNCCoreCallbacks {
+        pub on_connected: Option<unsafe extern "C" fn(Ctx, c_int, c_int, *const c_char, bool)>,
+        pub on_image: Option<unsafe extern "C" fn(Ctx, *const u8, c_int, c_int, c_int)>,
+        pub on_cursor_shape: Option<unsafe extern "C" fn(Ctx, *const u8, c_int, c_int, c_int, c_int)>,
+        pub on_clipboard_text: Option<unsafe extern "C" fn(Ctx, *const c_char)>,
+        pub on_disconnected: Option<unsafe extern "C" fn(Ctx, *const c_char, *const c_char)>,
+    }
+
+    /// None, the VNC password, Apple's logon (with a user name), TLS, VeNCrypt.
+    pub const VNCCORE_AUTH_VNC: c_int = 0;
+    /// UltraVNC's MS-Logon II (a Windows account).
+    pub const VNCCORE_AUTH_WINDOWS: c_int = 1;
+
+    #[repr(C)]
+    pub struct VNCCoreConfig {
+        pub host: *const c_char,
+        pub port: c_int,
+        pub username: *const c_char,
+        pub password: *const c_char,
+        pub encodings: *const c_char,
+        pub eight_bit_color: bool,
+        pub auth: c_int,
+        pub trust_anchors_file: *const c_char,
+    }
+
+    extern "C" {
+        pub fn vnccore_set_diagnostic_logging(enabled: bool, dir: *const c_char);
+        pub fn vnccore_create(cfg: *const VNCCoreConfig, cb: VNCCoreCallbacks, ctx: Ctx) -> *mut VNCCore;
+        pub fn vnccore_start(core: *mut VNCCore);
+        pub fn vnccore_stop(core: *mut VNCCore);
+        pub fn vnccore_free(core: *mut VNCCore);
+        pub fn vnccore_pointer(core: *mut VNCCore, x: c_int, y: c_int, button_mask: c_int);
+        pub fn vnccore_key(core: *mut VNCCore, keysym: u32, down: bool);
+        pub fn vnccore_clipboard(core: *mut VNCCore, utf8: *const c_char);
+    }
+
+    /// `c/test/FakeVNCServer.h`: a VNC server for the engine's tests, which plays a scenario
+    /// step by step on its own thread.
+    #[cfg(feature = "test-server")]
+    pub mod fake {
+        use std::ffi::{c_char, c_int, c_long, c_void};
+
+        #[repr(C)]
+        pub struct FakeVNC {
+            _private: [u8; 0],
+        }
+
+        pub type FakeVNCScenario = unsafe extern "C" fn(server: *mut FakeVNC, ctx: *mut c_void);
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct FakeVNCPixelFormat {
+            pub bits_per_pixel: u8,
+            pub depth: u8,
+            pub big_endian: u8,
+            pub true_colour: u8,
+            pub red_max: u16,
+            pub green_max: u16,
+            pub blue_max: u16,
+            pub red_shift: u8,
+            pub green_shift: u8,
+            pub blue_shift: u8,
+        }
+
+        pub const FAKEVNC_SET_PIXEL_FORMAT: c_int = 0;
+        pub const FAKEVNC_SET_ENCODINGS: c_int = 2;
+        pub const FAKEVNC_UPDATE_REQUEST: c_int = 3;
+        pub const FAKEVNC_KEY: c_int = 4;
+        pub const FAKEVNC_POINTER: c_int = 5;
+        pub const FAKEVNC_CUT_TEXT: c_int = 6;
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct FakeVNCMessage {
+            pub kind: c_int,
+            pub format: FakeVNCPixelFormat,
+            pub encodings: [i32; 64],
+            pub encoding_count: c_int,
+            pub incremental: bool,
+            pub x: u16,
+            pub y: u16,
+            pub w: u16,
+            pub h: u16,
+            pub down: bool,
+            pub key: u32,
+            pub mask: u8,
+            pub px: u16,
+            pub py: u16,
+            pub text: [c_char; 1024],
+            pub text_length: u32,
+        }
+
+        impl Default for FakeVNCMessage {
+            fn default() -> Self {
+                // SAFETY: plain integers, bools and arrays of them; all zero is a valid value.
+                unsafe { std::mem::zeroed() }
+            }
+        }
+
+        extern "C" {
+            pub fn fakevnc_start(scenario: FakeVNCScenario, ctx: *mut c_void) -> *mut FakeVNC;
+            pub fn fakevnc_port(server: *const FakeVNC) -> c_int;
+            pub fn fakevnc_wait(server: *mut FakeVNC, seconds: f64) -> bool;
+            pub fn fakevnc_free(server: *mut FakeVNC);
+
+            pub fn fakevnc_send(s: *mut FakeVNC, bytes: *const c_void, n: usize) -> bool;
+            pub fn fakevnc_recv(s: *mut FakeVNC, bytes: *mut c_void, n: usize) -> bool;
+            pub fn fakevnc_wait_for_close(s: *mut FakeVNC, seconds: f64) -> c_long;
+            pub fn fakevnc_close_client(s: *mut FakeVNC);
+
+            pub fn fakevnc_version(s: *mut FakeVNC, server_version: *const c_char, client_version: *mut c_char)
+                -> bool;
+            pub fn fakevnc_offer(s: *mut FakeVNC, types: *const u8, count: c_int, chosen: *mut u8) -> bool;
+            pub fn fakevnc_refuse(s: *mut FakeVNC, reason: *const c_char) -> bool;
+            pub fn fakevnc_security_result(s: *mut FakeVNC, ok: bool, reason: *const c_char) -> bool;
+            pub fn fakevnc_init(
+                s: *mut FakeVNC,
+                width: c_int,
+                height: c_int,
+                name: *const c_char,
+                shared: *mut u8,
+            ) -> bool;
+
+            pub fn fakevnc_next(s: *mut FakeVNC, m: *mut FakeVNCMessage) -> bool;
+            pub fn fakevnc_next_of_type(s: *mut FakeVNC, kind: c_int, m: *mut FakeVNCMessage) -> bool;
+            pub fn fakevnc_client_format(s: *const FakeVNC) -> FakeVNCPixelFormat;
+
+            pub fn fakevnc_send_raw(s: *mut FakeVNC, x: c_int, y: c_int, w: c_int, h: c_int, rgb: *const u32) -> bool;
+            pub fn fakevnc_send_cursor(
+                s: *mut FakeVNC,
+                hot_x: c_int,
+                hot_y: c_int,
+                w: c_int,
+                h: c_int,
+                rgb: *const u32,
+                mask: *const u8,
+            ) -> bool;
+            pub fn fakevnc_send_cut_text(s: *mut FakeVNC, bytes: *const c_char, n: usize) -> bool;
+        }
     }
 }

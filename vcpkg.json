@@ -1,7 +1,7 @@
 {
   "$comment": [
     "SPDX-License-Identifier: GPL-2.0-or-later",
-    "Windows only: the C libraries the RDP engine (crates/ony-engines-sys) links, built by vcpkg",
+    "Windows only: the C libraries the RDP and VNC engines (crates/ony-engines-sys) link, built by vcpkg",
     "for the x64-windows-static-md-release triplet and linked into ony.exe. scripts/build.sh installs",
     "them into vcpkg_installed/. The baseline pins the catalogue, the override pins FreeRDP to",
     "the series macOS and Linux are built and tested against (build/deps.env). The server",
@@ -13,6 +13,7 @@
       "name": "freerdp",
       "features": ["server"]
     },
+    "libjpeg-turbo",
     "openssl",
     "zlib"
   ],
