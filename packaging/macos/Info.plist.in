@@ -33,7 +33,7 @@
             <string>Editor</string>
             <key>LSItemContentTypes</key>
             <array>
-                <string>app.ony.connections</string>
+                <string>com.sceptive.ony.connections</string>
             </array>
             <!-- Owner: this is Ony's own format, so Ony opens it by default. -->
             <key>LSHandlerRank</key>
@@ -59,7 +59,7 @@
     <array>
         <dict>
             <key>UTTypeIdentifier</key>
-            <string>app.ony.connections</string>
+            <string>com.sceptive.ony.connections</string>
             <key>UTTypeDescription</key>
             <string>Ony connection file</string>
             <key>UTTypeConformsTo</key>
