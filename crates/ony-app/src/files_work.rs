@@ -32,6 +32,8 @@ pub(super) struct Spec {
     /// The folder the items were chosen in.
     pub folder: PlacePath,
     pub items: Vec<Item>,
+    /// They are what is marked there, which the work being done ends.
+    pub marked: bool,
 }
 
 impl Spec {
@@ -164,7 +166,7 @@ impl FilesView {
             let Some(into) = into else { return v.say(side, t("Ony.Files.WholePath").to_owned(), cx) };
             let items = paths.iter().map(|p| Item { path: p.clone(), into: into.clone() }).collect();
             let (from_name, to_name) = (from_name.clone(), to_name.clone());
-            v.begin(Spec { work, from, to, from_name, to_name, folder: folder.clone(), items }, cx);
+            v.begin(Spec { work, from, to, from_name, to_name, folder: folder.clone(), items, marked: true }, cx);
         });
     }
 
@@ -352,7 +354,7 @@ impl FilesView {
         for side in [0, 1] {
             let p = &mut self.panes[side];
             let whole = summary.failed.is_empty() && !summary.cancelled;
-            if whole && p.shows == spec.from && p.folder.as_ref() == Some(&spec.folder) {
+            if whole && spec.marked && p.shows == spec.from && p.folder.as_ref() == Some(&spec.folder) {
                 p.list.unmark_all();
             }
             if (p.shows == spec.from || p.shows == spec.to) && p.at_work().is_some() && p.settled() {

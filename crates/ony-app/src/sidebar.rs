@@ -33,7 +33,7 @@ pub struct DraggedNodes {
 }
 
 /// What follows the pointer while rows are dragged.
-struct DragPreview(SharedString);
+pub(crate) struct DragPreview(pub SharedString);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

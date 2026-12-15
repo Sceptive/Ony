@@ -581,3 +581,110 @@ async fn folders_are_remembered_and_a_lock_keeps_the_connections_apart(cx: &mut 
     assert_eq!((there.as_deref(), here), (Some("/assets"), Some(right.to_string_lossy().into_owned())));
     s.close(cx);
 }
+
+impl Shown {
+    fn drag(&self, cx: &mut TestAppContext, from: (&'static str, usize), to: (&'static str, usize)) {
+        cx.update_window(self.window, |_, w, cx| w.drag_to(from, to, cx)).unwrap();
+        cx.run_until_parked();
+    }
+
+    /// Files of another program, dropped on an element.
+    fn drop_on(&self, cx: &mut TestAppContext, paths: &[PathBuf], to: (&'static str, usize)) {
+        use gpui_kit::{ExternalPaths, FileDropEvent, InputEvent};
+        let at = cx.update_window(self.window, |_, w, cx| {
+            w.render_frame(cx);
+            let position = w.find(to).bounds().center();
+            let paths = ExternalPaths(paths.iter().cloned().collect());
+            w.dispatch_event(FileDropEvent::Entered { position, paths }.to_platform_input(), cx);
+            position
+        });
+        let position = at.unwrap();
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, w, cx| {
+            w.render_frame(cx);
+            w.dispatch_event(FileDropEvent::Submit { position }.to_platform_input(), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+async fn rows_are_dragged_to_the_other_pane_and_into_folders(cx: &mut TestAppContext) {
+    let (left, right) = (tree("drag-left"), tree("drag-right"));
+    std::fs::remove_file(right.join("notes.txt")).unwrap();
+    let s = Shown::new(cx, "files-drag.ony", &left, Faults::default(), &right).await;
+    s.serve(cx, &left, Faults::default());
+
+    // On the server: assets, logs, index.html, notes.txt, robots.txt; here `..` comes first.
+    // A drag takes the row it began on, not what is marked elsewhere, and the mark stays.
+    s.press(cx, "home space");
+    s.drag(cx, ("files-left", 3), ("files-rows", 1));
+    s.idle(cx);
+    assert_eq!(text(right.join("notes.txt")), "n");
+    assert!(left.join("notes.txt").exists(), "a drag copies");
+    s.names(cx, 0, &["assets", "logs", "index.html", "notes.txt", "robots.txt"]);
+    assert_eq!(s.read(cx, |v| v.chosen(0)), ["assets"]);
+
+    // From a marked row, all the marked ones, and into the folder under the pointer.
+    s.press(cx, "home space +");
+    s.answer(cx, "*.*");
+    assert_eq!(s.read(cx, |v| v.chosen(0)), ["index.html", "notes.txt", "robots.txt"]);
+    s.names(cx, 1, &["assets", "logs", "index.html", "notes.txt", "robots.txt"]);
+    s.drag(cx, ("files-left", 2), ("files-right", 2));
+    s.idle(cx);
+    assert_eq!(text(right.join("logs/robots.txt")), "robots");
+    assert_eq!(text(right.join("logs/index.html")), "<html>");
+    assert!(!right.join("logs/assets").exists());
+
+    // Within a pane: onto a folder copies into it, beside the rows does nothing, and neither
+    // does a folder onto itself.
+    s.names(cx, 1, &["assets", "logs", "index.html", "notes.txt", "robots.txt"]);
+    s.drag(cx, ("files-right", 4), ("files-right", 1));
+    s.idle(cx);
+    assert_eq!(text(right.join("assets/notes.txt")), "n");
+    s.names(cx, 1, &["assets", "logs", "index.html", "notes.txt", "robots.txt"]);
+    s.drag(cx, ("files-right", 4), ("files-rows", 1));
+    assert!(!s.read(cx, |v| v.busy()));
+    s.drag(cx, ("files-right", 1), ("files-right", 1));
+    assert!(!s.read(cx, |v| v.busy()));
+    assert_eq!(s.read(cx, |v| v.report()), None);
+    s.close(cx);
+}
+
+#[gpui_kit::test]
+async fn files_of_another_program_are_dropped_into_a_pane(cx: &mut TestAppContext) {
+    let (left, right) = (tree("drop-left"), tree("drop-right"));
+    let s = Shown::new(cx, "files-drop.ony", &left, Faults::default(), &right).await;
+    s.serve(cx, &left, Faults::default());
+    let other = tree("drop-other");
+    std::fs::write(other.join("notes.txt"), "theirs").unwrap();
+    std::fs::create_dir(other.join("photos")).unwrap();
+    std::fs::write(other.join("photos/one.jpg"), "1").unwrap();
+
+    // Uploaded, a folder with what is in it; what is there already is asked about.
+    s.press(cx, "ctrl-right");
+    s.drop_on(cx, &[other.join("photos"), other.join("notes.txt")], ("files-rows", 0));
+    assert_eq!(s.read(cx, |v| v.active_side()), 0);
+    s.asked(cx, "notes.txt");
+    s.press(cx, "alt-1");
+    s.idle(cx);
+    assert_eq!(text(left.join("photos/one.jpg")), "1");
+    assert_eq!(text(left.join("notes.txt")), "theirs");
+    s.names(cx, 0, &["assets", "logs", "photos", "index.html", "notes.txt", "robots.txt"]);
+
+    // Onto `..` of this computer's pane: the folder above.
+    let lone = other.join("photos/one.jpg");
+    let above = right.parent().unwrap().join("one.jpg");
+    let _ = std::fs::remove_file(&above);
+    s.drop_on(cx, &[lone], ("files-right", 0));
+    s.idle(cx);
+    assert_eq!(text(above), "1");
+
+    // A pane whose server is gone takes nothing.
+    s.update(cx, |v, _, _| v.hang_up(0));
+    wait_until(cx, s.window, 10, |cx| s.view.read(cx).down(0).is_some());
+    s.drop_on(cx, &[other.join("robots.txt")], ("files-rows", 0));
+    assert!(!s.read(cx, |v| v.busy()));
+    s.close(cx);
+}

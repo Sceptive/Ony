@@ -163,7 +163,11 @@ goes through this computer in this plan.
   is read anew when it is unlocked, so all tabs then find their connections again by id.
 - **Deleting** always asks, with the number of items. Deletion on this computer is permanent
   too, and the question says so.
-- **Dragging** copies: between the panes, and from the system's file manager into a pane.
+- **Dragging** (`files_drag.rs`) copies: between the panes, and from the system's file manager into
+  a pane. A drop on a folder's row, or on `..`, goes into that folder, also within one pane. A drag
+  from a marked row takes all that is marked, from another row only that one. There is no dialog
+  as with F5; what is in the way is asked about the same. Dragging out of Ony to other programs
+  is not included.
 - All text goes through `t("Ony.Files.…")`: English first, other languages fall back to it.
 
 ## Testing

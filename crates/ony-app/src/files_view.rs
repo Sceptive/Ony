@@ -40,8 +40,11 @@ use crate::strings::{t, tf};
 use crate::theme::ui;
 use crate::workspace::Source;
 
+#[path = "files_drag.rs"]
+mod drag;
 #[path = "files_work.rs"]
 mod work;
+use drag::Landing;
 use work::{Line as WorkLine, Report, Spec, Transfer};
 
 const KEY_CONTEXT: &str = "Files";
@@ -744,7 +747,16 @@ impl FilesView {
         let from = p.shows;
         let items = paths.into_iter().map(|p| Item { into: p.clone(), path: p }).collect();
         let name = p.name.clone();
-        let spec = Spec { work: Work::Delete, from, to: from, from_name: name.clone(), to_name: name, folder, items };
+        let spec = Spec {
+            work: Work::Delete,
+            from,
+            to: from,
+            from_name: name.clone(),
+            to_name: name,
+            folder,
+            items,
+            marked: true,
+        };
         let view = cx.entity().downgrade();
         let back = self.keyboard_back(cx);
         let kept = back.clone();
@@ -1340,8 +1352,9 @@ impl FilesView {
         )
         .track_scroll(&p.scroll)
         .size_full();
-        div()
+        let part = div()
             .id(("files-rows", side))
+            .test_support()
             .flex_1()
             .min_h_0()
             .when(!matches!(p.phase, Phase::Up), |d| d.opacity(0.5))
@@ -1360,7 +1373,8 @@ impl FilesView {
                     v.activate(v.side(id), cx);
                     v.show_menu(MenuAt::Pointer(e.position), window, cx);
                 }),
-            )
+            );
+        self.droppable(part, id, Landing::Pane, cx)
     }
 
     fn render_row(&self, side: usize, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1387,40 +1401,49 @@ impl FilesView {
             Kind::Link => Icon::new(Lucide::Link).text_color(theme.cyan),
             _ => Icon::new(Lucide::File).text_color(theme.muted_foreground),
         };
-        Some(
-            div()
-                .id((if side == 0 { "files-left" } else { "files-right" }, ix))
-                .test_support()
-                .flex()
-                .w_full()
-                .h(ui::ROW)
-                .items_center()
-                .gap(ui::SM)
-                .px(ui::SM)
-                .text_size(px(13.))
-                .border_1()
-                // The cursor of the pane without the keyboard is an outline.
-                .border_color(if cursor { theme.list_active_border } else { transparent_black() })
-                .when(cursor && side == self.active, |d| d.bg(theme.list_active))
-                .when(!cursor, |d| d.hover(|s| s.bg(theme.list_hover)))
-                .when(marked, |d| d.text_color(theme.warning).font_weight(FontWeight::SEMIBOLD))
-                .child(icon.size(ui::ICON).flex_none())
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(div().flex_none().w(SIZE).flex().justify_end().text_xs().child(size))
-                .child(div().flex_none().w(DATE).text_xs().whitespace_nowrap().child(date))
-                .on_click(cx.listener(move |v, e: &ClickEvent, window, cx| v.click_row(id, ix, e, window, cx)))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |v, _, _, cx| {
-                        // The menu is the list's, which gets the click after this.
-                        let side = v.side(id);
-                        v.panes[side].list.cursor = ix;
-                        v.cursor_moved(side);
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-        )
+        let (entry, landing) = match row {
+            Row::Up => (None, Some(Landing::Up)),
+            Row::Entry(e) => (Some(&e.name), (kind == Kind::Folder).then(|| Landing::Folder(e.name.clone()))),
+        };
+        let shown = div()
+            .id((if side == 0 { "files-left" } else { "files-right" }, ix))
+            .test_support()
+            .flex()
+            .w_full()
+            .h(ui::ROW)
+            .items_center()
+            .gap(ui::SM)
+            .px(ui::SM)
+            .text_size(px(13.))
+            .border_1()
+            // The cursor of the pane without the keyboard is an outline.
+            .border_color(if cursor { theme.list_active_border } else { transparent_black() })
+            .when(cursor && side == self.active, |d| d.bg(theme.list_active))
+            .when(!cursor, |d| d.hover(|s| s.bg(theme.list_hover)))
+            .when(marked, |d| d.text_color(theme.warning).font_weight(FontWeight::SEMIBOLD))
+            .child(icon.size(ui::ICON).flex_none())
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(div().flex_none().w(SIZE).flex().justify_end().text_xs().child(size))
+            .child(div().flex_none().w(DATE).text_xs().whitespace_nowrap().child(date))
+            .on_click(cx.listener(move |v, e: &ClickEvent, window, cx| v.click_row(id, ix, e, window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |v, _, _, cx| {
+                    // The menu is the list's, which gets the click after this.
+                    let side = v.side(id);
+                    v.panes[side].list.cursor = ix;
+                    v.cursor_moved(side);
+                    cx.notify();
+                }),
+            );
+        let shown = match entry {
+            Some(name) => self.draggable(shown, id, name, cx),
+            None => shown,
+        };
+        Some(match landing {
+            Some(at) => self.droppable(shown, id, at, cx).into_any_element(),
+            None => shown.into_any_element(),
+        })
     }
 
     fn render_footer(&self, side: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1501,6 +1524,7 @@ impl Render for FilesView {
         });
         div()
             .id("files-tab")
+            .on_drag_move(FilesView::wake_pointer)
             .test_support()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
