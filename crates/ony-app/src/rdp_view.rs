@@ -314,6 +314,8 @@ pub struct RdpView {
     tx: UnboundedSender<Msg>,
     /// The Mac clipboard's change count last announced to the remote; None: announce now.
     clipboard_seen: Option<i64>,
+    /// The window is locked: the remote is offered nothing from this Mac's clipboard.
+    clipboard_paused: bool,
     /// The remote's pointer as it sent it, and the shape made from it at `pointer_scale`
     /// points per remote pixel. None: the system's arrow.
     remote_pointer: Option<ony_rdp::Cursor>,
@@ -394,6 +396,7 @@ impl RdpView {
             store,
             tx,
             clipboard_seen: None,
+            clipboard_paused: false,
             remote_pointer: None,
             pointer: None,
             pointer_scale: 0.,
@@ -684,23 +687,54 @@ impl RdpView {
         self.reconnect(window, cx);
     }
 
+    /// Stops offering the Mac's clipboard to the remote while the window is locked, or starts
+    /// again. What the remote copies still arrives.
+    pub fn pause_clipboard(&mut self, paused: bool) {
+        if self.clipboard_paused == paused {
+            return;
+        }
+        self.clipboard_paused = paused;
+        if let (Some(s), State::Up, true) = (&self.session, &self.state, paused) {
+            // What was offered before the lock is taken back.
+            s.announce_clipboard(false, false);
+        }
+        self.clipboard_seen = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clipboard_paused(&self) -> bool {
+        self.clipboard_paused
+    }
+
     /// Tells the remote what the Mac's clipboard holds, when it changed since it was last
-    /// told. Kept for later while the channel is not up.
+    /// told. Kept for later while the channel is not up. A password (see
+    /// `ony_platform::clipboard::Kinds::concealed`) is not offered: the remote is told the
+    /// clipboard is empty, so a paste there cannot fetch it.
     fn offer_clipboard(&mut self) {
         let (Some(s), State::Up) = (&self.session, &self.state) else { return };
+        if self.clipboard_paused {
+            return;
+        }
         let Some(count) = ony_platform::clipboard::change_count() else { return };
         if self.clipboard_seen == Some(count) {
             return;
         }
         let kinds = ony_platform::clipboard::kinds();
-        if s.announce_clipboard(kinds.text, kinds.image) {
+        let shared = kinds.shareable();
+        if s.announce_clipboard(shared && kinds.text, shared && kinds.image) {
             self.clipboard_seen = Some(count);
         }
     }
 
-    /// The remote pastes: the Mac's clipboard in the format it asked for, or nothing.
+    /// The remote pastes: the Mac's clipboard in the format it asked for, or nothing. Nothing
+    /// while the window is locked or when the clipboard holds a password: what was offered
+    /// before may since have been replaced by one.
     fn give_clipboard(&self, format: u32) {
         let Some(s) = &self.session else { return };
+        if self.clipboard_paused || ony_platform::clipboard::concealed() {
+            s.provide_clipboard(None);
+            return;
+        }
         let data = match format {
             ony_rdp::CF_UNICODETEXT => {
                 ony_platform::clipboard::read_text().map(|t| ony_rdp::clipboard::text_to_remote(&t))

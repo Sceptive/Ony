@@ -1563,6 +1563,59 @@ mod rdp {
         assert_eq!((text(&logon.user), text(&logon.password)), ("tester".to_owned(), "s3cret".to_owned()));
     }
 
+    /// Locking the window stops offering this computer's clipboard to its RDP sessions, which
+    /// keep running behind the lock pane; unlocking starts it again.
+    #[gpui_kit::test]
+    async fn a_locked_window_offers_its_rdp_sessions_no_clipboard(cx: &mut TestAppContext) {
+        setup(cx);
+        // SAFETY: the test server's own constructor.
+        let server =
+            Server(unsafe { ts::rdptest_start(ts::RDPTestServerOptions { modern: true, ..Default::default() }) });
+        assert!(!server.0.is_null());
+        let port = unsafe { ts::rdptest_port(server.0) } as u16;
+        cx.update(|cx| crate::prefs::Prefs::update(cx, |p| p.set("rdpServerVerification", "acceptAll")));
+        let (path, id) = file_with_connection("rdp-lock.ony");
+        let (window, ws) = open(cx, &path);
+        cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+        let node = cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+        });
+        ws.update(cx, |w, cx| {
+            w.change(
+                |c| {
+                    let n = c.get_mut(node).unwrap();
+                    n.set_attr("Protocol", "RDP");
+                    n.set_attr("Hostname", "127.0.0.1");
+                    n.set_attr("Port", port.to_string());
+                    n.set_attr("Username", "tester");
+                    n.set_attr("OnyRdpKeepAwake", "false");
+                },
+                cx,
+            )
+        });
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+        let up = wait_real(cx, window, 20, |_| unsafe { ts::rdptest_wait_for_desktop(server.0, 0.0) });
+        assert!(up, "the session did not come up");
+        let view = cx.update(|cx| match &ws.read(cx).tabs[0].body {
+            Body::Rdp(v) => v.clone(),
+            _ => panic!("an RDP tab"),
+        });
+        assert!(!cx.update(|cx| view.read(cx).clipboard_paused()));
+
+        assert!(cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.lock_now(window, cx))).unwrap());
+        assert!(cx.update(|cx| view.read(cx).clipboard_paused()), "locked: nothing offered");
+
+        ony_platform::owner::set_test_answer(Some(true));
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.unlock_as_owner(window, cx))).unwrap();
+        cx.run_until_parked();
+        ony_platform::owner::set_test_answer(None);
+        assert!(cx.update(|cx| ws.read(cx).doc.is_some()), "unlocked");
+        assert!(!cx.update(|cx| view.read(cx).clipboard_paused()), "unlocked: offered again");
+        cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+        cx.run_until_parked();
+    }
+
     #[gpui_kit::test]
     async fn an_idle_session_has_its_pointer_moved_so_the_remote_does_not_lock(cx: &mut TestAppContext) {
         setup(cx);

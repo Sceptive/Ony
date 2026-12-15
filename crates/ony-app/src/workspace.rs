@@ -100,9 +100,11 @@ pub(crate) enum Kind {
     Connection {
         sftp: bool,
     },
-    /// An external tool's command line, already filled in.
+    /// An external tool's command line, its macros already references to the variables
+    /// `values` fills in (see `tools::substitute`).
     Tool {
         line: String,
+        values: tools::Macros,
     },
     Shell,
 }
@@ -1347,9 +1349,12 @@ impl Workspace {
         let (source, kind) = (tab.source, tab.kind.clone());
         let fresh = match &kind {
             Kind::Connection { sftp } => self.start(source, *sftp, id, window, cx).map(|(_, _, b, s)| (b, s)),
-            Kind::Tool { line } => {
+            Kind::Tool { line, values } => {
                 let password = self.password_of(source);
-                Some((Body::Terminal(cx.new(|cx| TerminalView::new(tools::command(line, &password), cx))), None))
+                Some((
+                    Body::Terminal(cx.new(|cx| TerminalView::new(tools::command(line, values, &password), cx))),
+                    None,
+                ))
             }
             Kind::Shell => Some((Body::Terminal(cx.new(|cx| TerminalView::new(shell_command(), cx))), None)),
         };
@@ -1442,14 +1447,24 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(doc) = &self.doc else { return };
-        let line = tools::substitute(&tool.command_line, &tools::Macros::of(doc, node));
+        let line = tools::substitute(&tool.command_line);
+        let values = tools::Macros::of(doc, node);
         let password = self.password_of(Source::File(node));
         let name =
             title.unwrap_or_else(|| format!("{}: {}", tool.name, doc.cons().get(node).map(|n| n.name()).unwrap_or("")));
         let panel = panel_of(doc.cons(), node);
-        let view = cx.new(|cx| TerminalView::new(tools::command(&line, &password), cx));
+        let view = cx.new(|cx| TerminalView::new(tools::command(&line, &values, &password), cx));
         let id = self.next_tab;
-        self.push_tab(name, panel, Source::File(node), Kind::Tool { line }, Body::Terminal(view), None, window, cx);
+        self.push_tab(
+            name,
+            panel,
+            Source::File(node),
+            Kind::Tool { line, values },
+            Body::Terminal(view),
+            None,
+            window,
+            cx,
+        );
         self.watch_tab(id, window, cx);
     }
 

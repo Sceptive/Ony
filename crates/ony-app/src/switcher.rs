@@ -195,7 +195,7 @@ impl Workspace {
                         name: String::new(),
                         detail: match &tab.kind {
                             Kind::Shell => t("Ony.Switcher.LocalShell").to_owned(),
-                            Kind::Tool { line } => line.clone(),
+                            Kind::Tool { line, .. } => line.clone(),
                             Kind::Connection { .. } => String::new(),
                         },
                         keywords: String::new(),

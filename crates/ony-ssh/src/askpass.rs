@@ -37,12 +37,22 @@ pub enum Prompt {
     Passphrase { key: String },
     /// `Are you sure you want to continue connecting (yes/no/[fingerprint])?` and the like.
     Confirm { text: String },
-    /// Keyboard-interactive questions: one-time codes and other server prompts.
+    /// A question the server wrote (keyboard-interactive: a password through PAM, a one-time
+    /// code), which ssh labels `(user@host) ` with the machine that asked. Its wording is the
+    /// server's, so it is never read as ssh's own: a server could write "Enter passphrase for
+    /// key '~/.ssh/id_ed25519':" or "me@jump's password:" to be handed a secret meant for
+    /// something else. Only `host` says who asks.
+    Server { user: String, host: String, text: String },
+    /// Anything else: questions ssh itself asks that Ony does not answer (a security key's
+    /// PIN), and, from an ssh older than 8.4, keyboard-interactive questions without a label.
     Other { text: String },
 }
 
 pub fn classify(prompt: &str) -> Prompt {
     let text = prompt.trim().to_owned();
+    if let Some((user, host, rest)) = server_label(&text) {
+        return Prompt::Server { user, host, text: rest };
+    }
     let lower = text.to_lowercase();
     if lower.contains("passphrase") {
         let key = between(&text, "'", "'")
@@ -59,6 +69,41 @@ pub fn classify(prompt: &str) -> Prompt {
         return Prompt::Password { text };
     }
     Prompt::Other { text }
+}
+
+/// The `(user@host) ` OpenSSH 8.4 and later put before every keyboard-interactive prompt
+/// (sshconnect2.c, `input_userauth_info_req`), and the prompt after it. ssh's own prompts
+/// never start with a parenthesis.
+fn server_label(text: &str) -> Option<(String, String, String)> {
+    let inner = text.strip_prefix('(')?;
+    let (label, rest) = inner.split_once(") ")?;
+    let (user, host) = label.rsplit_once('@')?;
+    if host.is_empty() || label.contains(char::is_whitespace) {
+        return None;
+    }
+    Some((user.to_owned(), host.to_owned(), rest.trim().to_owned()))
+}
+
+/// Whether the ssh that `ssh -V` describes labels the server's prompts (OpenSSH 8.4 and
+/// later, Windows' port included): `OpenSSH_10.3p1, LibreSSL 3.3.6`,
+/// `OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2`. Unknown wording counts as no.
+pub fn labels_server_prompts(version: &str) -> bool {
+    let Some(at) = version.find("OpenSSH_") else { return false };
+    let rest = &version[at + "OpenSSH_".len()..];
+    let rest = rest.strip_prefix("for_Windows_").unwrap_or(rest);
+    let number: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let mut parts = number.split('.').map(|n| n.parse::<u32>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(major), Some(minor)) => (major, minor) >= (8, 4),
+        _ => false,
+    }
+}
+
+/// [`labels_server_prompts`] for the ssh at `ssh`, from what `ssh -V` prints (on stderr).
+pub fn ssh_labels_server_prompts(ssh: &Path) -> bool {
+    std::process::Command::new(ssh).arg("-V").stdin(std::process::Stdio::null()).output().is_ok_and(|o| {
+        labels_server_prompts(&format!("{}{}", String::from_utf8_lossy(&o.stderr), String::from_utf8_lossy(&o.stdout)))
+    })
 }
 
 fn between(s: &str, open: &str, close: &str) -> Option<String> {
@@ -82,12 +127,35 @@ impl PasswordQueue {
         PasswordQueue { pending: answers.into_iter().filter(|(_, p)| !p.is_empty()).collect(), answered: Vec::new() }
     }
 
-    /// The stored password for this prompt, or `None` when the person should be asked.
+    /// The stored password for this prompt of ssh's own (`user@host's password:`), or `None`
+    /// when the person should be asked.
     pub fn answer(&mut self, prompt: &str) -> Option<String> {
         // OpenSSH writes "user@host's password:", so the prompt names the machine. It is
         // compared whole: mRemoteNXT looked for the host anywhere in the prompt, so `db` also
         // matched a prompt for `db2`, and a one-letter host matched almost anything.
-        let named = prompt_host(prompt);
+        self.take(prompt_host(prompt), true)
+    }
+
+    /// As [`answer`](Self::answer), but a prompt that names no machine is not answered. With
+    /// an ssh that labels the server's questions, ssh's own password prompt always names one,
+    /// so a bare `Password:` can only be a server's.
+    pub fn answer_named(&mut self, prompt: &str) -> Option<String> {
+        match prompt_host(prompt) {
+            Some(host) => self.take(Some(host), false),
+            None => {
+                self.pending.clear();
+                None
+            }
+        }
+    }
+
+    /// The stored password for a password question from the server `host` (its label, see
+    /// [`Prompt::Server`]): only that machine's, never the only one owed.
+    pub fn answer_server(&mut self, host: &str) -> Option<String> {
+        self.take(Some(host), false)
+    }
+
+    fn take(&mut self, named: Option<&str>, bare_allowed: bool) -> Option<String> {
         let same = |h: &str| named.is_some_and(|n| n.eq_ignore_ascii_case(h));
         // A wrong password makes ssh ask the same machine again. Answering from the queue
         // would give one server's password to another, so the person answers instead.
@@ -99,7 +167,7 @@ impl PasswordQueue {
         // given yet: a direct connection, where it cannot be for another machine.
         let index = match self.pending.iter().position(|(h, _)| !h.is_empty() && same(h)) {
             Some(i) => i,
-            None if named.is_none() && self.answered.is_empty() && self.pending.len() == 1 => 0,
+            None if bare_allowed && named.is_none() && self.answered.is_empty() && self.pending.len() == 1 => 0,
             None => {
                 self.pending.clear();
                 return None;

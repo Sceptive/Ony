@@ -93,7 +93,7 @@ pub fn start(
     std::fs::create_dir_all(&paths.data)?;
     let launch = if sftp { command::sftp(&env, &p.target, &p.hops)? } else { command::ssh(&env, &p.target, &p.hops)? };
     command::write_files(&launch)?;
-    let (broker, extra) = askpass(doc, &p, paths, ask)?;
+    let (broker, extra) = askpass(doc, &p, &env, paths, ask)?;
     Ok(Started { command: to_command(launch, extra), broker: Some(broker), tunnel: None })
 }
 
@@ -135,7 +135,7 @@ pub fn tunnel(
     let local = tunnel::free_port()?;
     let launch = tunnel::forward(&env, &p.target, &p.hops, host, port, local)?;
     command::write_files(&launch)?;
-    let (broker, mut extra) = askpass(doc, &p, paths, ask)?;
+    let (broker, mut extra) = askpass(doc, &p, &env, paths, ask)?;
     extra.extend(launch.env.clone());
     let t = Tunnel::start(&launch, &extra, local)?;
     let name = cons.get(via).map(|n| n.name().to_owned()).unwrap_or_default();
@@ -146,6 +146,7 @@ pub fn tunnel(
 fn askpass(
     doc: &Document,
     p: &Plan,
+    env: &Environment,
     paths: &Paths,
     ask: impl Fn(Ask) + Send + Sync + 'static,
 ) -> Result<(Broker, Vec<(String, String)>), ConnectError> {
@@ -156,8 +157,9 @@ fn askpass(
     // A remembered key passphrase is offered once per key and tab: asked again, it was
     // wrong, and the person answers.
     let offered = Mutex::new(std::collections::HashSet::<String>::new());
+    let trust = Trust { labelled: ony_ssh::askpass::ssh_labels_server_prompts(&env.ssh), direct: p.hops.is_empty() };
     let handler: Handler = Arc::new(move |prompt: &str| {
-        let stored = stored_answer(prompt, &mut *queue.lock().ok()?, &mut *offered.lock().ok()?, |key| {
+        let stored = stored_answer(prompt, trust, &mut *queue.lock().ok()?, &mut *offered.lock().ok()?, |key| {
             ony_platform::secrets::key_passphrase(key).ok().flatten()
         });
         if stored.is_some() {
@@ -175,19 +177,42 @@ fn askpass(
     Ok((broker, extra))
 }
 
-/// What is answered without asking anyone: a password from the file, matched to the
-/// machine the prompt names, or a key passphrase from the secret store (`remembered`). A
-/// remembered passphrase is offered once per key: asked again, it was wrong, and the person
-/// answers. `None` means the person is asked.
+/// How far a prompt's wording can be trusted.
+#[derive(Clone, Copy, Debug)]
+struct Trust {
+    /// ssh labels the questions a server writes (OpenSSH 8.4 and later), so an unlabelled
+    /// prompt is ssh's own.
+    labelled: bool,
+    /// No jump hosts: every prompt is ssh's or the target's.
+    direct: bool,
+}
+
+/// What is answered without asking anyone: a password from the file, for the machine that
+/// asks, or a key passphrase from the secret store (`remembered`), only when ssh itself asks
+/// for it. A remembered passphrase is offered once per key: asked again, it was wrong, and the
+/// person answers. `None` means the person is asked.
+///
+/// A server writes its own keyboard-interactive questions, so their wording proves nothing: a
+/// server could ask for "Enter passphrase for key '~/.ssh/id_ed25519'" or "me@jump's
+/// password" to be given another machine's secret. ssh labels them with the machine that
+/// asks, and a server's question gets that machine's password and nothing else. An ssh too old
+/// to label them gets a passphrase from nobody, and a password only when there is one machine
+/// to give it to.
 fn stored_answer(
     prompt: &str,
+    trust: Trust,
     queue: &mut ony_ssh::PasswordQueue,
     offered: &mut std::collections::HashSet<String>,
     remembered: impl Fn(&std::path::Path) -> Option<String>,
 ) -> Option<String> {
     match classify(prompt) {
-        Prompt::Password { .. } => queue.answer(prompt),
-        Prompt::Passphrase { key } if !key.is_empty() && offered.insert(key.clone()) => {
+        Prompt::Server { host, text, .. } => {
+            let lower = text.to_lowercase();
+            (lower.contains("password") && lower.ends_with(':')).then(|| queue.answer_server(&host)).flatten()
+        }
+        Prompt::Password { .. } if trust.labelled => queue.answer_named(prompt),
+        Prompt::Password { .. } if trust.direct => queue.answer(prompt),
+        Prompt::Passphrase { key } if trust.labelled && !key.is_empty() && offered.insert(key.clone()) => {
             remembered(std::path::Path::new(&key))
         }
         _ => None,
@@ -205,30 +230,36 @@ fn to_command(l: Launch, extra: Vec<(String, String)>) -> ony_term::Command {
 
 #[cfg(test)]
 mod stored_answer_tests {
-    use super::stored_answer;
+    use super::{stored_answer, Trust};
     use ony_ssh::PasswordQueue;
     use std::collections::HashSet;
 
     const KEY_PROMPT: &str = "Enter passphrase for key '/home/me/.ssh/id_ed25519': ";
+    /// An ssh that labels the server's questions (8.4 and later), through jump hosts.
+    const NEW: Trust = Trust { labelled: true, direct: false };
 
     fn remembered(key: &std::path::Path) -> Option<String> {
         (key == std::path::Path::new("/home/me/.ssh/id_ed25519")).then(|| "remembered".to_owned())
+    }
+
+    fn answer(prompt: &str, trust: Trust, queue: &mut PasswordQueue, offered: &mut HashSet<String>) -> Option<String> {
+        stored_answer(prompt, trust, queue, offered, remembered)
     }
 
     #[test]
     fn a_remembered_passphrase_is_offered_once_then_the_person_is_asked() {
         let mut queue = PasswordQueue::new(Vec::new());
         let mut offered = HashSet::new();
-        assert_eq!(stored_answer(KEY_PROMPT, &mut queue, &mut offered, remembered).as_deref(), Some("remembered"));
+        assert_eq!(answer(KEY_PROMPT, NEW, &mut queue, &mut offered).as_deref(), Some("remembered"));
         // ssh asks again: the remembered one was wrong.
-        assert_eq!(stored_answer(KEY_PROMPT, &mut queue, &mut offered, remembered), None);
+        assert_eq!(answer(KEY_PROMPT, NEW, &mut queue, &mut offered), None);
     }
 
     #[test]
     fn a_key_with_nothing_remembered_goes_to_the_person() {
         let (mut queue, mut offered) = (PasswordQueue::new(Vec::new()), HashSet::new());
         let other = "Enter passphrase for key '/home/me/.ssh/other': ";
-        assert_eq!(stored_answer(other, &mut queue, &mut offered, remembered), None);
+        assert_eq!(answer(other, NEW, &mut queue, &mut offered), None);
     }
 
     #[test]
@@ -236,11 +267,66 @@ mod stored_answer_tests {
         let mut queue = PasswordQueue::new(vec![("db".into(), "db-secret".into())]);
         let mut offered = HashSet::new();
         let prompt = "me@db's password: ";
-        assert_eq!(stored_answer(prompt, &mut queue, &mut offered, remembered).as_deref(), Some("db-secret"));
+        assert_eq!(answer(prompt, NEW, &mut queue, &mut offered).as_deref(), Some("db-secret"));
         // Asked again: the file's password was wrong; the person answers.
-        assert_eq!(stored_answer(prompt, &mut queue, &mut offered, remembered), None);
+        assert_eq!(answer(prompt, NEW, &mut queue, &mut offered), None);
         // A question that is neither goes to the person.
         let confirm = "Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
-        assert_eq!(stored_answer(confirm, &mut queue, &mut offered, remembered), None);
+        assert_eq!(answer(confirm, NEW, &mut queue, &mut offered), None);
+    }
+
+    /// A server's keyboard-interactive question, labelled by ssh as OpenSSH 10.3 does it
+    /// (captured from a test sshd): worded as ssh's passphrase prompt, it still gets nothing.
+    #[test]
+    fn a_server_never_gets_a_key_passphrase() {
+        let (mut queue, mut offered) = (PasswordQueue::new(Vec::new()), HashSet::new());
+        let forged = "(me@evil) Enter passphrase for key '/home/me/.ssh/id_ed25519': ";
+        assert_eq!(answer(forged, NEW, &mut queue, &mut offered), None);
+        // And it did not use up the one offer ssh's own prompt gets.
+        assert_eq!(answer(KEY_PROMPT, NEW, &mut queue, &mut offered).as_deref(), Some("remembered"));
+    }
+
+    /// The target asking for the jump host's password, in ssh's wording: the label says who
+    /// really asks.
+    #[test]
+    fn a_server_gets_only_its_own_password() {
+        let owed =
+            || PasswordQueue::new(vec![("jump".into(), "jump-secret".into()), ("db".into(), "db-secret".into())]);
+        let mut offered = HashSet::new();
+        // The target, asking in the jump host's words, gets its own password and not the
+        // jump host's.
+        let mut queue = owed();
+        assert_eq!(answer("(me@db) me@jump's password:", NEW, &mut queue, &mut offered).as_deref(), Some("db-secret"));
+        // A jump host asking for the target's gets its own.
+        let mut queue = owed();
+        assert_eq!(
+            answer("(me@jump) me@db's password: ", NEW, &mut queue, &mut offered).as_deref(),
+            Some("jump-secret")
+        );
+        // A machine that is not in the chain gets nothing.
+        let mut queue = owed();
+        assert_eq!(answer("(me@elsewhere) Password: ", NEW, &mut queue, &mut offered), None);
+        // Each machine's own, through PAM: given.
+        let mut queue = owed();
+        assert_eq!(answer("(me@jump) Password: ", NEW, &mut queue, &mut offered).as_deref(), Some("jump-secret"));
+        assert_eq!(answer("(me@db) Password: ", NEW, &mut queue, &mut offered).as_deref(), Some("db-secret"));
+        // A one-time code is not a password.
+        let mut queue = owed();
+        assert_eq!(answer("(me@db) Verification code: ", NEW, &mut queue, &mut offered), None);
+    }
+
+    /// With labels, ssh's own password prompt always names the machine, so a bare one is a
+    /// server's and is not answered.
+    #[test]
+    fn a_bare_password_prompt_is_answered_only_without_labels_and_hops() {
+        let mut offered = HashSet::new();
+        let one = || PasswordQueue::new(vec![("db".into(), "db-secret".into())]);
+        assert_eq!(answer("Password:", NEW, &mut one(), &mut offered), None);
+        let old_direct = Trust { labelled: false, direct: true };
+        assert_eq!(answer("Password:", old_direct, &mut one(), &mut offered).as_deref(), Some("db-secret"));
+        // An old ssh through a jump host: no wording can be trusted, and nothing is given.
+        let old_hops = Trust { labelled: false, direct: false };
+        assert_eq!(answer("me@db's password: ", old_hops, &mut one(), &mut offered), None);
+        assert_eq!(answer(KEY_PROMPT, old_hops, &mut one(), &mut offered), None);
     }
 }

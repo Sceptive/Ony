@@ -109,6 +109,30 @@ it is set in **Settings › Security**.
   Keychain, Windows Credential Manager or Secret Service. On macOS this is off until you turn
   it on.
 
+**Against hostile servers and shared files.** A machine you connect to, or a connection file
+someone hands you, should not be able to take more than the one password meant for it:
+
+- **SSH answers only ssh's own questions.** A server can ask its own questions during logon,
+  in any words it likes, including "Enter passphrase for key '~/.ssh/id_ed25519'" or another
+  machine's password prompt. ssh labels those questions with the machine that asks, and Ony
+  answers a server's question with that machine's own password from the file and nothing
+  else: never a key's passphrase, and never the password of a jump host or of the machine
+  behind it. With an ssh older than OpenSSH 8.4, which does not label them, Ony keeps stored
+  passphrases to itself and answers with a stored password only when there is no jump host.
+- **External tools never run a connection's values.** A tool's `%Host%`, `%Name%` and other
+  macros reach its command line as environment variables (`ONY_HOST`, `ONY_NAME`, …), written
+  for the quoting around them. A host or name made to break out of the quotes, such as
+  `'; rm -rf ~ #` in `echo '%Name%'`, arrives as text and is never run, whether the template
+  quotes its macros or not.
+- **VNC keeps the account out of unverified encryption.** VeNCrypt's TLSPlain sends the user
+  name and password inside TLS that proves nothing about who answers, so anyone in between
+  could take them. Ony refuses it unless the connection goes through an SSH jump host, and
+  says why. A server with a certificate (X509) is checked against its own name, through a
+  tunnel too.
+- **Copied passwords stay on this Mac.** What is on the clipboard marked as a password, by Ony
+  or by a password manager such as 1Password, is not offered to RDP and VNC sessions. While a
+  window is locked, its RDP sessions are offered nothing from the clipboard at all.
+
 <p align="center">
   <img src="docs/media/hostkey.png" alt="Ony asks before trusting a machine's first SSH host key" width="49%">
   <img src="docs/media/security.png" alt="Settings, Security page" width="40%">
@@ -226,12 +250,13 @@ your file.
   - **Display.** The desktop follows the window size, or is fixed or scaled, at Retina
     resolution.
   - **Redirection.** Sound plays locally, the connection's folder can be shared as a drive, and
-    the clipboard carries text and pictures both ways.
+    the clipboard carries text and pictures both ways, except copied passwords.
   - **Network.** RD Gateway, and automatic reconnection.
   - **Certificates.** Ask, strict or accept, with fingerprints remembered.
   - **Keep remote awake.** Stops the session idling out while you are away.
 - **VNC** runs on LibVNCClient.
-  - **Sign-ins.** VNC password, Apple, UltraVNC MS-Logon II and VeNCrypt with TLS.
+  - **Sign-ins.** VNC password, Apple, UltraVNC MS-Logon II and VeNCrypt with TLS (TLSPlain
+    only through an SSH jump host).
   - **Display and input.** Scaling or 1:1, view only, clipboard text, and Ctrl-Alt-Del.
 
 ## Web interfaces: HTTP and HTTPS
@@ -265,7 +290,8 @@ to name it.
   of its own, set from palettes, hex or sliders, for many rows at once.
 - **The editor.** Changes reach open tabs at once; a tab whose session is affected offers to
   reconnect.
-- **External tools.** Command lines with `%Host%`, `%Username%`, `%Port%` and other macros.
+- **External tools.** Command lines with `%Host%`, `%Username%`, `%Port%` and other macros, whose
+  values reach the command as environment variables, never as shell text (see Security).
   The password goes through the environment, never on a command line.
 - **Restoring.** Windows and tabs come back where they were, and Ony saves automatically and
   keeps numbered backups.
