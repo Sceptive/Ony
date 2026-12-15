@@ -108,7 +108,9 @@ encrypted and signed is in [docs/ONY_FORMAT.md](docs/ONY_FORMAT.md), and what is
   the old key and connect again.
 - **Database certificates.** When a PostgreSQL connection trusts the server's certificate,
   Ony remembers the first certificate it sees and refuses any other. The drivers for SQL
-  Server, Oracle and MySQL/MariaDB do not show Ony the certificate, so there "trust" accepts any.
+  Server and MySQL/MariaDB do not show Ony the certificate, so there "trust" accepts any.
+  Oracle's driver always checks the certificate and its host name, so Oracle has no "trust"
+  setting.
 - **Hidden from screen capture.** While a password may be on screen (a new master password, the
   connection editor, a question from ssh), Ony's windows are kept out of screenshots and screen
   sharing, on macOS and Windows; you can make that always or never instead. On macOS 15 and

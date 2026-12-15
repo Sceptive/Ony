@@ -17,9 +17,24 @@ What is left:
 - **Locking on screen lock off macOS.** Linux and Windows do not tell Ony that the screen locked;
   only idle time and sleep lock a file there.
 - **Touch ID off macOS.** Windows Hello is not planned yet.
-- **Remembering a database's certificate beyond PostgreSQL.** The SQL Server, Oracle and
-  MySQL/MariaDB drivers do not show the server's certificate, so "trust the server's
-  certificate" accepts any certificate there.
+- **Remembering a database's certificate beyond PostgreSQL.** Only PostgreSQL remembers the
+  first certificate it trusts and refuses another. Doing the same elsewhere means changing the
+  driver, which is not planned for now (2026-12-15):
+  - **SQL Server** (tiberius 0.13). "Trust the server's certificate" turns on tiberius's own
+    verifier, which accepts any certificate and does not check the handshake's signatures
+    either. Ony cannot hook in its own verifier, and watching the bytes from outside would not
+    help: without the signature check, an impostor can show the real server's certificate.
+    It needs a verifier hook in tiberius (upstream or a vendored copy).
+  - **MySQL/MariaDB** (mysql 28.0.4). The driver offers only "accept invalid certificates" and
+    "skip the host name" switches, with no verifier hook; and over TLS 1.3 the certificate is
+    encrypted, so it cannot be read off the connection either. It needs a hook in the driver:
+    about 30 lines in `src/io/tls/rustls_io.rs`, upstream or a vendored copy (MIT/Apache-2.0).
+  - **Oracle** (oracledb 26.0.0-beta.6). Nothing is accepted blindly: the driver always checks
+    the certificate and its host name, against the Mozilla roots bundled with it (not the
+    system's certificates), so the editor does not offer "trust" for Oracle. The flip side is
+    that a server with a self-signed or private-CA certificate cannot be reached over TLS
+    (only a wallet's certificates are added to the roots). Remembering a certificate there
+    would mean a verifier hook in Oracle's driver, which is still a beta.
 
 ## From the security review
 
