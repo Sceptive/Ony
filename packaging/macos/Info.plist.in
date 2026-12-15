@@ -88,6 +88,10 @@
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <!-- Shown when macOS asks whether Ony may reach machines on local networks (macOS 15
+         and later): every connection to a LAN address, and network scans, need it. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Ony connects to the servers, desktops and databases in your connection files, and scans the networks you ask it to, so it needs to reach machines on your local network.</string>
 @ICON@
 @SPARKLE@
 </dict>
