@@ -312,6 +312,7 @@ impl Workspace {
             gone.extend(cons.children(gone[i]).iter().copied());
             i += 1;
         }
+        self.unsave_quick_tab(&gone);
         let ids: Vec<u64> = self
             .tabs
             .iter()

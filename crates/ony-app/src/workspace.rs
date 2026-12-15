@@ -22,7 +22,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEvent, TreeState};
 use gpui_kit::component::*;
@@ -230,6 +230,9 @@ pub struct Workspace {
     quick_history: Vec<HistoryEntry>,
     /// Holds Quick Connect's connections, which are in no file.
     pub(crate) quick_doc: Option<Document>,
+    /// A Quick Connect tab whose connection is in the editor to be saved: the tab, its
+    /// Quick Connect node, and the new connection.
+    saving_quick: Option<(u64, NodeId, NodeId)>,
     /// A network typed into Quick Connect, being scanned for the protocol's port.
     scan: Option<Scanning>,
     /// Certificates being asked for the names of what a scan found; dropped with the window.
@@ -412,6 +415,7 @@ impl Workspace {
             quick_filled_port: None,
             quick_history,
             quick_doc: None,
+            saving_quick: None,
             title_shown: String::new(),
             _subscriptions: subs,
             frame_save: None,
@@ -440,6 +444,11 @@ impl Workspace {
             self.ask_protect(window, cx);
         } else {
             self.restore_sessions(window, cx);
+            // With nothing restored, the window is there to connect somewhere: Quick
+            // Connect gets the keyboard. A restored tab keeps it, as before.
+            if self.tabs.is_empty() {
+                self.quick_field.update(cx, |s, cx| s.focus(window, cx));
+            }
         }
     }
 
@@ -896,7 +905,70 @@ impl Workspace {
 
     pub(crate) fn editor_closed(&mut self, cx: &mut Context<Self>) {
         self.editor_open = false;
+        self.saving_quick = None;
         cx.notify();
+    }
+
+    /// Before connections are removed: a Quick Connect tab being saved as one of them is a
+    /// Quick Connect tab again, and so stays open (Discard in the editor removes the new
+    /// connection, and removing a connection closes its tabs).
+    pub(crate) fn unsave_quick_tab(&mut self, gone: &[NodeId]) {
+        let Some((tab, quick, node)) = self.saving_quick else { return };
+        if !gone.contains(&node) {
+            return;
+        }
+        self.saving_quick = None;
+        let settings = self.quick_doc.as_ref().map_or(0, |d| settings_fingerprint(d, quick));
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.source == Source::File(node)) {
+            t.source = Source::Quick(quick);
+            t.settings = settings;
+            t.stale = false;
+        }
+    }
+
+    /// Whether tab `id` came from Quick Connect, and so can be saved as a connection.
+    pub(crate) fn can_save_tab(&self, id: u64) -> bool {
+        self.editable() && self.tabs.iter().any(|t| t.id == id && matches!(t.source, Source::Quick(_)))
+    }
+
+    /// Save Current Tab as Connection…: a Quick Connect tab's connection goes into the file,
+    /// in the selected folder, with the user and database its sign-in form was given (not
+    /// the password, which that form keeps for the tab), and the editor opens on it to name
+    /// it. The tab is the new connection's from then on; Discard makes it a Quick Connect
+    /// tab again.
+    pub(crate) fn save_tab_as_connection(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_save_tab(id) || self.editor_open {
+            return;
+        }
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
+        let Source::Quick(quick) = tab.source else { return };
+        let Some(made) = self.quick_doc.as_ref().and_then(|d| d.cons().get(quick)) else { return };
+        let mut node = ony_core::model::make_connection(made.name(), "", "");
+        for (k, v) in &made.attributes {
+            if k != "Id" {
+                node.set_attr(k, v);
+            }
+        }
+        if let Body::Database(view) = &tab.body {
+            let target = view.read(cx).current_target();
+            node.set_attr("Username", &target.user);
+            node.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, &target.database);
+            if target.trust_server_certificate {
+                node.set_attr(ony_core::model::DB_TRUST_CERT_ATTRIBUTE, "true");
+                if let Some(pin) = &target.pinned_certificate {
+                    node.set_attr(ony_core::model::DB_CERTIFICATE_ATTRIBUTE, pin);
+                }
+            }
+        }
+        let Some(n) = self.insert_new(node, cx) else { return };
+        let settings = self.doc.as_ref().map_or(0, |d| settings_fingerprint(d, n));
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.source = Source::File(n);
+            t.settings = settings;
+            t.stale = false;
+        }
+        self.saving_quick = Some((id, quick, n));
+        self.open_editor(n, true, window, cx);
     }
 
     /// For the screenshot tool and tests: opens the editor on the first connection called
@@ -2807,17 +2879,35 @@ impl Workspace {
                             }
                         }))
                         .children(in_panel.into_iter().map(|(id, label)| {
-                            Tab::new().label(label).suffix(
-                                Button::new(("close", id as usize)).ghost().xsmall().icon(IconName::Close).on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close_id(id, cx);
-                                        if let Some(id) = this.active {
-                                            this.activate(id, window, cx);
-                                        }
-                                    }),
-                                ),
-                            )
+                            let ws = cx.entity().downgrade();
+                            let savable = self.can_save_tab(id);
+                            // The menu is on the label: a Tab with a menu would be no Tab, and
+                            // the tab bar takes only those.
+                            Tab::new()
+                                .aria_label(label.clone())
+                                .child(div().child(label).context_menu(move |menu, _, _| {
+                                    let ws = ws.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(t("Ony.Menu.SaveTabAsConnection"))
+                                            .disabled(!savable)
+                                            .on_click(move |_, window, cx| {
+                                                let _ = ws.update(cx, |w, cx| w.save_tab_as_connection(id, window, cx));
+                                            }),
+                                    )
+                                }))
+                                .suffix(
+                                    Button::new(("close", id as usize))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Close)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close_id(id, cx);
+                                            if let Some(id) = this.active {
+                                                this.activate(id, window, cx);
+                                            }
+                                        })),
+                                )
                         })),
                 )
                 .into_any_element(),
@@ -3079,6 +3169,11 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::save_as))
             .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(|w, _: &SaveTabAsConnection, window, cx| {
+                if let Some(id) = w.active {
+                    w.save_tab_as_connection(id, window, cx);
+                }
+            }))
             .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(|w, _: &NextTab, window, cx| w.step_tab(true, window, cx)))
             .on_action(cx.listener(|w, _: &PreviousTab, window, cx| w.step_tab(false, window, cx)))

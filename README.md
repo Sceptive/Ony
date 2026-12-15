@@ -3,6 +3,15 @@
 </p>
 
 <p align="center">
+  <img src="docs/media/rdp-windows.png" alt="An RDP tab showing a Windows 11 desktop (illustration)" width="49%">
+  <img src="docs/media/vnc-ubuntu.png" alt="A VNC tab showing an Ubuntu 24.04 desktop (illustration)" width="49%">
+</p>
+
+<p align="center"><sub>RDP to Windows and VNC to Ubuntu. The remote screens are published
+screenshots of Windows 11 and Ubuntu 24.04 placed in Ony's tabs (credits in
+<a href="NOTICE">NOTICE</a>).</sub></p>
+
+<p align="center">
   <img src="docs/media/hero-sql.png" alt="A SQL query and its result in Ony's database tab" width="49%">
   <img src="docs/media/switcher.gif" alt="Tab Tab opens the connection switcher" width="49%">
 </p>
@@ -239,11 +248,13 @@ Router pages, dashboards and appliance consoles open in a tab, in the system's o
 
 ## Quick Connect
 
-Type `[protocol://][user@]host[:port]` and press Return. Schemes are `ssh`, `rdp`, `vnc`,
-`http`, `https`, `mssql`, `postgres`, `mysql` (or `mariadb`) and `oracle`, and a path names
-the database. The last 20
-addresses are remembered. Quick connections live outside your file until you decide to keep
-them.
+A new window starts with the keyboard in Quick Connect. Type
+`[protocol://][user@]host[:port]` and press Return. Schemes are `ssh`, `rdp`, `vnc`, `http`,
+`https`, `mssql`, `postgres`, `mysql` (or `mariadb`) and `oracle`, and a path names the
+database. The last 20 addresses are remembered. Quick connections live outside your file until
+you decide to keep one: *File › Save Current Tab as Connection…*, or right-click its tab, puts
+it in the selected folder, with the user and database you signed in with, and opens the editor
+to name it.
 
 ## Organising connections
 

@@ -535,6 +535,12 @@ impl DbView {
         self.connect(window, cx);
     }
 
+    /// What the tab connects to as it stands, the sign-in form's user and database
+    /// included, for saving a Quick Connect tab as a connection.
+    pub fn current_target(&self) -> &Target {
+        &self.target
+    }
+
     /// Whether the session could not be opened.
     pub fn failed(&self) -> bool {
         matches!(self.phase, Phase::Failed(_))
