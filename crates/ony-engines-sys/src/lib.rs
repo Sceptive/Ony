@@ -297,6 +297,9 @@ pub mod vnc {
         pub eight_bit_color: bool,
         pub auth: c_int,
         pub trust_anchors_file: *const c_char,
+        /// NULL or empty: `host`.
+        pub verify_host: *const c_char,
+        pub tunnelled: bool,
     }
 
     extern "C" {

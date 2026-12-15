@@ -49,6 +49,12 @@ pub struct Config {
     /// A PEM file of the certificates a VeNCrypt X509 server is checked against. None: such
     /// servers cannot be verified, and are refused.
     pub trust_anchors: Option<std::path::PathBuf>,
+    /// The name a VeNCrypt X509 certificate has to carry, when it is not `host`: through an
+    /// SSH tunnel `host` is the tunnel's local end.
+    pub verify_host: Option<String>,
+    /// Reached through an SSH tunnel. VeNCrypt's TLSPlain, which sends the account inside TLS
+    /// that proves nothing about the server, is refused otherwise.
+    pub tunnelled: bool,
 }
 
 /// What a session says, on the engine's thread.

@@ -92,6 +92,9 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, data: &std::path
                 ony_core::vnc::Logon::Windows => ony_vnc::Auth::Windows,
             },
             trust_anchors: Some(anchors),
+            // Set when the tab starts through a tunnel.
+            verify_host: None,
+            tunnelled: false,
         },
         settings,
         local_port: None,
@@ -325,8 +328,10 @@ impl VncView {
         }
         let mut config = self.target.config.clone();
         if let Some(local) = self.target.local_port {
-            config.host = "127.0.0.1".into();
+            // The certificate is the server's, so it is checked against the server's name.
+            config.verify_host = Some(std::mem::replace(&mut config.host, "127.0.0.1".into()));
             config.port = local;
+            config.tunnelled = true;
         }
         config.trust_anchors = config.trust_anchors.filter(|p| p.exists());
         match Session::start(&config, Arc::new(Bridge(self.tx.clone()))) {

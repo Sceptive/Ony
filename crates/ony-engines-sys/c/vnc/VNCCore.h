@@ -60,6 +60,12 @@ typedef struct {
     /// PEM file with the certificates a VeNCrypt X509 server is checked against. NULL =
     /// such servers cannot be verified, and are refused.
     const char *trustAnchorsFile;
+    /// The name a VeNCrypt X509 certificate has to carry. NULL or empty = host. Through an
+    /// SSH tunnel host is the tunnel's local end, and this the server's own name.
+    const char *verifyHost;
+    /// Reached through an SSH tunnel, which encrypts the way to the jump host: VeNCrypt's
+    /// TLSPlain (the account inside TLS that proves no one's identity) is allowed only then.
+    bool tunnelled;
 } VNCCoreConfig;
 
 /// Writes LibVNCClient's messages to <dir>/mRemoteNXT-VNC.log as well while enabled.

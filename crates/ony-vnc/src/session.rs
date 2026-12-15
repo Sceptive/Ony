@@ -63,6 +63,7 @@ impl Session {
         let username = c_string(&config.username, "user name")?;
         let password = c_string(&config.password, "password")?;
         let encodings = c_string(&config.encodings, "encodings")?;
+        let verify_host = c_string(config.verify_host.as_deref().unwrap_or(""), "host name")?;
         let anchors = match &config.trust_anchors {
             Some(path) => Some(c_string(&path.to_string_lossy(), "certificate file")?),
             None => None,
@@ -79,6 +80,8 @@ impl Session {
                 Auth::Windows => sys::VNCCORE_AUTH_WINDOWS,
             },
             trust_anchors_file: anchors.as_ref().map_or(std::ptr::null(), |a| a.as_ptr()),
+            verify_host: verify_host.as_ptr(),
+            tunnelled: config.tunnelled,
         };
         let callbacks = sys::VNCCoreCallbacks {
             on_connected: Some(on_connected),

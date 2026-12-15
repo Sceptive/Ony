@@ -138,6 +138,8 @@ struct VNCCore {
     bool eightBit;
     int auth;
     char *anchors;
+    char *verifyHost;
+    bool tunnelled;
     VNCCoreCallbacks cb;
     void *ctx;
 
@@ -158,6 +160,7 @@ struct VNCCore {
     bool serverIsMac;
     bool missingPassword;
     bool refusedPlain;
+    bool refusedAnonymousPlain;
     uint32_t lut[256];  // 8-bit colour: BGR233 -> the display's 32-bit pixel
     uint32_t *display;  // 8-bit colour: the desktop converted for display
     int width, height;
@@ -306,6 +309,13 @@ static rfbCredential *cb_get_credential(rfbClient *cl, int type) {
         c->refusedPlain = true;
         return NULL;
     }
+    // Ony: "TLSPlain" puts it inside anonymous TLS, which proves nothing about who answers:
+    // whoever sits in between is handed the account. Only an SSH tunnel's own encryption, to
+    // a jump host whose key ssh checked, makes up for that.
+    if (cl->authScheme == rfbVeNCrypt && cl->subAuthScheme == rfbVeNCryptTLSPlain && !c->tunnelled) {
+        c->refusedAnonymousPlain = true;
+        return NULL;
+    }
     if (!c->password[0]) {
         c->missingPassword = true;
         return NULL;
@@ -449,6 +459,7 @@ static bool peek_is_apple(VNCCore *c, rfbSocket sock) {
 /// Why the handshake failed, as a localization key.
 static const char *handshake_reason(VNCCore *c, rfbClient *cl) {
     if (c->refusedPlain) return "VNC.Reason.PlainRefused";
+    if (c->refusedAnonymousPlain) return "Ony.VNC.Reason.AnonymousPlainRefused";
     if (strstr(t_lastLog, "Not a valid VNC server")) return "VNC.Reason.NotVNC";
     if (cl->authScheme == 0) {
         if (strstr(t_lastLog, "Unknown authentication scheme")) {
@@ -568,8 +579,10 @@ static void *connection_main(void *arg) {
     cl->GotXCutText = cb_cut_text;
     cl->GotXCutTextUTF8 = cb_cut_text_utf8;
     cl->HandleKeyboardLedState = cb_keyboard_leds;
+    // The name the X509 check compares the certificate with (tls_openssl.c); the socket is
+    // opened to c->host below, whatever this says.
     free(cl->serverHost);
-    cl->serverHost = strdup(c->host);
+    cl->serverHost = strdup(c->verifyHost && c->verifyHost[0] ? c->verifyHost : c->host);
     cl->serverPort = c->port;
 
     if (c->auth == VNCCORE_AUTH_WINDOWS) {
@@ -735,6 +748,8 @@ VNCCore *vnccore_create(const VNCCoreConfig *cfg, VNCCoreCallbacks cb, void *ctx
     c->eightBit = cfg->eightBitColor;
     c->auth = cfg->auth;
     c->anchors = cfg->trustAnchorsFile ? strdup(cfg->trustAnchorsFile) : NULL;
+    c->verifyHost = cfg->verifyHost ? strdup(cfg->verifyHost) : NULL;
+    c->tunnelled = cfg->tunnelled;
     c->cb = cb;
     c->ctx = ctx;
     c->sock = RFB_INVALID_SOCKET;
@@ -789,6 +804,7 @@ void vnccore_free(VNCCore *c) {
     free(c->password);
     free(c->encodings);
     free(c->anchors);
+    free(c->verifyHost);
     free(c);
 }
 
