@@ -19,7 +19,8 @@ with security as its focus, alongside portability, speed and a low memory footpr
 with the GPU through [GPUI](https://www.gpui.rs) (the framework of the Zed editor), runs its
 terminal on Alacritty's engine, and uses the system's own web view. There is no Electron, and no
 browser is bundled. Beyond what mRemoteNXT does, Ony connects directly to **SQL databases**
-(SQL Server, PostgreSQL, Oracle and SQLite) and opens **HTTP and HTTPS interfaces** in a tab.
+(SQL Server, PostgreSQL, MySQL, MariaDB, Oracle and SQLite) and opens **HTTP and HTTPS
+interfaces** in a tab.
 
 > **Not backwards compatible with mRemoteNXT.** Ony keeps its connections in its own `.ony`
 > format, which mRemoteNG and mRemoteNXT cannot open, and Ony never writes a `confCons.xml`.
@@ -135,6 +136,7 @@ A database connection opens as a tab of its own, with no other client to install
 - **Engines.**
   - SQL Server (tiberius).
   - PostgreSQL (tokio-postgres).
+  - MySQL and MariaDB (the `mysql` crate).
   - Oracle (the pure-Rust thin driver, no Oracle client needed; beta).
   - SQLite (built in).
 - **TLS.** Require, prefer or off, with "trust the server's certificate" when you must, and the
@@ -145,17 +147,23 @@ A database connection opens as a tab of its own, with no other client to install
   - Several query tabs per connection, with SQL syntax highlighting and line numbers.
   - Opening and saving `.sql` files.
   - Your queries are kept with the connection, so they are there next time.
+  - Completion of database, schema, table and column names as you type. After a dot it lists
+    what is inside the name before it: `shop.` the tables of `shop`, and `o.` the columns of
+    the table that `FROM orders o` calls `o`.
 - **Running.**
   - **⌘↩** (or Shift-↩) runs the selection, or the whole tab when nothing is selected; **Esc**
     stops it.
   - SQL Server batches split at `GO`, and Oracle scripts split as SQL\*Plus does.
   - Rows stream into the grid as they arrive. A statement with several results gets one result
     tab each, with the time it took and the row count.
+- **Copying and exporting.** Right-click a row to copy the value under the pointer, the row, or
+  every row with the column names, as tab-separated text that pastes into a spreadsheet as
+  columns. *Export to CSV…* writes the result to a file.
 - **Schema browser.** Databases, schemas, tables and views load as you open them;
   double-click a table to see its first rows.
 - **Read-only connections.** Ony reads the SQL before running it and asks before anything that
-  is not plainly a query. PostgreSQL, Oracle and SQLite sessions are also opened read-only on
-  the server side.
+  is not plainly a query. PostgreSQL, MySQL, MariaDB, Oracle and SQLite sessions are also opened
+  read-only on the server side.
 
 ## Network scanning
 
@@ -170,7 +178,7 @@ your file.
   (`10.0.0.5-10.0.1.9`), optionally with `:port`. IPv4, up to 4,096 addresses.
 - **The port.** The one you typed, or the standard port of the protocol chosen beside the field
   (RDP 3389, SSH 22, VNC 5900, HTTP 80, HTTPS 443, SQL Server 1433, PostgreSQL 5432,
-  Oracle 1521).
+  Oracle 1521, MySQL 3306).
 - **Polite.** Each address gets a plain TCP connection, closed at once. Nothing is sent, no
   credentials are tried and no privileges are needed.
 - **Results.**
@@ -193,7 +201,8 @@ your file.
   connections ride the same chain through a tunnel.
 - **SFTP.** It runs as `sftp` in a terminal tab.
 - **The terminal.** Alacritty's engine, with:
-  - selection by word and by line, copy on select and bracketed paste;
+  - selection by word and by line, copy on select, bracketed paste, and a right-click menu
+    with Copy and Paste;
   - mouse reporting and IME;
   - 10,000 lines of scrollback and zoom;
   - six colour themes.
@@ -231,7 +240,8 @@ Router pages, dashboards and appliance consoles open in a tab, in the system's o
 ## Quick Connect
 
 Type `[protocol://][user@]host[:port]` and press Return. Schemes are `ssh`, `rdp`, `vnc`,
-`http`, `https`, `mssql`, `postgres` and `oracle`, and a path names the database. The last 20
+`http`, `https`, `mssql`, `postgres`, `mysql` (or `mariadb`) and `oracle`, and a path names
+the database. The last 20
 addresses are remembered. Quick connections live outside your file until you decide to keep
 them.
 

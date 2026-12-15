@@ -25,7 +25,7 @@ use crate::model::{default_port, make_connection, swift_int, Node};
 /// none of the three is here. A Telnet connection already in a file keeps its attribute and
 /// its icon; it just does not open. Ony: the database servers it opens. SQLite is a file, with
 /// no host to type.
-pub const PROTOCOLS: [&str; 8] = ["RDP", "VNC", "SSH2", "HTTP", "HTTPS", "SQLServer", "PostgreSQL", "Oracle"];
+pub const PROTOCOLS: [&str; 9] = ["RDP", "VNC", "SSH2", "HTTP", "HTTPS", "SQLServer", "PostgreSQL", "Oracle", "MySQL"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Address {
@@ -142,6 +142,7 @@ pub fn protocol_for_scheme(scheme: &str) -> Option<&'static str> {
         "ssh" => return Some("SSH2"),
         "postgres" | "postgresql" | "pg" => return Some("PostgreSQL"),
         "mssql" => return Some("SQLServer"),
+        "mariadb" => return Some("MySQL"),
         _ => {}
     }
     PROTOCOLS.iter().copied().find(|p| p.to_lowercase() == s)
@@ -159,7 +160,7 @@ pub fn database_in(text: &str) -> Option<String> {
 }
 
 /// The protocol a standard port stands for: 3389 RDP, 5900 VNC, 22 SSH2, 80 HTTP,
-/// 443 HTTPS, 1433 SQLServer, 5432 PostgreSQL, 1521 Oracle. None for any other port, 23
+/// 443 HTTPS, 1433 SQLServer, 5432 PostgreSQL, 1521 Oracle, 3306 MySQL. None for any other port, 23
 /// included.
 pub fn protocol_for_port(port: u16) -> Option<&'static str> {
     PROTOCOLS.iter().copied().find(|p| default_port(p) == i64::from(port))

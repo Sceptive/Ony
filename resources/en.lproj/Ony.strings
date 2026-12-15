@@ -274,6 +274,13 @@
 "Ony.Db.MessagesTab" = "Messages · %@";
 "Ony.Db.NoMessages" = "Nothing yet.";
 "Ony.Db.Truncated" = "Only the first %@ rows were kept.";
+"Ony.Db.CopyValue" = "Copy value";
+"Ony.Db.CopyRow" = "Copy row";
+"Ony.Db.CopyAll" = "Copy all rows with column names";
+"Ony.Db.ExportCsv" = "Export to CSV…";
+"Ony.Db.ExportFailed" = "The CSV file could not be written";
+"Ony.Db.ExportedPart" = "Only part of the result was exported";
+"Ony.Db.ExportedPartBody" = "The file has the first %@ rows, which is as many as the result kept. Add a WHERE or a LIMIT to the query to export the rest in parts.";
 "Ony.Db.Affected" = "%@ rows changed.";
 "Ony.Db.ReadOnlyTitle" = "This connection is read-only";
 "Ony.Db.ReadOnlyBody" = "This would change something:\n\n%@\n\nRun it anyway?";
@@ -284,7 +291,7 @@
 "Ony.Db.SignIn.Database" = "Database";
 "Ony.Db.SignIn.DatabaseHint" = "The server's default";
 "Ony.Db.SignIn.Trust" = "Trust the server's certificate";
-"Ony.Db.SignIn.Note" = "For a self-signed certificate, which SQL Server has out of the box; the connection is still encrypted. What you type here is for this tab only.";
+"Ony.Db.SignIn.Note" = "For a self-signed certificate, which SQL Server and MySQL make for themselves; the connection is still encrypted. What you type here is for this tab only.";
 "Ony.Db.SignIn.Connect" = "Connect";
 
 /* Settings: light or dark, and the Advanced page */
@@ -298,6 +305,7 @@
 
 /* Oracle */
 "Ony.Protocol.OracleBeta" = "Oracle (beta)";
+"Ony.Protocol.MySql" = "MySQL / MariaDB";
 "Ony.Db.SignIn.Service" = "Service name";
 "Ony.Db.SignIn.ServiceHint" = "Such as FREEPDB1 or ORCLPDB1";
 "Ony.Db.SignIn.NoteOracle" = "What you type here is for this tab only.";

@@ -21,18 +21,23 @@
 //! back when it is opened again; the workspace writes them, on `DbEvent::Queries`.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::input::{self, Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::table::{Column as GridColumn, DataTable, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use ony_db::export;
+
+use crate::sql_complete::{Catalog, SharedCatalog, SqlCompletion};
 use ony_db::readonly::{verdict, Verdict};
 use ony_db::{Column, Connection, Engine, Event, Object, ObjectKind, Run, Target, Value, DEFAULT_LIMIT};
 use serde::{Deserialize, Serialize};
@@ -212,6 +217,11 @@ pub struct Grid {
     /// Columns of a number type, right-aligned. From the type as well as the values, because
     /// PostgreSQL's driver gets every value as text.
     numeric: Vec<bool>,
+    /// The column of the cell last right-clicked, for the menu's Copy value: the table tells
+    /// its menu only the row.
+    menu_col: Option<usize>,
+    /// The tab, for the menu's Export to CSV.
+    view: WeakEntity<DbView>,
 }
 
 impl Grid {
@@ -265,6 +275,7 @@ impl TableDelegate for Grid {
         let theme = cx.theme();
         let number = matches!(value, Some(Value::Int(_) | Value::Float(_) | Value::Decimal(_)))
             || (matches!(value, Some(Value::Text(_))) && self.numeric.get(col_ix).copied().unwrap_or(false));
+        let menu_col = col_ix;
         let color = match value {
             Some(Value::Null) => theme.muted_foreground,
             _ if number => theme.cyan,
@@ -274,12 +285,58 @@ impl TableDelegate for Grid {
             _ => theme.foreground,
         };
         div()
+            .id(("db-cell", row_ix * 4096 + col_ix % 4096))
+            .debug_selector(|| format!("db-cell-{row_ix}-{col_ix}"))
             .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |grid: &mut TableState<Grid>, _, _, _| grid.delegate_mut().menu_col = Some(menu_col)),
+            )
             .truncate()
             .text_color(color)
             .when(matches!(value, Some(Value::Null)), |d| d.italic())
             .when(number, |d| d.text_right())
             .child(text)
+    }
+
+    /// Right-click on a row: copy the value under the pointer, the row, or every row, as
+    /// tab-separated text that spreadsheets paste as columns; or export the result as CSV.
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let Some(row) = self.rows.get(row_ix) else { return menu };
+        let value = self.menu_col.and_then(|c| row.get(c)).map(|v| export::text(v).into_owned());
+        let line = export::tsv(None, [row.as_slice()]);
+        let grid = cx.entity().downgrade();
+        let view = self.view.clone();
+        let copy = |label: &str, text: Option<String>| {
+            PopupMenuItem::new(label.to_owned()).disabled(text.is_none()).on_click(move |_, _, cx| {
+                if let Some(text) = &text {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                }
+            })
+        };
+        menu.item(copy(t("Ony.Db.CopyValue"), value))
+            .item(copy(t("Ony.Db.CopyRow"), Some(line)))
+            // Every row only when asked: it can be ten thousand of them.
+            .item(PopupMenuItem::new(t("Ony.Db.CopyAll").to_owned()).on_click(move |_, _, cx| {
+                if let Some(grid) = grid.upgrade() {
+                    let g = grid.read(cx).delegate();
+                    let text = export::tsv(Some(&g.columns), g.rows.iter().map(Vec::as_slice));
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }))
+            .separator()
+            .item(PopupMenuItem::new(t("Ony.Db.ExportCsv").to_owned()).on_click(move |_, window, cx| {
+                let _ = view.update(cx, |v, cx| v.ask_export_csv(window, cx));
+            }))
     }
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, _: &App) -> Option<SharedString> {
@@ -329,6 +386,8 @@ pub struct DbView {
     messages: Vec<(String, bool)>,
     status: Status,
     focus: FocusHandle,
+    /// The names the query editors complete, from the session open now.
+    catalog: SharedCatalog,
     _tasks: Vec<Task<()>>,
 }
 
@@ -340,9 +399,17 @@ impl DbView {
         let read_only = target.read_only;
         // The connection's own database first; SQLite's field is the file, its database `main`.
         let current = start_in(&target);
+        let me = cx.weak_entity();
         let grid = cx.new(|cx| {
             TableState::new(
-                Grid { columns: Vec::new(), rows: Vec::new(), widths: Vec::new(), numeric: Vec::new() },
+                Grid {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    widths: Vec::new(),
+                    numeric: Vec::new(),
+                    menu_col: None,
+                    view: me,
+                },
                 window,
                 cx,
             )
@@ -393,6 +460,7 @@ impl DbView {
             messages: Vec::new(),
             status: Status::Idle,
             focus: cx.focus_handle(),
+            catalog: SharedCatalog::default(),
             _tasks: Vec::new(),
         };
         let saved = Saved::read(saved);
@@ -416,6 +484,7 @@ impl DbView {
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.phase = Phase::Connecting;
         self.conn = None;
+        *self.catalog.borrow_mut() = None;
         self.databases = Load::No;
         let opening = Connection::open(self.target.clone());
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -429,6 +498,7 @@ impl DbView {
                                 cx.emit(DbEvent::Certificate(sha.to_owned()));
                             }
                         }
+                        *v.catalog.borrow_mut() = Some(Catalog::new(conn.lookup()));
                         v.conn = Some(conn);
                         v.phase = Phase::Up;
                         v.load_databases(cx);
@@ -553,8 +623,23 @@ impl DbView {
 
     // MARK: the query tabs
 
-    fn editor(&self) -> &Entity<EditorState> {
+    pub(crate) fn editor(&self) -> &Entity<EditorState> {
         &self.queries[self.active].editor
+    }
+
+    /// Return while the completion menu is open puts the chosen name in, and nothing else.
+    /// The menu takes the key but lets it go on (gpui-component 0.13 calls `propagate` as it
+    /// does), and the key's newline would then be typed after the name; so it is handed to the
+    /// menu here, before the editor sees it, and stopped.
+    fn choose_completion(&mut self, action: &input::Enter, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor().clone();
+        if !editor.read(cx).completion_menu_state().open {
+            return;
+        }
+        let taken = editor.update(cx, |e, cx| e.route_overlay_action(Box::new(action.clone()), window, cx));
+        if taken {
+            cx.stop_propagation();
+        }
     }
 
     /// "Query n", with the lowest n no tab has.
@@ -574,12 +659,20 @@ impl DbView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
+        let me = cx.weak_entity();
+        let completion = SqlCompletion {
+            engine: self.engine,
+            catalog: self.catalog.clone(),
+            current: Rc::new(move |cx: &App| me.upgrade().map(|v| v.read(cx).current.clone()).unwrap_or_default()),
+        };
         let editor = cx.new(|cx| {
-            let e = EditorState::new(window, cx)
+            let mut e = EditorState::new(window, cx)
                 .language("sql")
                 .line_number(true)
-                .placeholder(t("Ony.Db.QueryPlaceholder"));
-            e.default_value(sql.to_owned())
+                .placeholder(t("Ony.Db.QueryPlaceholder"))
+                .default_value(sql.to_owned());
+            e.lsp_mut().completion_provider = Some(Rc::new(completion));
+            e
         });
         let changed = cx.subscribe_in(&editor, window, |v, _, e: &InputEvent, _, cx| {
             if let InputEvent::Change = e {
@@ -762,6 +855,52 @@ impl DbView {
         q.in_file = Some(text);
         cx.emit(DbEvent::Queries);
         cx.notify();
+    }
+
+    /// Export to CSV: the result shown, to a file the person chooses. A result cut short at
+    /// the row limit is written as it is held, and the person is told so.
+    pub fn ask_export_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Shown::Result(i) = self.shown else { return };
+        if self.results.get(i).is_none() {
+            return;
+        }
+        let dir = self.queries[self.active]
+            .file
+            .as_ref()
+            .and_then(|f| f.parent().map(Path::to_path_buf))
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(std::env::temp_dir);
+        let stem = self.queries[self.active].name.trim_end_matches(".sql").to_owned();
+        let suggested = if self.results.len() > 1 { format!("{stem}-{}.csv", i + 1) } else { format!("{stem}.csv") };
+        let chosen = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else { return };
+            let _ = this.update_in(cx, |v, window, cx| v.export_csv_to(i, &path, window, cx));
+        })
+        .detach();
+    }
+
+    /// Writes result `i` to `path` as CSV.
+    pub fn export_csv_to(&mut self, i: usize, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.results.get(i) else { return };
+        if let Err(e) = std::fs::write(path, export::csv(&r.columns, &r.rows)) {
+            return dialogs::ask(
+                window,
+                cx,
+                t("Ony.Db.ExportFailed").to_owned(),
+                format!("{}\n\n{e}", path.display()),
+                vec![Choice::cancel(t("Ony.SshImport.OK"))],
+            );
+        }
+        if r.truncated {
+            dialogs::ask(
+                window,
+                cx,
+                t("Ony.Db.ExportedPart").to_owned(),
+                tf("Ony.Db.ExportedPartBody", &[&r.rows.len().to_string()]),
+                vec![Choice::cancel(t("Ony.SshImport.OK"))],
+            );
+        }
     }
 
     fn file_failed(&mut self, path: &Path, e: &std::io::Error, window: &mut Window, cx: &mut Context<Self>) {
@@ -1499,6 +1638,17 @@ impl DbView {
                 )
                 .on_click(cx.listener(|v, _, _, cx| v.show(Shown::Messages, cx))),
             )
+            .child(div().flex_1())
+            .child(
+                div().pb(px(2.)).child(
+                    Button::new("db-export-csv")
+                        .ghost()
+                        .xsmall()
+                        .label(t("Ony.Db.ExportCsv"))
+                        .disabled(!matches!(self.shown, Shown::Result(i) if self.results.get(i).is_some()))
+                        .on_click(cx.listener(|v, _, window, cx| v.ask_export_csv(window, cx))),
+                ),
+            )
     }
 
     fn results_panel(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1591,6 +1741,10 @@ fn peek_sql(engine: Engine, db: &str, schema: Option<&str>, name: &str) -> Strin
             format!("SELECT * FROM {schema}{} LIMIT 100;", dq(name))
         }
         Engine::Oracle => format!("SELECT * FROM {}.{} FETCH FIRST 100 ROWS ONLY", dq(db), dq(name)),
+        Engine::MySql => {
+            let bq = |s: &str| format!("`{}`", s.replace('`', "``"));
+            format!("SELECT * FROM {}.{} LIMIT 100;", bq(db), bq(name))
+        }
         Engine::Sqlite => {
             let db = if db == "main" { String::new() } else { format!("{}.", dq(db)) };
             format!("SELECT * FROM {db}{} LIMIT 100;", dq(name))
@@ -1654,6 +1808,7 @@ impl Render for DbView {
                 .flex_1()
                 .min_h_0()
                 .font_family(crate::fonts::MONO)
+                .capture_action(cx.listener(|v, a: &input::Enter, window, cx| v.choose_completion(a, window, cx)))
                 .child(Editor::new(self.editor()).bordered(false).h_full()),
         );
         div()

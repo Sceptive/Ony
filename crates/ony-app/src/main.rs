@@ -21,6 +21,7 @@ mod security;
 mod settings;
 mod shortcuts;
 mod sidebar;
+mod sql_complete;
 mod ssh_import;
 mod startup;
 mod strings;

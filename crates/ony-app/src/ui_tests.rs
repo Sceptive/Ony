@@ -17,6 +17,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestAppContextExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, TestAppContext};
 
+use gpui_kit::{point, px, ClipboardItem, Modifiers, MouseButton, MouseDownEvent, Pixels, Point};
+
 use crate::dialogs::{self, Choice, Style};
 use crate::prefs::Prefs;
 use crate::strings::t;
@@ -222,6 +224,301 @@ async fn tab_in_the_terminal_reaches_the_program_and_leaves_the_keyboard_there(c
     .unwrap();
     // Closed here, so the program and the thread reading it end with this test rather than in the
     // middle of another one.
+    drop(view);
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// A window with a SQLite connection to `<name>.sqlite`, new and empty, open in a tab that
+/// is ready for queries.
+async fn sqlite_tab(cx: &mut TestAppContext, name: &str) -> (AnyWindowHandle, Entity<crate::db_view::DbView>) {
+    setup(cx);
+    let (path, id) = file_with_connection(&format!("{name}.ony"));
+    let db = profile().join(format!("{name}.sqlite"));
+    std::fs::write(&db, b"").unwrap();
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).expect("the connection")
+    });
+    ws.update(cx, |w, cx| {
+        w.change(
+            |c| {
+                let n = c.get_mut(node).unwrap();
+                n.set_attr("Protocol", "SQLite");
+                n.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, db.to_string_lossy());
+            },
+            cx,
+        )
+    });
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.open(node, false, window, cx))).unwrap();
+    let view = cx.update(|cx| match &ws.read(cx).tabs.last().unwrap().body {
+        Body::Database(v) => v.clone(),
+        _ => panic!("a SQLite connection opens a database tab"),
+    });
+    wait_until(cx, window, 10, |cx| view.read(cx).ready());
+    (window, view)
+}
+
+/// The result grid's right-click menu copies a value, a row and every row as tab-separated
+/// text, and the result exports as CSV.
+#[gpui_kit::test]
+async fn the_result_grid_copies_rows_and_exports_csv(cx: &mut TestAppContext) {
+    let (window, view) = sqlite_tab(cx, "db-copy").await;
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_query("SELECT 1 AS id, 'a,b' AS name, NULL AS n UNION ALL SELECT 2, 'say \"hi\"', 3.5;", window, cx);
+            v.run_now(window, cx);
+        })
+    })
+    .unwrap();
+    wait_until(cx, window, 10, |cx| !view.read(cx).running() && !view.read(cx).result_rows().is_empty());
+
+    let clipboard = |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    let cell = |cx: &mut TestAppContext, selector: &'static str| {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        vcx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} on screen")).center()
+    };
+
+    let at = cell(cx, "db-cell-0-1");
+    pick_from_menu(cx, window, at, 1);
+    assert_eq!(clipboard(cx).as_deref(), Some("a,b"), "Copy value: the cell under the pointer");
+
+    let at = cell(cx, "db-cell-1-0");
+    pick_from_menu(cx, window, at, 2);
+    assert_eq!(clipboard(cx).as_deref(), Some("2\t\"say \"\"hi\"\"\"\t3.5"), "Copy row");
+
+    pick_from_menu(cx, window, at, 3);
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("id\tname\tn\n1\ta,b\tNULL\n2\t\"say \"\"hi\"\"\"\t3.5"),
+        "Copy all rows, with the column names"
+    );
+
+    let csv = profile().join("db-copy.csv");
+    cx.update_window(window, |_, window, cx| view.update(cx, |v, cx| v.export_csv_to(0, &csv, window, cx))).unwrap();
+    assert_eq!(std::fs::read_to_string(&csv).unwrap(), "id,name,n\r\n1,\"a,b\",\r\n2,\"say \"\"hi\"\"\",3.5\r\n");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// Typing in the query editor offers the session's names: after `o.` the columns of the
+/// table `o` stands for, and Return puts the one chosen in place of what was typed.
+#[gpui_kit::test]
+async fn the_query_editor_completes_columns_after_an_alias(cx: &mut TestAppContext) {
+    let (window, view) = sqlite_tab(cx, "db-complete").await;
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_query("CREATE TABLE orders (id INTEGER, customer TEXT, total REAL);", window, cx);
+            v.run_now(window, cx);
+        })
+    })
+    .unwrap();
+    wait_until(cx, window, 10, |cx| !view.read(cx).running());
+    let editor = cx.update(|cx| view.read(cx).editor().clone());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.set_query("", window, cx));
+        let focus = gpui_kit::Focusable::focus_handle(editor.read(cx), cx);
+        window.focus(&focus, cx);
+    })
+    .unwrap();
+
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_input("SELECT * FROM orders o WHERE o.cu");
+    let offered = |cx: &mut App| {
+        let menu = editor.read(cx).completion_menu_state();
+        menu.items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()
+    };
+    wait_until(cx, window, 10, |cx| offered(cx) == ["customer"]);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| view.read(cx).query_text(cx)), "SELECT * FROM orders o WHERE o.customer");
+
+    // In a string nothing is offered.
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_input(" = 'o.c");
+    wait_until(cx, window, 2, |_| true);
+    assert!(cx.update(|cx| !editor.read(cx).completion_menu_state().open), "no menu inside a string");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// The completion menu is chosen from with the arrow keys, and with the mouse.
+#[gpui_kit::test]
+async fn the_completion_menu_is_chosen_from_with_keys_and_the_mouse(cx: &mut TestAppContext) {
+    let (window, view) = sqlite_tab(cx, "db-complete-keys").await;
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_query("CREATE TABLE orders (id INTEGER, customer TEXT, total REAL);", window, cx);
+            v.run_now(window, cx);
+        })
+    })
+    .unwrap();
+    wait_until(cx, window, 10, |cx| !view.read(cx).running());
+    let editor = cx.update(|cx| view.read(cx).editor().clone());
+    let offered = |cx: &mut App| {
+        let menu = editor.read(cx).completion_menu_state();
+        if menu.open {
+            menu.items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        }
+    };
+    let type_in = |cx: &mut TestAppContext, text: &str| {
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| v.set_query("", window, cx));
+            let focus = gpui_kit::Focusable::focus_handle(editor.read(cx), cx);
+            window.focus(&focus, cx);
+        })
+        .unwrap();
+        gpui_kit::VisualTestContext::from_window(window, cx).simulate_input(text);
+    };
+
+    type_in(cx, "SELECT * FROM orders o WHERE o.");
+    wait_until(cx, window, 10, |cx| offered(cx) == ["id", "customer", "total"]);
+    // The chosen row is drawn as chosen: the first, to begin with.
+    cx.update_window(window, |_, w, cx| {
+        TestWindowExt::render_frame(w, cx);
+        let chosen = |l| gpui_kit::test::TestQueryExt::find_by_label(w, l).selected();
+        assert_eq!((chosen("id"), chosen("customer")), (Some(true), Some(false)));
+    })
+    .unwrap();
+    gpui_kit::VisualTestContext::from_window(window, cx).simulate_keystrokes("down down up down");
+    wait_until(cx, window, 2, |_| true);
+    gpui_kit::VisualTestContext::from_window(window, cx).simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).query_text(cx)),
+        "SELECT * FROM orders o WHERE o.total",
+        "Down, Down, Up, Down"
+    );
+
+    type_in(cx, "SELECT * FROM orders o WHERE o.");
+    wait_until(cx, window, 10, |cx| offered(cx) == ["id", "customer", "total"]);
+    let at = cx
+        .update_window(window, |_, w, cx| {
+            TestWindowExt::render_frame(w, cx);
+            gpui_kit::test::TestQueryExt::find_by_label(w, "customer").bounds().center()
+        })
+        .unwrap();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| view.read(cx).query_text(cx)), "SELECT * FROM orders o WHERE o.customer", "a click");
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// A terminal window running `script` in `sh`, focused, once `ready` is on its screen.
+#[cfg(unix)]
+async fn terminal_running(
+    cx: &mut TestAppContext,
+    script: &str,
+    ready: &str,
+) -> (AnyWindowHandle, Entity<crate::terminal_view::TerminalView>) {
+    let command = ony_term::Command {
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".into(), script.into()],
+        ..Default::default()
+    };
+    let mut view = None;
+    let window: AnyWindowHandle = cx
+        .add_window(|window, cx| {
+            let v = cx.new(|cx| crate::terminal_view::TerminalView::new(command, cx));
+            view = Some(v.clone());
+            Root::new(v, window, cx)
+        })
+        .into();
+    let view = view.unwrap();
+    cx.update_window(window, |_, w, cx| {
+        let focus = view.read(cx).focus_handle().clone();
+        w.focus(&focus, cx);
+    })
+    .unwrap();
+    let ready = ready.to_owned();
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| screen_has(&view, &ready, cx)).await;
+    (window, view)
+}
+
+#[cfg(unix)]
+fn screen_has(view: &Entity<crate::terminal_view::TerminalView>, text: &str, cx: &App) -> bool {
+    view.read(cx)
+        .screen()
+        .is_some_and(|s| s.cells.iter().any(|row| row.iter().map(|c| c.c).collect::<String>().contains(text)))
+}
+
+/// Right-clicks at `at` and picks the `nth` item of the menu that opens, from the keyboard.
+fn pick_from_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>, nth: usize) {
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        _ = window.draw(cx);
+    });
+    let keys = vec!["down"; nth].join(" ") + " enter";
+    vcx.simulate_keystrokes(&keys);
+    vcx.run_until_parked();
+}
+
+/// The terminal's right-click menu: Copy puts the selection on the clipboard, Paste types the
+/// clipboard into the program.
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn the_terminal_menu_copies_the_selection_and_pastes(cx: &mut TestAppContext) {
+    setup(cx);
+    let (window, view) = terminal_running(cx, "printf 'hello world\\n'; exec cat", "hello world").await;
+    // A double click selects the word under it.
+    let word = point(px(12.), px(10.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+    vcx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: word,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    vcx.simulate_mouse_up(word, MouseButton::Left, Modifiers::default());
+    // Copy on select may have copied it already; the menu has to do it again.
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("before".to_owned())));
+
+    pick_from_menu(cx, window, word, 1);
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("hello"), "Copy, the menu's first item");
+
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("pasted here".to_owned())));
+    pick_from_menu(cx, window, point(px(200.), px(100.)), 2);
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| screen_has(&view, "pasted here", cx)).await;
+
+    drop(view);
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// A program that takes the mouse gets the right click, and no menu opens over it: the keys
+/// that would have picked Paste from a menu reach the program instead.
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn a_program_that_takes_the_mouse_keeps_the_right_click(cx: &mut TestAppContext) {
+    setup(cx);
+    // 1000: report presses and releases. The terminal's own echo shows what is sent back,
+    // the escape as ^[.
+    let (window, view) = terminal_running(cx, "printf '\\033[?1000hmouse on\\n'; exec cat", "mouse on").await;
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("not pasted".to_owned())));
+    pick_from_menu(cx, window, point(px(12.), px(10.)), 2);
+    // The press arrives as ESC [ M.
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| screen_has(&view, "^[[M", cx)).await;
+    assert!(cx.update(|cx| !screen_has(&view, "not pasted", cx)), "a menu opened and pasted");
+
     drop(view);
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
     cx.run_until_parked();

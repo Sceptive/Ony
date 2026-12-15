@@ -3,14 +3,14 @@
 Written on 2026-12-13. Decided on 2026-12-13: SQLite joins phase 1, Oracle ships while its
 driver is in beta, connections can be read-only, and the SSH jump host waits for phase 2.
 
-**Status (2026-12-14):** phase 1 is built and merged, and two things from phase 2 came early:
-the SSH jump host (a tunnel, as RDP and VNC have it) and the query tabs kept with the connection
-across restarts (`OnyDbQueries`). What is left:
+**Status (2026-12-14):** phase 1 is built and merged, and so is most of phase 2: the SSH jump
+host (a tunnel, as RDP and VNC have it), the query tabs kept with the connection across restarts
+(`OnyDbQueries`), MySQL and MariaDB, copying rows and exporting to CSV, and completion of
+database, schema, table and column names. What is left:
 
 - the UI tests with a fake `Session` (step 6); `DbView`'s UI test runs against SQLite instead;
 - checking that restored database tabs reconnect, and how much each driver adds to the package (step 7);
-- the rest of phase 2: MySQL and MariaDB, the other sign-ins, completion of table and column
-  names, copying rows and exporting to CSV;
+- the rest of phase 2: the other sign-ins;
 - Oracle's driver leaving beta, then dropping "(beta)" from the editor.
 
 ## What it is
@@ -232,14 +232,17 @@ Each step is a pull request of its own.
 
 ## Phase 2
 
-- **More engines**: MySQL and MariaDB (`mysql`, MIT or Apache-2.0), then whichever users ask
-  for (ClickHouse, DuckDB, and others).
+- **More engines**: ~~MySQL and MariaDB~~ **done** (2026-12-14, the `mysql` crate, MIT or
+  Apache-2.0, tested against MySQL 8.4 and MariaDB 11.4 by `scripts/mysql-test-server.sh`);
+  then whichever users ask for (ClickHouse, DuckDB, and others).
 - ~~**Through an SSH jump host**~~ **done** (2026-12-13), using the jump connection a
   connection already names (`NXTJumpConnectionId`); SQLite has none.
 - **Other sign-ins**: Windows authentication and Kerberos for SQL Server, Microsoft Entra ID for
   Azure SQL, Oracle wallets.
-- **Comfort**: completion of table and column names, copying rows and exporting a result to
-  CSV. Queries kept across restarts: done, per connection, in the file.
+- ~~**Comfort**~~ **done** (2026-12-14): completion of names as you type, and after a dot what
+  is inside the name before it (an alias's columns too), without parsing the SQL; copying a
+  value, a row or every row from the grid's right-click menu; exporting a result to CSV.
+  Queries kept across restarts, per connection, in the file.
 
 ## Decided
 

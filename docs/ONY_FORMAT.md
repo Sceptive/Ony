@@ -118,14 +118,15 @@ here, and keeping them is what makes a `.ony` save read back as exactly the same
 
 ### Database connections
 
-Ony adds four values of `Protocol`, spelled the way mRemoteNG spells its own: `SQLServer`,
-`PostgreSQL`, `Oracle` and `SQLite`. They are text like every other protocol, so an Ony without
+Ony adds five values of `Protocol`, spelled the way mRemoteNG spells its own: `SQLServer`,
+`PostgreSQL`, `Oracle`, `SQLite` and `MySQL` (MySQL and MariaDB, which speak the same
+protocol). They are text like every other protocol, so an Ony without
 database support keeps them as they are, as it keeps any protocol it does not know. Ony never
 writes `confCons.xml`, so mRemoteNG never sees them.
 
 | Attribute | Meaning | Default |
 |---|---|---|
-| `OnyDbName` | SQL Server and PostgreSQL: the database to start in; Oracle: the service name; SQLite: the file's path | none: the server's default |
+| `OnyDbName` | SQL Server, PostgreSQL and MySQL: the database to start in; Oracle: the service name; SQLite: the file's path | none: the server's default |
 | `OnyDbTls` | `require`, `prefer` or `off`; anything else reads as the default | `require`; `prefer` for Oracle, whose servers mostly listen without TLS |
 | `OnyDbTrustCert` | `true`: accept a server certificate that does not verify | `false` |
 | `OnyDbCertificate` | PostgreSQL with `OnyDbTrustCert`: the SHA-256, lower-case hex, of the certificate the server first showed; another is refused. Not inherited. Empty: the next one is remembered | none |
@@ -133,7 +134,7 @@ writes `confCons.xml`, so mRemoteNG never sees them.
 
 Each has its `Inherit…` partner (`InheritOnyDbName` and so on), so a folder can set them for
 everything in it. `Hostname`, `Port`, `Username` and `Password` are used as for any connection;
-the default ports are 1433, 5432 and 1521, and a SQLite connection uses none of them.
+the default ports are 1433, 5432, 1521 and 3306, and a SQLite connection uses none of them.
 
 ## Scalars
 

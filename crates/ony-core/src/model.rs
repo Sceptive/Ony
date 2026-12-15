@@ -80,7 +80,7 @@ pub const INHERIT_KEEP_AWAKE_ATTRIBUTE: &str = "InheritOnyRdpKeepAwake";
 
 /// The database protocols, named as mRemoteNG names its own. A file without database support
 /// keeps them as text, as it keeps any protocol it does not know.
-pub const DATABASE_PROTOCOLS: [&str; 4] = ["SQLServer", "PostgreSQL", "Oracle", "SQLite"];
+pub const DATABASE_PROTOCOLS: [&str; 5] = ["SQLServer", "PostgreSQL", "Oracle", "SQLite", "MySQL"];
 
 /// A database connection's database: the one to start in (SQL Server, PostgreSQL), the
 /// service name (Oracle) or the file (SQLite).
@@ -613,6 +613,7 @@ pub fn default_port(protocol: &str) -> i64 {
         "SQLServer" => 1433,
         "PostgreSQL" => 5432,
         "Oracle" => 1521,
+        "MySQL" => 3306,
         _ => 0,
     }
 }
@@ -644,6 +645,7 @@ fn default_port_string(protocol: &str) -> &'static str {
         "SQLServer" => "1433",
         "PostgreSQL" => "5432",
         "Oracle" => "1521",
+        "MySQL" => "3306",
         _ => "3389",
     }
 }

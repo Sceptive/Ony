@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Database connections: SQL Server, PostgreSQL, Oracle and SQLite (docs/ONY_DB_PLAN.md).
+//! Database connections: SQL Server, PostgreSQL, Oracle, SQLite, and MySQL and MariaDB
+//! (docs/ONY_DB_PLAN.md).
 //!
 //! An engine's driver is a [`Session`]: the databases it can see, their schemas and objects,
 //! and running SQL. A [`Connection`] owns a session on a thread of its own and answers on
@@ -14,6 +15,8 @@
 //! the servers only when a test names one.
 
 mod connection;
+pub mod export;
+mod mysql;
 #[cfg(feature = "oracle")]
 mod oracle;
 mod postgres;
@@ -23,7 +26,7 @@ mod sqlite;
 mod sqlserver;
 mod value;
 
-pub use connection::Connection;
+pub use connection::{Connection, Lookup};
 pub use value::Value;
 
 use std::fmt;
@@ -37,6 +40,8 @@ pub enum Engine {
     Postgres,
     Oracle,
     Sqlite,
+    /// MySQL and MariaDB, which speak the same protocol.
+    MySql,
 }
 
 impl Engine {
@@ -48,6 +53,7 @@ impl Engine {
             "PostgreSQL" => Some(Engine::Postgres),
             "Oracle" => Some(Engine::Oracle),
             "SQLite" => Some(Engine::Sqlite),
+            "MySQL" => Some(Engine::MySql),
             _ => None,
         }
     }
@@ -59,6 +65,7 @@ impl Engine {
             Engine::Postgres => "PostgreSQL",
             Engine::Oracle => "Oracle",
             Engine::Sqlite => "SQLite",
+            Engine::MySql => "MySQL",
         }
     }
 
@@ -219,6 +226,9 @@ pub trait Session: Send {
     /// The tables and views of a schema, by name; `schema` is empty for an engine without
     /// schemas.
     fn objects(&mut self, database: &str, schema: &str) -> Result<Vec<Object>, String>;
+    /// The column names of a table or view, in their order; `schema` as for
+    /// [`objects`](Session::objects). Empty when there is no such table.
+    fn columns(&mut self, database: &str, schema: &str, table: &str) -> Result<Vec<String>, String>;
     /// Runs SQL, saying what happens through `out`, and returns when it has finished, failed
     /// or been cancelled. The [`Event::Done`], [`Event::Cancelled`] or [`Event::Error`] that
     /// ends it is the caller's to send.
@@ -245,6 +255,7 @@ pub(crate) fn open_session(target: &Target) -> Result<Box<dyn Session>, String> 
         Some(Engine::Sqlite) => Ok(Box::new(sqlite::SqliteSession::open(target)?)),
         Some(Engine::Postgres) => Ok(Box::new(postgres::PgSession::open(target)?)),
         Some(Engine::SqlServer) => Ok(Box::new(sqlserver::MssqlSession::open(target)?)),
+        Some(Engine::MySql) => Ok(Box::new(mysql::MysqlSession::open(target)?)),
         #[cfg(feature = "oracle")]
         Some(Engine::Oracle) => Ok(Box::new(oracle::OracleSession::open(target)?)),
         #[cfg(not(feature = "oracle"))]
@@ -297,7 +308,7 @@ mod tests {
 
     #[test]
     fn protocol_names_go_both_ways() {
-        for e in [Engine::SqlServer, Engine::Postgres, Engine::Oracle, Engine::Sqlite] {
+        for e in [Engine::SqlServer, Engine::Postgres, Engine::Oracle, Engine::Sqlite, Engine::MySql] {
             assert_eq!(Engine::from_protocol(e.protocol()), Some(e));
         }
         assert_eq!(Engine::from_protocol("RDP"), None);

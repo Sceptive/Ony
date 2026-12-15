@@ -37,6 +37,10 @@ futures-util = { version = "0.3", default-features = false }
 # `tds80`, tiberius's default, which also allows SQL Server 2022's strict encryption.
 tiberius = { version = "0.13", default-features = false, features = ["tds80", "rustls", "sql-browser-tokio"] }
 tokio-util = { version = "0.7", features = ["compat"] }
+# MySQL and MariaDB: the `mysql` crate, synchronous, which suits a session that has a thread of
+# its own; pure Rust (`minimal-rust`: flate2's Rust backend) and TLS through rustls on aws-lc-rs,
+# like the others. MIT or Apache-2.0.
+mysql = { version = "=28.0.4", default-features = false, features = ["minimal-rust", "rustls-tls"] }
 # The channels a session's thread answers on, which the window awaits. Already in the lock
 # through futures, which ony-app uses.
 futures-channel = "0.3"

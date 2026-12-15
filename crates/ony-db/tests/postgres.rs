@@ -116,6 +116,10 @@ fn the_object_list_shows_databases_schemas_and_tables() {
             Object { name: "totals".into(), kind: ObjectKind::View },
         ]
     );
+    assert_eq!(
+        block_on(conn.columns("shop", "ony_fixture", "big_orders")).unwrap().unwrap(),
+        ["id", "customer", "total", "placed"]
+    );
 }
 
 #[test]

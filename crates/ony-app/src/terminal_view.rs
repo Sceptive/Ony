@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use futures::channel::mpsc;
 use futures::StreamExt;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -24,6 +25,7 @@ use ony_term::{Command, CursorStyle, Key, Named, Notice, Rgb8, Screen, SelectKin
 
 use crate::app::{Copy, Paste};
 use crate::prefs::Prefs;
+use crate::strings::t;
 
 /// Font and cell metrics, from the font and size.
 #[derive(Clone)]
@@ -306,6 +308,8 @@ impl TerminalView {
             if session.mouse(button, Action::Press, line, col, None, mods(&event.modifiers)) {
                 self.reported_button = Some(button);
             }
+            // The program has the right button, so the menu does not open.
+            cx.stop_propagation();
             return;
         }
         match event.button {
@@ -604,7 +608,27 @@ impl Render for TerminalView {
                         .child(text),
                 )
             })
+            .context_menu(context_menu(cx.entity().downgrade(), self.focus.clone()))
             .into_any_element()
+    }
+}
+
+/// The menu of a right click (or Shift-F10): Copy, when something is selected, and Paste, when
+/// the clipboard holds text. A program that takes the mouse (htop, vim) gets the right click
+/// instead, unless Shift is held, as for selecting.
+fn context_menu(
+    view: WeakEntity<TerminalView>,
+    focus: FocusHandle,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _, cx| {
+        let selected = view
+            .upgrade()
+            .and_then(|v| v.read(cx).session.as_ref().and_then(Session::selection_text))
+            .is_some_and(|t| !t.is_empty());
+        let pastable = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
+        menu.action_context(focus.clone())
+            .menu_with_disabled(t("Ony.Menu.Copy"), Box::new(Copy), !selected)
+            .menu_with_disabled(t("Ony.Menu.Paste"), Box::new(Paste), !pastable)
     }
 }
 

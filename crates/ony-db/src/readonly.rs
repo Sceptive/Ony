@@ -5,7 +5,7 @@
 //! connections"): does this only read?
 //!
 //! It is the second of two layers. The first is the session itself, opened read-only where the
-//! engine enforces that (PostgreSQL, Oracle, SQLite); SQL Server has no such setting, and
+//! engine enforces that (PostgreSQL, Oracle, SQLite, MySQL and MariaDB); SQL Server has no such setting, and
 //! there this check and the login's own permissions are all there is. So the check leans one
 //! way: whatever it cannot show to be a query counts as a change, and the person is asked.
 //!
@@ -14,7 +14,7 @@
 //! enforces read-only; SQL Server's functions cannot change data at all.
 
 use sqlparser::ast::{Query, SetExpr, Statement};
-use sqlparser::dialect::{Dialect, MsSqlDialect, OracleDialect, PostgreSqlDialect, SQLiteDialect};
+use sqlparser::dialect::{Dialect, MsSqlDialect, MySqlDialect, OracleDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
 
 use crate::Engine;
@@ -42,6 +42,7 @@ fn dialect(engine: Engine) -> Box<dyn Dialect> {
         Engine::Postgres => Box::new(PostgreSqlDialect {}),
         Engine::Oracle => Box::new(OracleDialect),
         Engine::Sqlite => Box::new(SQLiteDialect {}),
+        Engine::MySql => Box::new(MySqlDialect {}),
     }
 }
 
@@ -104,7 +105,7 @@ fn set_reads(body: &SetExpr) -> bool {
 mod tests {
     use super::*;
 
-    const ALL: [Engine; 4] = [Engine::SqlServer, Engine::Postgres, Engine::Oracle, Engine::Sqlite];
+    const ALL: [Engine; 5] = [Engine::SqlServer, Engine::Postgres, Engine::Oracle, Engine::Sqlite, Engine::MySql];
 
     #[test]
     fn queries_read_in_every_dialect() {

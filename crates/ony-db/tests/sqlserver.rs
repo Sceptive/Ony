@@ -130,6 +130,8 @@ fn the_object_list_shows_databases_schemas_and_tables() {
             Object { name: "orders".into(), kind: ObjectKind::Table },
         ]
     );
+    let columns = block_on(conn.columns("ony_fixture", "sales", "orders")).unwrap().unwrap();
+    assert_eq!(&columns[..4], ["id", "customer", "total", "placed"]);
 }
 
 #[test]

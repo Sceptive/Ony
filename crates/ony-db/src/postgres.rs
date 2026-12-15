@@ -226,6 +226,18 @@ impl Session for PgSession {
             .collect())
     }
 
+    fn columns(&mut self, database: &str, schema: &str, table: &str) -> Result<Vec<String>, String> {
+        let rows = self.strings(
+            database,
+            "SELECT a.attname::text FROM pg_attribute a \
+             JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped \
+             ORDER BY a.attnum",
+            &[&schema, &table],
+        )?;
+        Ok(rows.into_iter().map(|mut r| r.remove(0)).collect())
+    }
+
     fn run(&mut self, run: &Run, out: &mut dyn FnMut(Event)) -> Result<(), RunError> {
         self.client(&run.database).map_err(RunError::Failed)?;
         let name = if run.database.is_empty() { self.home.clone() } else { run.database.clone() };
