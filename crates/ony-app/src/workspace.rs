@@ -254,6 +254,9 @@ pub struct Workspace {
 #[derive(Clone, Copy)]
 pub(crate) struct SidebarEdge;
 
+/// The widest a tab's title is shown, in points; a longer one ends in an ellipsis.
+const TAB_TITLE_MAX_WIDTH: f32 = 240.;
+
 impl Workspace {
     pub fn new(started: startup::Startup, window: &mut Window, cx: &mut Context<Self>) -> Workspace {
         let created = started.path.clone().zip(started.created);
@@ -2897,18 +2900,33 @@ impl Workspace {
                             let savable = self.can_save_tab(id);
                             // The menu is on the label: a Tab with a menu would be no Tab, and
                             // the tab bar takes only those.
+                            // A title is the session's own (a terminal's can be a whole
+                            // command line): cut to a tab's width, in full on hover.
+                            let full = label.clone();
                             Tab::new()
                                 .aria_label(label.clone())
-                                .child(div().child(label).context_menu(move |menu, _, _| {
-                                    let ws = ws.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(t("Ony.Menu.SaveTabAsConnection"))
-                                            .disabled(!savable)
-                                            .on_click(move |_, window, cx| {
-                                                let _ = ws.update(cx, |w, cx| w.save_tab_as_connection(id, window, cx));
-                                            }),
-                                    )
-                                }))
+                                .child(
+                                    div()
+                                        .id(("tab-title", id as usize))
+                                        .max_w(px(TAB_TITLE_MAX_WIDTH))
+                                        .truncate()
+                                        .child(label)
+                                        .tooltip(move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                                        })
+                                        .context_menu(move |menu, _, _| {
+                                            let ws = ws.clone();
+                                            menu.item(
+                                                PopupMenuItem::new(t("Ony.Menu.SaveTabAsConnection"))
+                                                    .disabled(!savable)
+                                                    .on_click(move |_, window, cx| {
+                                                        let _ = ws.update(cx, |w, cx| {
+                                                            w.save_tab_as_connection(id, window, cx)
+                                                        });
+                                                    }),
+                                            )
+                                        }),
+                                )
                                 .suffix(
                                     Button::new(("close", id as usize))
                                         .ghost()
