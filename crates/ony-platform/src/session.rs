@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! What the login session is doing, for locking open files (docs/ONY_SEC_PLAN.md, S3): how
+//! What the login session is doing, for locking open files (README, Security): how
 //! long since the person last touched the keyboard or pointer, and whether the screen is
 //! locked. macOS answers both; elsewhere there is no answer, and the app falls back on its
 //! own last key press and on noticing a sleep.

@@ -214,7 +214,7 @@ pub struct Workspace {
 
     /// A master password to show once: a file just created or protected anew.
     pub(crate) shown_password: Option<(PathBuf, Created)>,
-    /// Whether the window was last kept out of screen capture (S7); None before the first frame.
+    /// Whether the window was last kept out of screen capture; None before the first frame.
     capture_hidden: Option<bool>,
     /// A conversion that just happened, as (the confCons.xml, the .ony): said once in a strip
     /// the person dismisses. Not state that outlives the window, so there is no banner.
@@ -1392,8 +1392,7 @@ impl Workspace {
         self.shown_password.is_some() || !self.pending.is_empty() || window.has_active_dialog(cx)
     }
 
-    /// Keeps the window out of screen capture as Settings › Security says (docs/ONY_SEC_PLAN.md,
-    /// S7), telling the system only when that changes.
+    /// Keeps the window out of screen capture as Settings › Security says, telling the system only when that changes.
     fn keep_from_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hidden = match Prefs::global(cx).hide_from_capture().as_str() {
             "always" => true,

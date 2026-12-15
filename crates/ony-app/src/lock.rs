@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! Locking an open file (docs/ONY_SEC_PLAN.md, S3): after a while without input, when the
+//! Locking an open file (README, Security): after a while without input, when the
 //! screen locks or the Mac sleeps, or from File › Lock. A locked window keeps only the file's
 //! bytes; the document, its master password and its keys are dropped (and zeroed). Its open
 //! sessions keep running behind a lock pane, and unlocking shows them again without reopening

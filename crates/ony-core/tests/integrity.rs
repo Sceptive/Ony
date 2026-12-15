@@ -2,7 +2,7 @@
 // Ony
 
 //! Argon2id file keys and the signature that catches a file changed without its password
-//! (docs/ONY_SEC_PLAN.md, S1 and S2).
+//! (docs/ONY_FORMAT.md, Encryption).
 
 use ony_core::crypto::{Scheme, PROTECTED_MARKER, SIGNED_MARKER};
 use ony_core::document::Integrity;

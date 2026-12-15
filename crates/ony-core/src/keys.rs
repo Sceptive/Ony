@@ -2,8 +2,8 @@
 // Ony
 
 //! The keys a file's secrets are sealed with, and the signature that shows the file was not
-//! changed by someone without its password. `docs/ONY_FORMAT.md` and `docs/ONY_SEC_PLAN.md`
-//! (S1, S2) describe the format.
+//! changed by someone without its password. `docs/ONY_FORMAT.md` (Encryption) describes the
+//! format.
 //!
 //! - **PBKDF2-SHA1**, mRemoteNG's: each stored value's cipher key is PBKDF2-HMAC-SHA1 of the
 //!   password over that value's own salt. What every file without a `kdf` line uses.
