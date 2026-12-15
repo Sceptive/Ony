@@ -435,7 +435,7 @@ pub fn open_file(cx: &mut App) {
 /// mRemoteNXT does.
 pub fn quit(cx: &mut App) {
     let all = workspaces(cx);
-    let sessions: usize = all.iter().map(|(_, ws)| ws.read(cx).session_count()).sum();
+    let sessions: usize = all.iter().map(|(_, ws)| ws.read(cx).session_count(cx)).sum();
     let unsaved = all.iter().any(|(_, ws)| ws.read(cx).is_dirty());
     for (_, ws) in &all {
         ws.update(cx, |w, cx| w.persist_sessions(cx));

@@ -73,6 +73,8 @@ pub(crate) enum Body {
     Web(Entity<crate::web_view::WebTab>),
     /// A database: its objects, a query and its results.
     Database(Entity<crate::db_view::DbView>),
+    /// The file manager: two panes, each this computer or a server.
+    Files(Entity<crate::files_view::FilesView>),
     /// A connection that could not start, with the reason.
     Message(String),
 }
@@ -204,6 +206,9 @@ pub struct Workspace {
 
     paths: Arc<Paths>,
     asks: mpsc::UnboundedSender<(Ask, u64)>,
+    /// SFTP opens the file manager rather than the `sftp` command. Until it can copy
+    /// (docs/ONY_NFM_FEATURE_PLAN.md, step 4) only with ONY_FILE_MANAGER=1, to try it.
+    pub(crate) file_manager: bool,
     pub(crate) pending: Vec<Pending>,
     pub(crate) answer: Entity<InputState>,
     answer_masked: bool,
@@ -394,6 +399,7 @@ impl Workspace {
             lock_watch: None,
             paths: Arc::new(Paths::detect()),
             asks,
+            file_manager: std::env::var("ONY_FILE_MANAGER").is_ok_and(|v| v == "1"),
             pending: Vec::new(),
             answer,
             answer_masked: false,
@@ -577,8 +583,13 @@ impl Workspace {
     }
 
     /// The connections open (tabs still running).
-    pub fn session_count(&self) -> usize {
-        self.tabs.iter().filter(|t| matches!(t.body, Body::Terminal(_) | Body::Rdp(_) | Body::Vnc(_))).count()
+    pub fn session_count(&self, cx: &App) -> usize {
+        let counts = |t: &&OpenTab| match &t.body {
+            Body::Terminal(_) | Body::Rdp(_) | Body::Vnc(_) => true,
+            Body::Files(v) => v.read(cx).connected(),
+            _ => false,
+        };
+        self.tabs.iter().filter(counts).count()
     }
 
     pub(crate) fn doc(&self) -> Option<&Document> {
@@ -824,7 +835,7 @@ impl Workspace {
     ) -> bool {
         self.persist_sessions(cx);
         self.keep_all_queries(cx);
-        let sessions = self.session_count();
+        let sessions = self.session_count(cx);
         if sessions == 0 && !self.dirty {
             app::window_closed(handle, cx);
             return true;
@@ -1048,6 +1059,11 @@ impl Workspace {
             let view = cx.new(|cx| crate::web_view::WebTab::new(target, window, cx));
             return Some((name, panel, Body::Web(view), None));
         }
+        if sftp && self.file_manager && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Ssh {
+            let title = c.get(node).map(|n| n.name().to_owned()).unwrap_or_default();
+            let view = cx.new(|cx| crate::files_view::FilesView::new(source, title, window, cx));
+            return Some((name, panel, Body::Files(view), None));
+        }
         let asks = self.asks.clone();
         let started = connect::start(doc, node, sftp, &self.paths, move |ask| {
             let _ = asks.unbounded_send((ask, tab));
@@ -1207,6 +1223,17 @@ impl Workspace {
             ));
             return;
         }
+        if let Some(Body::Files(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
+            let view = view.clone();
+            self._subscriptions.push(cx.subscribe_in(
+                &view,
+                window,
+                move |w, v, event: &crate::files_view::FilesEvent, window, cx| w.on_files(id, v, event, window, cx),
+            ));
+            // Only now is there someone to ask for the connection.
+            view.update(cx, |v, cx| v.start(window, cx));
+            return;
+        }
         if let Some(Body::Vnc(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
             let view = view.clone();
             self._subscriptions.push(cx.subscribe_in(
@@ -1263,6 +1290,107 @@ impl Workspace {
             }
             TerminalEvent::Title => cx.notify(),
         }));
+    }
+
+    /// What a file manager's tab cannot do itself, for want of the connection file: say which
+    /// connections there are, and start ssh to one.
+    fn on_files(
+        &mut self,
+        tab: u64,
+        view: &Entity<crate::files_view::FilesView>,
+        event: &crate::files_view::FilesEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::files_view::FilesEvent;
+        // A tab connected again has another view; this one's questions are nobody's.
+        let current =
+            self.tabs.iter().find(|t| t.id == tab).is_some_and(|t| matches!(&t.body, Body::Files(v) if v == view));
+        if !current {
+            return;
+        }
+        // Whatever a pane's ssh asked is void once the pane starts another or none.
+        let mut void = |pane: u64| {
+            self.pending.retain(|p| p.tab != tab || p.ask.pane.as_ref().map(|(id, _)| *id) != Some(pane));
+        };
+        match event {
+            FilesEvent::Choose(pane) => {
+                let places = self.ssh_connections();
+                view.update(cx, |v, cx| v.show_places(*pane, places, window, cx));
+            }
+            FilesEvent::Left(pane) => void(*pane),
+            FilesEvent::Forget { host, pane, to } => {
+                match ony_ssh::host_keys::forget(&self.paths.data.join("known_hosts"), host) {
+                    Ok(()) => self.start_pane(tab, view, *pane, *to, window, cx),
+                    Err(e) => self.save_error = Some(e),
+                }
+            }
+            FilesEvent::Connect { pane, to } => {
+                void(*pane);
+                self.start_pane(tab, view, *pane, *to, window, cx);
+            }
+            FilesEvent::Close => {
+                self.close_id(tab, cx);
+                if let Some(next) = self.active {
+                    self.activate(next, window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_pane(
+        &mut self,
+        tab: u64,
+        view: &Entity<crate::files_view::FilesView>,
+        pane: u64,
+        to: Source,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = match to {
+            Source::File(n) => self.doc.as_ref().map(|d| (d, n)),
+            Source::Quick(n) => self.quick_doc.as_ref().map(|d| (d, n)),
+            Source::Local => None,
+        };
+        let found = found.and_then(|(d, n)| Some((d, n, d.cons().get(n)?.name().to_owned())));
+        let opened = match found {
+            // Removed from the file, or the file is locked.
+            None => Err(t("Ony.Files.NoConnection").to_owned()),
+            Some((doc, node, name)) => {
+                let asks = self.asks.clone();
+                connect::sftp(doc, node, &self.paths, move |ask| {
+                    let _ = asks.unbounded_send((Ask { pane: Some((pane, name.clone())), ..ask }, tab));
+                })
+                .map_err(|e| e.to_string())
+            }
+        };
+        view.update(cx, |v, cx| v.connecting(pane, opened, window, cx));
+    }
+
+    /// The file's SSH connections, in the tree's order: the folders each is in, its name, and
+    /// where it is.
+    fn ssh_connections(&self) -> Vec<(String, String, Source)> {
+        let Some(c) = self.doc.as_ref().map(|d| d.cons()) else { return Vec::new() };
+        let ssh = |n: &NodeId| {
+            c.get(*n).is_some_and(|x| !x.is_container()) && ony_ssh::session::kind(c, *n) == ony_ssh::session::Kind::Ssh
+        };
+        c.all_nodes()
+            .into_iter()
+            .filter(ssh)
+            .map(|n| {
+                let name = c.get(n).map(|x| x.name().to_owned()).unwrap_or_default();
+                let mut folders = String::new();
+                let mut at = c.parent(n);
+                while let Some(f) = at {
+                    if let Some(x) = c.get(f) {
+                        folders = format!("{} / {folders}", x.name());
+                    }
+                    at = c.parent(f);
+                }
+                (folders, name, Source::File(n))
+            })
+            .collect()
     }
 
     /// Starts a tab's connection again, in the same tab.
@@ -1405,15 +1533,17 @@ impl Workspace {
         }
     }
 
-    /// Opens the first connection called `name`, or a local shell for "Shell". For the
+    /// Opens the first connection called `name`, or a local shell for "Shell", or its SFTP
+    /// tab for "name (SFTP)". For the
     /// screenshot tool and tests.
     #[allow(dead_code)]
     pub fn open_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if name == "Shell" {
             return self.open_shell(window, cx);
         }
+        let (name, sftp) = name.strip_suffix(" (SFTP)").map_or((name, false), |n| (n, true));
         if let Some(node) = self.find_named(name) {
-            self.open(node, false, window, cx);
+            self.open(node, sftp, window, cx);
         }
     }
 
@@ -1814,6 +1944,10 @@ impl Workspace {
                 let focus = view.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             }
+            Body::Files(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
             Body::Message(_) => {}
         }
         cx.notify();
@@ -2053,11 +2187,11 @@ impl Workspace {
         let (user_tx, user_rx) = std::sync::mpsc::channel();
         if user {
             let prompt = tf("Ony.Prompt.UserFor", &[&host]);
-            self.on_ask(Ask { prompt, reply: user_tx, visible: true }, tab, window, cx);
+            self.on_ask(Ask { prompt, reply: user_tx, visible: true, pane: None }, tab, window, cx);
         }
         let (password_tx, password_rx) = std::sync::mpsc::channel();
         let prompt = tf("Ony.Prompt.PasswordFor", &[&host]);
-        self.on_ask(Ask { prompt, reply: password_tx, visible: false }, tab, window, cx);
+        self.on_ask(Ask { prompt, reply: password_tx, visible: false, pane: None }, tab, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             // The bar answers on its own clock: looked at until both are in or refused.
             let answer = async |rx: &std::sync::mpsc::Receiver<Option<String>>| loop {
@@ -2093,7 +2227,7 @@ impl Workspace {
     pub fn simulate_ask(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active else { return };
         let (reply, _) = std::sync::mpsc::channel();
-        self.on_ask(Ask { prompt: prompt.to_owned(), reply, visible: false }, tab, window, cx);
+        self.on_ask(Ask { prompt: prompt.to_owned(), reply, visible: false, pane: None }, tab, window, cx);
         let focused = self.answer.read(cx).focus_handle(cx).is_focused(window);
         eprintln!("answer box focused: {focused}");
     }
@@ -2122,7 +2256,15 @@ impl Workspace {
         // to its next way of logging on and asks again, until the server ends it with "Too
         // many authentication failures". Closing the tab stops ssh (and a tunnel's).
         if !accept {
-            self.close_id(p.tab, cx);
+            // In the file manager only the pane: the other one may be at work.
+            if let Some((pane, _)) = p.ask.pane {
+                self.pending.retain(|q| q.tab != p.tab || q.ask.pane.as_ref().map(|(id, _)| *id) != Some(pane));
+                if let Some(Body::Files(view)) = self.tabs.iter().find(|t| t.id == p.tab).map(|t| &t.body) {
+                    view.clone().update(cx, |v, cx| v.give_up(pane, cx));
+                }
+            } else {
+                self.close_id(p.tab, cx);
+            }
             if let Some(next) = self.active {
                 self.activate(next, window, cx);
             }
@@ -2136,6 +2278,9 @@ impl Workspace {
             // Another question waits (the next hop's password, say): it gets the keyboard.
             self.answer.update(cx, |s, cx| s.focus(window, cx));
         } else if let Some(Body::Terminal(view)) = self.active_tab().map(|t| &t.body) {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        } else if let Some(Body::Files(view)) = self.active_tab().map(|t| &t.body) {
             let focus = view.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         }
@@ -2675,6 +2820,8 @@ impl Workspace {
     fn render_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.pending.first()?;
         let tab = self.tabs.iter().find(|t| t.id == p.tab).map(|t| t.name.clone()).unwrap_or_default();
+        // Two servers in one tab: which of them asks.
+        let tab = p.ask.pane.as_ref().map_or(tab, |(_, name)| name.clone().into());
         if let Some(q) = ony_ssh::host_keys::question(&p.ask.prompt) {
             return Some(
                 div()
@@ -2939,6 +3086,7 @@ impl Workspace {
             Some(OpenTab { body: Body::Database(view), .. }) => {
                 div().size_full().child(view.clone()).into_any_element()
             }
+            Some(OpenTab { body: Body::Files(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
             Some(OpenTab { body: Body::Message(m), id, .. }) => {
                 let id = *id;
                 div()

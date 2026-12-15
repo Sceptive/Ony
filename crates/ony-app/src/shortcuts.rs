@@ -154,7 +154,8 @@ impl Workspace {
             Some(Body::Vnc(v)) => v.read(cx).ended(),
             Some(Body::Database(v)) => v.read(cx).failed(),
             Some(Body::Message(_)) => true,
-            Some(Body::Web(_)) | None => false,
+            // A pane that lost its server is connected again by the view, which gets the key.
+            Some(Body::Web(_) | Body::Files(_)) | None => false,
         }
     }
 }

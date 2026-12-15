@@ -45,7 +45,7 @@ shell to run it in; an SSH tab does).
 | letters | jump to the name that starts with them; Esc ends it |
 | F5 / F6 | copy / move to the other pane (F6 within one folder renames) |
 | F7 / F8, Delete | new folder / delete |
-| F9 | the menu: sort, hidden files, copy path |
+| F9 | the menu: sort, hidden files, go to a folder, copy path |
 | F10 | close the tab |
 | Alt-F1 / Alt-F2 | choose what the left / right pane shows |
 | Ctrl-R | read the folder again, or reconnect a pane that lost its server |
@@ -140,8 +140,11 @@ goes through this computer in this plan.
 
 ### In the app
 
-- **`crates/ony-app/src/files_view.rs`**: the tab, with a new `Body::Files`. The lists use
-  gpui-component's `DataTable`, as the database tab does, which draws only the rows on screen.
+- **`crates/ony-app/src/files_view.rs`**: the tab, with a new `Body::Files`; what a pane lists,
+  its order and its marks are in `files_list.rs`, without GPUI. The lists use GPUI's
+  `uniform_list`, which draws only the rows on screen. (Not gpui-component's `DataTable`, as first
+  planned: it has a selection and keys of its own, which the cursor and the marks would fight.)
+- **Until step 4** the tab opens only when Ony is started with `ONY_FILE_MANAGER=1`.
 - **The same entry point**: "Transfer files (SFTP)" and tabs saved as SFTP open it, so saved
   sessions still work. The left pane is the connection and the right is this computer. The last
   folders are kept in the preferences, not in the connection file.
@@ -181,7 +184,8 @@ Each step is a branch and pull request of its own, and leaves Ony working.
 2. **`feat/sftp-transfers`**: the queue, with conflicts, resume, safe writes and server to
    server, all tested without a window.
 3. **`feat/sftp-panes`**: the tab with two panes: browsing, selecting, new folder, rename,
-   delete, choosing each pane's place, and the keys. Not yet reachable from the menu.
+   delete, choosing each pane's place, and the keys. Not yet reachable from the menu. The last
+   folders, and asking before a tab with work under way closes, come with step 4.
 4. **`feat/sftp-manager`**: F5 and F6 with progress and questions, then the menu entry and
    saved tabs switch over. **The request is met here**, and the `sftp` command is removed.
 5. **`feat/sftp-drag`**: dragging between panes and from the system's file manager.

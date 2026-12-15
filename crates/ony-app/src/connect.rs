@@ -52,6 +52,8 @@ pub enum ConnectError {
     Command(#[from] ony_ssh::CommandError),
     #[error("{0}")]
     Askpass(#[from] ony_ssh::askpass::AskpassError),
+    #[error("{0}")]
+    Sftp(#[from] ony_sftp::Error),
     #[error("could not write the ssh configuration: {0}")]
     Io(#[from] std::io::Error),
     #[error("{0} connections are not available in this version")]
@@ -68,6 +70,8 @@ pub struct Ask {
     /// The answer is shown as it is typed (a user name); otherwise the prompt decides, and
     /// anything but a yes/no question is hidden.
     pub visible: bool,
+    /// In a file manager's tab, the pane whose ssh asks: its id and its connection's name.
+    pub pane: Option<(u64, String)>,
 }
 
 pub fn start(
@@ -95,6 +99,28 @@ pub fn start(
     command::write_files(&launch)?;
     let (broker, extra) = askpass(doc, &p, paths, ask)?;
     Ok(Started { command: to_command(launch, extra), broker: Some(broker), tunnel: None })
+}
+
+/// An SFTP session to `node` for a pane of the file manager, with the broker that answers its
+/// questions. ssh runs when this returns; logging on is [`ony_sftp::Starting::finish`]'s.
+pub fn sftp(
+    doc: &Document,
+    node: NodeId,
+    paths: &Paths,
+    ask: impl Fn(Ask) + Send + Sync + 'static,
+) -> Result<(ony_sftp::Starting, Broker), ConnectError> {
+    let cons = doc.cons();
+    if kind(cons, node) != Kind::Ssh {
+        return Err(ConnectError::Unsupported);
+    }
+    let home = home_dir();
+    let p = plan(cons, node, home.as_deref());
+    let env = Environment::detect(&paths.data, &paths.runtime.join("ssh"))?;
+    std::fs::create_dir_all(&paths.data)?;
+    let launch = command::sftp_subsystem(&env, &p.target, &p.hops)?;
+    command::write_files(&launch)?;
+    let (broker, extra) = askpass(doc, &p, paths, ask)?;
+    Ok((ony_sftp::Starting::spawn(&launch, &extra)?, broker))
 }
 
 /// Whether a connection opens through an SSH tunnel: one that is not SSH, that Ony can tunnel
@@ -164,7 +190,7 @@ fn askpass(
             return stored;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        ask(Ask { prompt: prompt.to_owned(), reply: tx, visible: false });
+        ask(Ask { prompt: prompt.to_owned(), reply: tx, visible: false, pane: None });
         rx.recv().ok().flatten()
     });
     let broker = Broker::start(&paths.runtime.join("askpass"), handler)?;
