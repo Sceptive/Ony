@@ -13,6 +13,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc;
 use futures::StreamExt;
@@ -88,6 +89,10 @@ pub struct TerminalView {
     selecting: bool,
     /// Text an input method is composing, shown at the cursor.
     marked: Option<String>,
+    /// When input was first sent that the program has not answered since: no output came
+    /// after it. A connection that has stopped answering (a dropped network, a hung server)
+    /// echoes nothing back.
+    unanswered_since: Option<Instant>,
 }
 
 impl TerminalView {
@@ -137,6 +142,7 @@ impl TerminalView {
             reported_button: None,
             selecting: false,
             marked: None,
+            unanswered_since: None,
         };
         view.apply_prefs(cx);
         view
@@ -187,6 +193,23 @@ impl TerminalView {
         self.exited.is_some() || self.session.is_none()
     }
 
+    /// How long input sent to the program has gone unanswered, if it has: nothing came back
+    /// since it was sent.
+    pub fn unanswered_for(&self) -> Option<Duration> {
+        self.unanswered_since.map(|since| since.elapsed())
+    }
+
+    /// Input went to the program: it is unanswered until the program prints something.
+    fn sent_input(&mut self) {
+        self.unanswered_since.get_or_insert_with(Instant::now);
+    }
+
+    /// For the tests: input sent `ago`, still unanswered.
+    #[cfg(test)]
+    pub(crate) fn unanswered_since_for_test(&mut self, ago: Duration) {
+        self.unanswered_since = Some(Instant::now() - ago);
+    }
+
     /// Sends text to the program as if typed. For the screenshot tool and tests.
     #[allow(dead_code)]
     pub fn type_text(&self, text: &str) {
@@ -196,6 +219,8 @@ impl TerminalView {
     }
 
     fn on_wake(&mut self, cx: &mut Context<Self>) {
+        // The program printed something (or ended): it is answering.
+        self.unanswered_since = None;
         let Some(session) = &mut self.session else { return };
         for notice in session.notices() {
             match notice {
@@ -258,6 +283,7 @@ impl TerminalView {
         };
         if session.key(&key, mods) {
             session.clear_selection();
+            self.sent_input();
             cx.stop_propagation();
             cx.notify();
         }
@@ -273,6 +299,7 @@ impl TerminalView {
         if let (Some(s), Some(text)) = (&self.session, cx.read_from_clipboard().and_then(|c| c.text())) {
             s.clear_selection();
             s.paste(&text);
+            self.sent_input();
             cx.notify();
         }
     }
@@ -330,6 +357,7 @@ impl TerminalView {
             MouseButton::Middle => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     session.paste(&text);
+                    self.sent_input();
                 }
             }
             _ => {}
@@ -476,6 +504,7 @@ impl EntityInputHandler for TerminalView {
             if !text.is_empty() {
                 s.key(&Key::Text(text.to_owned()), ony_term::Modifiers::default());
                 s.clear_selection();
+                self.sent_input();
             }
         }
         cx.notify();

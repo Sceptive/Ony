@@ -12,13 +12,14 @@
 //! A shortcut is kept as text, `ctrl-alt-shift-cmd-fn-<key>` with the modifiers it has in
 //! that order (`ctrl-w`, `ctrl-shift-f5`); "" is none.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 
+use crate::dialogs::{self, Choice, Style};
 use crate::prefs::Prefs;
-use crate::strings::t;
+use crate::strings::{t, tf};
 use crate::workspace::{Body, Workspace};
 
 /// A shortcut Settings can change.
@@ -29,6 +30,10 @@ pub struct Shortcut {
 }
 
 pub const CLOSE_TAB: Shortcut = Shortcut { pref: "closeTabShortcut", default: "ctrl-w" };
+/// How long typed input has to go unanswered before Ctrl-R offers to reconnect a running
+/// terminal: longer than a slow link takes to echo a key.
+pub const UNANSWERED: Duration = Duration::from_secs(3);
+
 pub const RECONNECT: Shortcut = Shortcut { pref: "reconnectShortcut", default: "ctrl-r" };
 
 /// A keystroke as a shortcut is kept.
@@ -137,12 +142,48 @@ impl Workspace {
             return true;
         }
         if matches(&RECONNECT, k, cx) {
-            let Some(id) = self.active.filter(|id| self.tab_ended(*id, cx)) else { return false };
-            self.reconnect(id, window, cx);
-            cx.notify();
-            return true;
+            let Some(id) = self.active else { return false };
+            if self.tab_ended(id, cx) {
+                self.reconnect(id, window, cx);
+                cx.notify();
+                return true;
+            }
+            // Still running but not answering (a dropped network, a hung server): asked
+            // first, as reconnecting ends the session. Otherwise the key is the session's.
+            if let Some(silent) = self.tab_unanswered(id, cx) {
+                self.ask_reconnect_unanswered(id, silent, window, cx);
+                return true;
+            }
+            return false;
         }
         false
+    }
+
+    /// How long a terminal tab's session has not answered what was typed into it, when that
+    /// is at least [`UNANSWERED`].
+    pub(crate) fn tab_unanswered(&self, id: u64, cx: &App) -> Option<Duration> {
+        match self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
+            Some(Body::Terminal(v)) => v.read(cx).unanswered_for().filter(|d| *d >= UNANSWERED),
+            _ => None,
+        }
+    }
+
+    /// Asks whether to end a session that does not answer and connect again.
+    fn ask_reconnect_unanswered(&mut self, id: u64, silent: Duration, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.tabs.iter().find(|t| t.id == id).map(|t| self.tab_label(t, cx)).unwrap_or_default();
+        let ws = cx.entity().downgrade();
+        dialogs::ask(
+            window,
+            cx,
+            t("Ony.Tab.Unanswered.Title"),
+            tf("Ony.Tab.Unanswered.Body", &[&name, &silent.as_secs().to_string()]),
+            vec![
+                Choice::cancel(t("Ony.Tab.Unanswered.Wait")),
+                Choice::new(t("Ony.Tab.Reconnect"), Style::Primary, move |window, cx| {
+                    let _ = ws.update(cx, |w, cx| w.reconnect(id, window, cx));
+                }),
+            ],
+        );
     }
 
     /// Whether a tab's session has ended: its program exited, the remote desktop

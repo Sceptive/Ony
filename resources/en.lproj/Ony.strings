@@ -123,6 +123,9 @@
 "Ony.Tab.Ended" = "The connection has ended.";
 "Ony.Tab.EndedCode" = "The connection has ended (exit code %@).";
 "Ony.Tab.Reconnect" = "Reconnect";
+"Ony.Tab.Unanswered.Title" = "Reconnect?";
+"Ony.Tab.Unanswered.Body" = "%@ has not answered what you typed for %@ seconds; the connection may have dropped or the server may hang. Reconnecting ends this session and starts it again.";
+"Ony.Tab.Unanswered.Wait" = "Keep waiting";
 "Ony.Tab.SettingsChanged" = "This connection's settings changed. Reconnect to use them.";
 "Ony.Prompt.Asks" = "%@ asks:";
 "Ony.Prompt.Confirm" = "Type yes or no, or the fingerprint.";
@@ -355,8 +358,8 @@
 "Ony.Settings.SwitcherNote" = "Search the open tabs and the file's connections, and switch to one or open it. The Tabs before the last still reach the terminal or remote desktop; the last is taken, so with two a shell's Tab-Tab list of completions is not shown.";
 "Ony.Settings.CloseTabShortcut" = "Close the tab";
 "Ony.Settings.CloseTabShortcutNote" = "Works in terminals and remote desktops too, where Ctrl-W would otherwise delete a word. Click to press a new shortcut; Delete sets none, Esc keeps it.";
-"Ony.Settings.ReconnectShortcut" = "Reconnect an ended tab";
-"Ony.Settings.ReconnectShortcutNote" = "Only when the tab's session has ended or could not start; while it runs, the key goes to the session (Ctrl-R is a shell's history search).";
+"Ony.Settings.ReconnectShortcut" = "Reconnect an ended or hung tab";
+"Ony.Settings.ReconnectShortcutNote" = "When the tab's session has ended or could not start, or, after asking, when a terminal has not answered what you typed for a few seconds. Otherwise the key goes to the session (Ctrl-R is a shell's history search).";
 "Ony.Shortcut.Press" = "Press a shortcut…";
 "Ony.Shortcut.Default" = "Default";
 "Ony.Shortcut.None" = "None";
