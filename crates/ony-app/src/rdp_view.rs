@@ -166,6 +166,9 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, shared_folder: &
 pub enum RdpEvent {
     /// The session ended, failed connections included.
     Ended,
+    /// It ended for want of a password, or of a user name too (`user`): the window asks,
+    /// as it does for ssh, and answers with [`RdpView::sign_in`].
+    AccountWanted { user: bool },
 }
 
 impl EventEmitter<RdpEvent> for RdpView {}
@@ -305,6 +308,8 @@ pub struct RdpView {
     wheel: f32,
     resize: Option<Task<()>>,
     connected_once: bool,
+    /// The last sign-in asked for asked for a user name too.
+    asked_user: bool,
     store: Arc<Store>,
     tx: UnboundedSender<Msg>,
     /// The Mac clipboard's change count last announced to the remote; None: announce now.
@@ -385,6 +390,7 @@ impl RdpView {
             wheel: 0.,
             resize: None,
             connected_once: false,
+            asked_user: false,
             store,
             tx,
             clipboard_seen: None,
@@ -411,6 +417,11 @@ impl RdpView {
     #[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
     pub(crate) fn shown(&self) -> (bool, (u32, u32), Bounds<Pixels>) {
         (self.image.is_some() && self.state == State::Up, self.desktop, self.picture)
+    }
+
+    /// The host the connection goes to, as the questions name it.
+    pub fn host(&self) -> String {
+        self.target.config.host.clone()
     }
 
     /// Whether the session was up at least once (a failed connection was not).
@@ -598,6 +609,7 @@ impl RdpView {
             }
             Event::Reconnecting(n) => self.state = State::Reconnecting(n),
             Event::Disconnected { error, reason } => {
+                let wanted = self.account_wanted(reason.as_deref());
                 let text = match (reason, error) {
                     (Some(r), Some(e)) => format!("{}\n{e}", t(&r)),
                     (Some(r), None) => t(&r).to_owned(),
@@ -608,6 +620,10 @@ impl RdpView {
                 self.release_keys();
                 self.set_remote_pointer(None);
                 cx.emit(RdpEvent::Ended);
+                if let Some(user) = wanted {
+                    self.asked_user = user;
+                    cx.emit(RdpEvent::AccountWanted { user });
+                }
             }
             Event::LegacyGraphicsSuggested => {
                 // The pipeline went out before the server said what it is, so this
@@ -642,6 +658,30 @@ impl RdpView {
             }
         }
         cx.notify();
+    }
+
+    /// Whether a connection that ended for `reason` is to be given an account typed in, and
+    /// whether with a user name: none was set, or the one set was refused.
+    fn account_wanted(&self, reason: Option<&str>) -> Option<bool> {
+        let no_user = self.target.config.user.is_empty();
+        match reason? {
+            "RDP.Reason.NoPassword" => Some(no_user),
+            "RDP.Reason.NoUser" => Some(true),
+            "RDP.Reason.BadCredentials" => Some(self.asked_user || no_user),
+            _ => None,
+        }
+    }
+
+    /// Connects again with the account typed in: the user name (DOMAIN\user or
+    /// user@domain) when it was asked for. Kept for this tab only, never written to the file.
+    pub fn sign_in(&mut self, user: Option<String>, password: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(user) = user {
+            let (user, domain) = ony_rdp::split_account(&user, &self.target.config.domain);
+            self.target.config.user = user;
+            self.target.config.domain = domain;
+        }
+        self.target.config.password = Some(password);
+        self.reconnect(window, cx);
     }
 
     /// Tells the remote what the Mac's clipboard holds, when it changed since it was last

@@ -65,6 +65,9 @@ pub enum ConnectError {
 pub struct Ask {
     pub prompt: String,
     pub reply: std::sync::mpsc::Sender<Option<String>>,
+    /// The answer is shown as it is typed (a user name); otherwise the prompt decides, and
+    /// anything but a yes/no question is hidden.
+    pub visible: bool,
 }
 
 pub fn start(
@@ -161,7 +164,7 @@ fn askpass(
             return stored;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        ask(Ask { prompt: prompt.to_owned(), reply: tx });
+        ask(Ask { prompt: prompt.to_owned(), reply: tx, visible: false });
         rx.recv().ok().flatten()
     });
     let broker = Broker::start(&paths.runtime.join("askpass"), handler)?;
