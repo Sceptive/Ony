@@ -63,7 +63,6 @@ fn login(name: &str) -> Option<Login> {
     let s = Scratch::new(name);
     let env = Environment {
         ssh: ony_ssh::exec::find("ssh").unwrap(),
-        sftp: PathBuf::new(),
         known_hosts: s.0.join("known hosts"),
         config_dir: s.0.join("cfg"),
         system_config: ony_ssh::command::default_system_config().into(),

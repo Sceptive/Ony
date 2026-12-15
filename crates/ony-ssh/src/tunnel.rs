@@ -171,7 +171,6 @@ mod tests {
     fn env() -> Environment {
         Environment {
             ssh: "/usr/bin/ssh".into(),
-            sftp: "/usr/bin/sftp".into(),
             known_hosts: "/data/known_hosts".into(),
             config_dir: "/run/ssh".into(),
             system_config: "/etc/ssh/ssh_config".into(),

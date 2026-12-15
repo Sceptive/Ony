@@ -22,7 +22,7 @@ use crate::prefs::Prefs;
 use crate::strings::t;
 use crate::workspace::{Body, Workspace};
 
-const PASSWORD: &str = "ui-Test-Password-4r7q";
+pub(crate) const PASSWORD: &str = "ui-Test-Password-4r7q";
 
 /// The tests' profile folder, set before anything reads it.
 pub(crate) fn profile() -> &'static PathBuf {

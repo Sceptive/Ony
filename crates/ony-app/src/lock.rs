@@ -92,7 +92,9 @@ impl Workspace {
                 return false;
             }
         };
-        self.doc = None;
+        if let Some(c) = self.doc.take().as_ref().map(|d| d.cons()) {
+            self.before_lock = c.all_nodes().into_iter().filter_map(|n| Some((n, c.get(n)?.id().to_owned()))).collect();
+        }
         self.locked = Some(data);
         self.relocked = true;
         self.shown_password = None;

@@ -316,6 +316,8 @@ impl Workspace {
             .tabs
             .iter()
             .filter(|t| matches!(t.source, crate::workspace::Source::File(n) if gone.contains(&n)))
+            // A copy under way is not stopped by that: its tab stays until it is closed.
+            .filter(|t| !t.files_busy(cx))
             .map(|t| t.id)
             .collect();
         for id in ids {

@@ -4,8 +4,8 @@ Written and approved on 2026-12-15, with the changes under [Decided](#decided).
 
 ## What it is
 
-"Transfer files (SFTP)" opens OpenSSH's `sftp` command line in a terminal tab today. It will
-open a file manager in the manner of Norton Commander instead: two panes side by side, worked
+"Transfer files (SFTP)" opened OpenSSH's `sftp` command line in a terminal tab. Since step 4 it
+opens a file manager in the manner of Norton Commander instead: two panes side by side, worked
 from the keyboard, with copying from one pane to the other.
 
 ```
@@ -44,6 +44,8 @@ shell to run it in; an SSH tab does).
 | `+`, `-`, `*` | select by pattern, unselect by pattern, invert |
 | letters | jump to the name that starts with them; Esc ends it |
 | F5 / F6 | copy / move to the other pane (F6 within one folder renames) |
+| Shift-F6 | rename, whatever the other pane shows |
+| Alt-1, Alt-2, … / Alt-0 | answer a transfer's question / for all like it |
 | F7 / F8, Delete | new folder / delete |
 | F9 | the menu: sort, hidden files, go to a folder, copy path |
 | F10 | close the tab |
@@ -144,7 +146,10 @@ goes through this computer in this plan.
   its order and its marks are in `files_list.rs`, without GPUI. The lists use GPUI's
   `uniform_list`, which draws only the rows on screen. (Not gpui-component's `DataTable`, as first
   planned: it has a selection and keys of its own, which the cursor and the marks would fight.)
-- **Until step 4** the tab opens only when Ony is started with `ONY_FILE_MANAGER=1`.
+- **`crates/ony-app/src/files_work.rs`**: what is under way, in a strip under the panes: progress,
+  questions and failures. They are not dialogs, because they come when they come, and browsing
+  goes on meanwhile; a tab that waits for an answer says so in its title. For the same reason
+  they are answered with Alt and a number, not with plain keys.
 - **The same entry point**: "Transfer files (SFTP)" and tabs saved as SFTP open it, so saved
   sessions still work. The left pane is the connection and the right is this computer. The last
   folders are kept in the preferences, not in the connection file.
@@ -152,9 +157,10 @@ goes through this computer in this plan.
   question also says which connection it is for.
 - **A changed host key** offers to forget the old one, per pane. Today that is read from the
   terminal's text; here it comes from ssh's error output.
-- **Closing** a tab or window with a transfer running asks first. At present only terminal, RDP
-  and VNC tabs count as open sessions.
-- **Locking the file** hides the panes; running transfers continue, as other sessions do.
+- **Closing** a tab or window with a transfer running asks first, and so does connecting such a
+  tab again. Deleting its connection from the file leaves the tab open.
+- **Locking the file** hides the panes; running transfers continue, as other sessions do. The file
+  is read anew when it is unlocked, so all tabs then find their connections again by id.
 - **Deleting** always asks, with the number of items. Deletion on this computer is permanent
   too, and the question says so.
 - **Dragging** copies: between the panes, and from the system's file manager into a pane.
@@ -184,8 +190,7 @@ Each step is a branch and pull request of its own, and leaves Ony working.
 2. **`feat/sftp-transfers`**: the queue, with conflicts, resume, safe writes and server to
    server, all tested without a window.
 3. **`feat/sftp-panes`**: the tab with two panes: browsing, selecting, new folder, rename,
-   delete, choosing each pane's place, and the keys. Not yet reachable from the menu. The last
-   folders, and asking before a tab with work under way closes, come with step 4.
+   delete, choosing each pane's place, and the keys. Not yet reachable from the menu.
 4. **`feat/sftp-manager`**: F5 and F6 with progress and questions, then the menu entry and
    saved tabs switch over. **The request is met here**, and the `sftp` command is removed.
 5. **`feat/sftp-drag`**: dragging between panes and from the system's file manager.

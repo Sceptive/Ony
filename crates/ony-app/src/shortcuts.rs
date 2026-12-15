@@ -129,11 +129,7 @@ impl Workspace {
         }
         if matches(&CLOSE_TAB, k, cx) {
             let Some(id) = self.active else { return false };
-            self.close_id(id, cx);
-            if let Some(next) = self.active {
-                self.activate(next, window, cx);
-            }
-            cx.notify();
+            self.close_asking(id, window, cx);
             return true;
         }
         if matches(&RECONNECT, k, cx) {

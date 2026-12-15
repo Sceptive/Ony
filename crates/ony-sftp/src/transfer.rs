@@ -107,7 +107,8 @@ pub struct Progress {
     pub path: String,
     pub file_done: u64,
     pub file_size: u64,
-    /// Files and bytes settled: copied, skipped or failed.
+    /// Files and bytes settled: copied, skipped or failed. The bytes are also those done of the
+    /// file under way.
     pub files: u64,
     pub files_total: u64,
     pub bytes: u64,

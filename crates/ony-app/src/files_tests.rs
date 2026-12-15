@@ -62,7 +62,6 @@ impl Shown {
                     },
                     cx,
                 );
-                w.file_manager = true;
                 w.open(node, true, window, cx);
             })
         })
@@ -236,13 +235,13 @@ async fn folders_are_made_and_files_renamed_and_deleted(cx: &mut TestAppContext)
     assert_eq!(s.read(cx, |v| v.at_cursor(0)), "new one");
     assert!(left.join("new one").is_dir());
 
-    s.press(cx, "n o f6");
+    s.press(cx, "n o shift-f6");
     s.answer(cx, "aaa.txt");
     s.names(cx, 0, &["assets", "logs", "new one", "aaa.txt", "index.html", "robots.txt"]);
     assert_eq!(s.read(cx, |v| v.at_cursor(0)), "aaa.txt");
 
     // A name that is taken, and one that is none: said, and nothing is done.
-    s.press(cx, "f6");
+    s.press(cx, "shift-f6");
     s.answer(cx, "index.html");
     wait_until(cx, s.window, 10, |cx| s.view.read(cx).note(0).is_some());
     assert_eq!(std::fs::read(left.join("index.html")).unwrap(), b"<html>");
@@ -357,5 +356,228 @@ async fn each_pane_shows_what_is_chosen_for_it(cx: &mut TestAppContext) {
     assert_eq!(s.read(cx, |v| (v.active_side(), v.at_cursor(1))), (1, "index.html".into()));
     cx.update_window(s.window, |_, w, cx| w.double_click(("files-right", 1usize), cx)).unwrap();
     s.names(cx, 1, &["deep", "logo.svg"]);
+    s.close(cx);
+}
+
+impl Shown {
+    /// Transfers reach the left pane's server too.
+    fn serve(&self, cx: &mut TestAppContext, root: &Path, faults: Faults) {
+        self.update(cx, |v, _, _| {
+            let to = v.source(0).unwrap();
+            v.serve(to, root, faults);
+        });
+    }
+
+    /// Presses Return in the dialog that is open: what it offers is taken.
+    fn accept(&self, cx: &mut TestAppContext) {
+        self.dialog(cx, true);
+        self.press(cx, "enter");
+        self.dialog(cx, false);
+    }
+
+    fn asked(&self, cx: &mut TestAppContext, about: &str) {
+        wait_until(cx, self.window, 10, |cx| self.view.read(cx).question().is_some_and(|q| q.ends_with(about)));
+    }
+
+    fn idle(&self, cx: &mut TestAppContext) {
+        wait_until(cx, self.window, 10, |cx| !self.view.read(cx).busy());
+    }
+}
+
+fn text(path: PathBuf) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[gpui_kit::test]
+async fn files_are_copied_and_moved_to_the_other_pane(cx: &mut TestAppContext) {
+    let (left, right) = (tree("copy-left"), tree("copy-right"));
+    for f in ["index.html", "notes.txt", "robots.txt"] {
+        std::fs::write(right.join(f), "mine").unwrap();
+    }
+    let s = Shown::new(cx, "files-copy.ony", &left, Faults::default(), &right).await;
+    s.serve(cx, &left, Faults::default());
+
+    // All three are there already: one replaced, one kept beside, one left alone.
+    s.press(cx, "+");
+    s.answer(cx, "*.*");
+    s.press(cx, "f5");
+    s.accept(cx);
+    s.asked(cx, "index.html");
+    s.press(cx, "alt-1");
+    s.asked(cx, "notes.txt");
+    s.click(cx, ("files-answer", 2usize));
+    s.asked(cx, "robots.txt");
+    s.press(cx, "alt-2");
+    s.idle(cx);
+    assert_eq!(text(right.join("index.html")), "<html>");
+    assert_eq!(text(right.join("notes.txt")), "mine");
+    assert_eq!(text(right.join("robots.txt")), "mine");
+    let both = std::fs::read_dir(&right).unwrap().filter(|e| {
+        let name = e.as_ref().unwrap().file_name().to_string_lossy().into_owned();
+        name.starts_with("notes") && name != "notes.txt"
+    });
+    assert_eq!(both.count(), 1);
+    // What was left out is said, and Esc puts that away.
+    assert!(s.read(cx, |v| v.report()).is_some_and(|r| r.contains("robots.txt")));
+    s.press(cx, "escape");
+    assert_eq!(s.read(cx, |v| v.report()), None);
+
+    // One answer for all of them.
+    s.press(cx, "ctrl-r");
+    s.names(cx, 0, &["assets", "logs", "index.html", "notes.txt", "robots.txt"]);
+    for f in ["index.html", "notes.txt", "robots.txt"] {
+        std::fs::write(right.join(f), "mine").unwrap();
+    }
+    s.press(cx, "+");
+    s.answer(cx, "*.*");
+    s.press(cx, "f5");
+    s.accept(cx);
+    s.asked(cx, "index.html");
+    s.press(cx, "alt-0 alt-1");
+    s.idle(cx);
+    assert_eq!(text(right.join("robots.txt")), "robots");
+
+    // F6 the other way, into a folder that is typed: gone here, there over there.
+    s.press(cx, "ctrl-right escape r o f6");
+    s.answer(cx, "/logs");
+    s.idle(cx);
+    assert!(!right.join("robots.txt").exists());
+    assert_eq!(text(left.join("logs/robots.txt")), "robots");
+    assert_eq!(s.read(cx, |v| v.report()), None);
+    s.close(cx);
+}
+
+#[gpui_kit::test]
+async fn files_go_from_one_server_to_another(cx: &mut TestAppContext) {
+    let (left, right) = (tree("remote-left"), tree("remote-right"));
+    let s = Shown::new(cx, "files-remote.ony", &left, Faults::default(), &right).await;
+    s.serve(cx, &left, Faults::default());
+    s.update(cx, |v, window, cx| {
+        let Some(crate::workspace::Source::File(n)) = v.source(0) else { panic!("a connection of the file") };
+        v.attach_server(1, crate::workspace::Source::Quick(n), &right, window, cx);
+    });
+    wait_until(cx, s.window, 10, |cx| s.view.read(cx).folder(1) == "/" && s.view.read(cx).names(1).is_some());
+    std::fs::remove_dir_all(right.join("assets")).unwrap();
+
+    s.press(cx, "home f5");
+    s.accept(cx);
+    s.idle(cx);
+    assert_eq!(text(right.join("assets/logo.svg")), "<svg>");
+    assert!(right.join("assets/deep").is_dir() && left.join("assets/logo.svg").exists());
+    // And moved, into a folder: the same name on another server is another file.
+    s.press(cx, "n o f6");
+    s.answer(cx, "/logs");
+    s.idle(cx);
+    assert_eq!(text(right.join("logs/notes.txt")), "n");
+    assert!(!left.join("notes.txt").exists());
+    assert_eq!(s.read(cx, |v| v.report()), None);
+    s.close(cx);
+}
+
+/// What was not copied is named, and tried again over a new connection.
+#[gpui_kit::test]
+async fn a_copy_that_fails_can_be_tried_again(cx: &mut TestAppContext) {
+    let (left, right) = (tree("again-left"), tree("again-right"));
+    std::fs::remove_file(right.join("index.html")).unwrap();
+    let s = Shown::new(cx, "files-again.ony", &left, Faults::default(), &right).await;
+
+    // ssh cannot be opened a second time.
+    s.press(cx, "i n f5");
+    s.accept(cx);
+    wait_until(cx, s.window, 30, |cx| s.view.read(cx).report().is_some());
+    assert!(!s.read(cx, |v| v.busy()));
+    // Then it is, and ends in the middle.
+    s.serve(cx, &left, Faults { hang_up_at: Some(3), ..Faults::default() });
+    s.click(cx, "files-again");
+    wait_until(cx, s.window, 10, |cx| s.view.read(cx).report().is_some_and(|r| r.contains("index.html")));
+    assert!(!right.join("index.html").exists());
+    assert!(s.read(cx, |v| v.down(0).is_none()), "the pane has a connection of its own");
+    // And at last it works.
+    s.serve(cx, &left, Faults::default());
+    s.click(cx, "files-again");
+    s.idle(cx);
+    assert_eq!(text(right.join("index.html")), "<html>");
+    assert_eq!(s.read(cx, |v| v.report()), None);
+    s.close(cx);
+}
+
+#[gpui_kit::test]
+async fn closing_the_tab_asks_while_files_are_copied(cx: &mut TestAppContext) {
+    let (left, right) = (tree("closing-left"), tree("closing-right"));
+    std::fs::write(right.join("index.html"), "mine").unwrap();
+    let s = Shown::new(cx, "files-closing.ony", &left, Faults::default(), &right).await;
+    s.serve(cx, &left, Faults::default());
+    s.press(cx, "i n f5");
+    s.accept(cx);
+    s.asked(cx, "index.html");
+    let label = cx.update(|cx| {
+        let w = s.ws.read(cx);
+        w.tab_label(&w.tabs[0], cx).to_string()
+    });
+    assert!(label.ends_with("a question"), "{label}");
+
+    // Go on: nothing is stopped.
+    s.press(cx, "f10");
+    s.dialog(cx, true);
+    s.click(cx, ("choice", 1usize));
+    s.dialog(cx, false);
+    assert!(s.read(cx, |v| v.busy()));
+    assert_eq!(cx.update(|cx| s.ws.read(cx).tabs.len()), 1);
+    // The window asks too.
+    let handle = s.window;
+    let closes = cx
+        .update_window(s.window, |_, window, cx| s.ws.update(cx, |w, cx| w.request_close(handle, window, cx)))
+        .unwrap();
+    assert!(!closes);
+    s.dialog(cx, true);
+    cx.update_window(s.window, |_, window, cx| window.close_dialog(cx)).unwrap();
+    s.dialog(cx, false);
+
+    s.press(cx, "f10");
+    s.dialog(cx, true);
+    s.click(cx, ("choice", 0usize));
+    assert!(cx.update(|cx| s.ws.read(cx).tabs.is_empty()));
+    assert_eq!(text(right.join("index.html")), "mine");
+    s.close(cx);
+}
+
+/// The folders are remembered outside the connection file, and a file numbered anew by
+/// unlocking does not give a pane another connection.
+#[gpui_kit::test]
+async fn folders_are_remembered_and_a_lock_keeps_the_connections_apart(cx: &mut TestAppContext) {
+    let (left, right) = (tree("kept-left"), tree("kept-right"));
+    let s = Shown::new(cx, "files-kept.ony", &left, Faults::default(), &right).await;
+    s.press(cx, "home enter");
+    s.names(cx, 0, &["deep", "logo.svg"]);
+    let id = cx.update_window(s.window, |_, window, cx| {
+        s.ws.update(cx, |w, cx| {
+            let c = w.doc.as_ref().unwrap().cons();
+            let id = c.get(c.roots()[0]).unwrap().id().to_owned();
+            // Another connection, before this one in the file.
+            w.change(
+                |c| {
+                    let other = ony_core::model::Node::new("other".to_owned(), "Other", false, Default::default());
+                    let n = c.insert(other);
+                    assert!(c.place(n, None, Some(0)));
+                },
+                cx,
+            );
+            assert!(w.lock_now(window, cx));
+            assert!(w.try_unlock(crate::ui_tests::PASSWORD, false, window, cx));
+            id
+        })
+    });
+    let id = id.unwrap();
+    let now = cx.update(|cx| s.ws.read(cx).doc.as_ref().unwrap().cons().find_by_id(&id).unwrap());
+    let now = crate::workspace::Source::File(now);
+    assert!(s.read(cx, |v| v.source(0)) == Some(now) && cx.update(|cx| s.ws.read(cx).tabs[0].source) == now);
+
+    let tab = cx.update(|cx| s.ws.read(cx).tabs[0].id);
+    s.ws.update(cx, |w, cx| w.close_id(tab, cx));
+    let (there, here) = cx.update(|cx| {
+        let p = crate::prefs::Prefs::global(cx);
+        (p.last_folder(Some(&id)), p.last_folder(None))
+    });
+    assert_eq!((there.as_deref(), here), (Some("/assets"), Some(right.to_string_lossy().into_owned())));
     s.close(cx);
 }

@@ -194,6 +194,10 @@ impl List {
         self.marked = all.filter(|n| !self.marked.contains(n)).collect();
     }
 
+    pub fn unmark_all(&mut self) {
+        self.marked.clear();
+    }
+
     /// Marks as another reading of the same folder had them, where they are still there.
     pub fn keep_marks(&mut self, old: &List) {
         self.marked = old.marked.clone();

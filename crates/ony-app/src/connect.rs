@@ -2,7 +2,8 @@
 // Ony
 
 //! From a connection in the file to the program a terminal tab runs: ssh through its jump
-//! hosts with an askpass broker for the passwords, or sftp.
+//! hosts with an askpass broker for the passwords, and from one to an SFTP session for the
+//! file manager.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,8 @@ use ony_ssh::command::{self, Environment, Launch};
 use ony_ssh::session::{kind, plan, Kind, Plan};
 use ony_ssh::tunnel::{self, Tunnel};
 use ony_ssh::{auth::home_dir, Prompt};
+
+use crate::files_view::Opened;
 
 /// Where the app keeps its own files.
 pub struct Paths {
@@ -77,7 +80,6 @@ pub struct Ask {
 pub fn start(
     doc: &Document,
     node: NodeId,
-    sftp: bool,
     paths: &Paths,
     ask: impl Fn(Ask) + Send + Sync + 'static,
 ) -> Result<Started, ConnectError> {
@@ -95,20 +97,20 @@ pub fn start(
     let p = plan(cons, node, home.as_deref());
     let env = Environment::detect(&paths.data, &paths.runtime.join("ssh"))?;
     std::fs::create_dir_all(&paths.data)?;
-    let launch = if sftp { command::sftp(&env, &p.target, &p.hops)? } else { command::ssh(&env, &p.target, &p.hops)? };
+    let launch = command::ssh(&env, &p.target, &p.hops)?;
     command::write_files(&launch)?;
     let (broker, extra) = askpass(doc, &p, paths, ask)?;
     Ok(Started { command: to_command(launch, extra), broker: Some(broker), tunnel: None })
 }
 
-/// An SFTP session to `node` for a pane of the file manager, with the broker that answers its
-/// questions. ssh runs when this returns; logging on is [`ony_sftp::Starting::finish`]'s.
+/// An SFTP session to `node` for the file manager, with the broker that answers its questions.
+/// ssh runs when this returns; logging on is [`ony_sftp::Starting::finish`]'s.
 pub fn sftp(
     doc: &Document,
     node: NodeId,
     paths: &Paths,
     ask: impl Fn(Ask) + Send + Sync + 'static,
-) -> Result<(ony_sftp::Starting, Broker), ConnectError> {
+) -> Result<Opened, ConnectError> {
     let cons = doc.cons();
     if kind(cons, node) != Kind::Ssh {
         return Err(ConnectError::Unsupported);
@@ -120,7 +122,11 @@ pub fn sftp(
     let launch = command::sftp_subsystem(&env, &p.target, &p.hops)?;
     command::write_files(&launch)?;
     let (broker, extra) = askpass(doc, &p, paths, ask)?;
-    Ok((ony_sftp::Starting::spawn(&launch, &extra)?, broker))
+    // Two machines behind different jump hosts may have the same address.
+    let way: Vec<String> =
+        p.hops.iter().chain([&p.target]).map(|e| format!("{}:{}", e.destination(), e.port)).collect();
+    let starting = ony_sftp::Starting::spawn(&launch, &extra)?;
+    Ok(Opened { starting, broker, address: way.join(" "), folder: None })
 }
 
 /// Whether a connection opens through an SSH tunnel: one that is not SSH, that Ony can tunnel

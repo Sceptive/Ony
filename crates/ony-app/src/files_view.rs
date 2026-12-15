@@ -19,14 +19,14 @@ use std::time::Duration;
 use futures::channel::{mpsc, oneshot};
 use futures::StreamExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ony_sftp::{
-    Canceller, Entry, Error, Event, Job, Kind, Listing, Local, Name, Place, PlacePath, Remote, Session, Starting,
-    Summary, Transfers,
+    Canceller, Entry, Error, Event, Item, Job, Kind, Listing, Local, Name, Place, PlacePath, Remote, Session, Starting,
+    Summary, Transfers, Work,
 };
 use ony_ssh::host_keys::Changed;
 use ony_ssh::Broker;
@@ -40,15 +40,28 @@ use crate::strings::{t, tf};
 use crate::theme::ui;
 use crate::workspace::Source;
 
+#[path = "files_work.rs"]
+mod work;
+use work::{Line as WorkLine, Report, Spec, Transfer};
+
 const KEY_CONTEXT: &str = "Files";
 /// Whether names that start with a dot are shown.
 const HIDDEN_PREF: &str = "filesShowHidden";
 /// How often a pane looks whether its server is still there, when nothing else would tell.
 const LOOK: Duration = Duration::from_secs(1);
-/// The failures named after a delete; the rest are counted.
-const NAMED: usize = 10;
 
-/// What the view needs the workspace for.
+/// An ssh the workspace started, which has still to log on.
+pub struct Opened {
+    pub starting: Starting,
+    pub broker: Broker,
+    /// What names the server, the same the next time: `user@host:port`, and the way there.
+    pub address: String,
+    /// The folder shown there last time.
+    pub folder: Option<String>,
+}
+
+/// What the view needs the workspace for. A `pane` is the id of one, or of a connection that
+/// transfers go over: the workspace need not know which.
 pub enum FilesEvent {
     /// The person wants to choose what a pane shows: [`FilesView::show_places`].
     Choose(u64),
@@ -65,6 +78,10 @@ pub enum FilesEvent {
         to: Source,
         host: String,
     },
+    /// A pane goes elsewhere; the folders shown until then.
+    Went(Vec<(Option<Source>, String)>),
+    /// A job waits for an answer.
+    Asks,
     Close,
 }
 
@@ -120,10 +137,12 @@ struct Pane {
     name: SharedString,
     place: Option<Arc<dyn Place>>,
     session: Option<Arc<Session>>,
-    link: Option<Link>,
+    link: Option<Arc<Link>>,
     phase: Phase,
     home: Option<PlacePath>,
     folder: Option<PlacePath>,
+    /// The folder to begin in, when not home.
+    first: Option<PlacePath>,
     list: List,
     reading: Option<Reading>,
     /// Waiting for ssh to log on.
@@ -147,6 +166,7 @@ impl Pane {
             phase: Phase::Up,
             home: None,
             folder: None,
+            first: None,
             list: List::new(false, Column::Name, false, hidden),
             reading: None,
             _starting: None,
@@ -203,31 +223,39 @@ struct OpenMenu {
     _closed: Subscription,
 }
 
-/// A delete under way.
-struct Deleting {
-    job: u64,
-    from: Where,
-    path: String,
-    done: u64,
-    total: u64,
-}
-
 pub struct FilesView {
     panes: [Pane; 2],
     /// The side with the cursor.
     active: usize,
     focus: FocusHandle,
     menu: Option<OpenMenu>,
-    /// Deletes, one after the other. Dropping it cancels them.
+    /// The queue: one job after the other. Dropping it cancels them.
     work: Transfers,
-    deleting: Vec<Deleting>,
+    /// What is in the queue, and what waits for a connection to be.
+    transfers: Vec<Transfer>,
+    lines: Vec<WorkLine>,
+    reports: Vec<Report>,
+    /// The answer on screen is for every such question of its job.
+    for_all: bool,
+    /// The folder of this computer to begin in.
+    here: Option<String>,
+    last_id: u64,
+    /// For the tests: servers a transfer finds without ssh.
+    #[cfg(test)]
+    servers: Vec<(Source, std::path::PathBuf, ony_sftp::test_server::Faults)>,
     _tasks: Vec<Task<()>>,
 }
 
 impl FilesView {
-    /// The connection on the left, this computer on the right. Nothing happens before
-    /// [`FilesView::start`].
-    pub fn new(first: Source, name: String, window: &mut Window, cx: &mut Context<Self>) -> FilesView {
+    /// The connection on the left, this computer on the right, in the folder `here` or the
+    /// person's own. Nothing happens before [`FilesView::start`].
+    pub fn new(
+        first: Source,
+        name: String,
+        here: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FilesView {
         let hidden = Prefs::global(cx).bool(HIDDEN_PREF, false);
         let mut left = Pane::new(0, hidden);
         left.shows = Where::Server(first);
@@ -256,14 +284,23 @@ impl FilesView {
             focus: cx.focus_handle(),
             menu: None,
             work,
-            deleting: Vec::new(),
+            transfers: Vec::new(),
+            lines: Vec::new(),
+            reports: Vec::new(),
+            for_all: false,
+            here,
+            // The panes have 0 and 1.
+            last_id: 1,
+            #[cfg(test)]
+            servers: Vec::new(),
             _tasks: vec![working, looking],
         }
     }
 
     /// Opens both panes. Once someone listens to the view's events.
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_here(1, None, window, cx);
+        let here = self.here.take().map(|f| PlacePath::new(&f));
+        self.open_here(1, here, window, cx);
         if let Where::Server(to) = self.panes[0].shows {
             cx.emit(FilesEvent::Connect { pane: self.panes[0].id, to });
         }
@@ -278,6 +315,24 @@ impl FilesView {
         self.panes.iter().any(|p| p.shows != Where::Here && !matches!(p.phase, Phase::Down { .. }))
     }
 
+    fn next_id(&mut self) -> u64 {
+        self.last_id += 1;
+        self.last_id
+    }
+
+    /// The folders shown, to begin in next time: of a connection, or of this computer.
+    pub fn folders(&self) -> Vec<(Option<Source>, String)> {
+        let shown = |p: &Pane| {
+            let place = match p.shows {
+                Where::Here => None,
+                Where::Server(s) => Some(s),
+            };
+            // One that is not UTF-8 could not be written down.
+            Some((place, String::from_utf8(p.folder.as_ref()?.bytes().to_vec()).ok()?))
+        };
+        self.panes.iter().filter_map(shown).collect()
+    }
+
     fn side(&self, pane: u64) -> usize {
         usize::from(self.panes[1].id == pane)
     }
@@ -286,6 +341,7 @@ impl FilesView {
 
     /// This computer in a pane, in `folder` or the person's own.
     fn open_here(&mut self, side: usize, folder: Option<PlacePath>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(FilesEvent::Went(self.folders()));
         let pane = &mut self.panes[side];
         let (sort, descending, hidden) = (pane.list.sort, pane.list.descending, pane.list.hidden);
         *pane = Pane::new(pane.id, hidden);
@@ -304,6 +360,7 @@ impl FilesView {
 
     /// A connection of the file in a pane.
     fn open_server(&mut self, side: usize, to: Source, name: String, cx: &mut Context<Self>) {
+        cx.emit(FilesEvent::Went(self.folders()));
         let pane = &mut self.panes[side];
         let (sort, descending, hidden) = (pane.list.sort, pane.list.descending, pane.list.hidden);
         *pane = Pane::new(pane.id, hidden);
@@ -319,27 +376,26 @@ impl FilesView {
     pub fn connecting(
         &mut self,
         pane: u64,
-        opened: Result<(Starting, Broker), String>,
+        opened: Result<Opened, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.panes.iter().all(|p| p.id != pane) {
+            return self.line_connecting(pane, opened, window, cx);
+        }
         let side = self.side(pane);
         let p = &mut self.panes[side];
         p.phase = Phase::Connecting;
         cx.notify();
-        let (mut starting, broker) = match opened {
+        let opened = match opened {
             Ok(o) => o,
             Err(why) => return p.lost(why),
         };
-        p.link = Some(Link { canceller: starting.canceller(), _broker: broker });
-        let (tx, rx) = oneshot::channel();
-        std::thread::spawn(move || {
-            // As long as the person takes to answer ssh's questions.
-            let opened = starting.finish().and_then(open);
-            let _ = tx.send((opened, starting.said()));
-        });
+        p.first = opened.folder.as_deref().map(PlacePath::new);
+        let (link, arriving) = log_on(opened);
+        p.link = Some(link);
         p._starting = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok((opened, said)) = rx.await else { return };
+            let Ok((opened, said)) = arriving.await else { return };
             let _ = this.update_in(cx, |v, window, cx| v.arrived(pane, opened, &said, window, cx));
         }));
     }
@@ -363,7 +419,7 @@ impl FilesView {
                 p.session = Some(session);
                 p.home = Some(home.clone());
                 // Back to where it was, when it had been lost.
-                let folder = p.folder.clone().unwrap_or(home);
+                let folder = p.folder.clone().or(p.first.take()).unwrap_or(home);
                 self.go(side, folder, None, window, cx);
             }
             Err(e) => {
@@ -378,6 +434,9 @@ impl FilesView {
 
     /// The person refused one of ssh's questions: the pane's connection is given up.
     pub fn give_up(&mut self, pane: u64, cx: &mut Context<Self>) {
+        if self.panes.iter().all(|p| p.id != pane) {
+            return self.line_failed(pane, t("Ony.Files.GivenUp").to_owned(), cx);
+        }
         let side = self.side(pane);
         self.panes[side]._starting = None;
         self.panes[side].lost(t("Ony.Files.GivenUp").to_owned());
@@ -683,64 +742,22 @@ impl FilesView {
         };
         let body = tf("Ony.Files.Delete.Body", &[&p.name, &folder.display()]);
         let from = p.shows;
+        let items = paths.into_iter().map(|p| Item { into: p.clone(), path: p }).collect();
+        let name = p.name.clone();
+        let spec = Spec { work: Work::Delete, from, to: from, from_name: name.clone(), to_name: name, folder, items };
         let view = cx.entity().downgrade();
         let back = self.keyboard_back(cx);
         let kept = back.clone();
         let choices = vec![
             Choice::new(t("Delete.Confirm"), Style::Danger, move |window, cx| {
                 back(window, cx);
-                let (place, paths) = (place.clone(), paths.clone());
-                let _ = view.update(cx, |v, cx| {
-                    let total = paths.len() as u64;
-                    let path = paths.first().map(|p| p.display()).unwrap_or_default();
-                    let job = v.work.add(Job::delete(place, paths));
-                    v.deleting.push(Deleting { job, from, path, done: 0, total });
-                    cx.notify();
-                });
+                let _ = view.update(cx, |v, cx| v.begin(spec.clone(), cx));
             }),
             Choice::new(t("Delete.Cancel"), Style::Plain, move |window, cx| kept(window, cx)).on_escape(),
         ];
         // A menu that is closing has the keyboard: the dialog gives it back to the panes.
         window.focus(&self.focus, cx);
         dialogs::ask(window, cx, title, body, choices);
-    }
-
-    fn on_work(&mut self, job: u64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.deleting.iter().position(|d| d.job == job) else { return };
-        match event {
-            Event::Counting { files, .. } => self.deleting[at].total = files,
-            Event::Progress(p) => {
-                let d = &mut self.deleting[at];
-                (d.path, d.done, d.total) = (p.path, p.files, p.files_total);
-            }
-            // A delete asks nothing; unanswered, it is cancelled.
-            Event::Question(_) => {}
-            Event::Done(summary) => {
-                let from = self.deleting.remove(at).from;
-                for side in [0, 1] {
-                    let p = &self.panes[side];
-                    if p.shows == from && p.at_work().is_some() && p.settled() {
-                        self.again(side, window, cx);
-                    }
-                }
-                self.report(&summary, window, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// What could not be deleted, by name.
-    fn report(&mut self, summary: &Summary, window: &mut Window, cx: &mut Context<Self>) {
-        if summary.failed.is_empty() {
-            return;
-        }
-        let mut lines: Vec<String> =
-            summary.failed.iter().take(NAMED).map(|f| format!("{}: {}", f.item.path.display(), f.why)).collect();
-        if summary.failed.len() > NAMED {
-            lines.push(tf("Ony.Files.AndMore", &[&(summary.failed.len() - NAMED).to_string()]));
-        }
-        let title = tf("Ony.Files.Delete.Failed", &[&summary.failed.len().to_string()]);
-        dialogs::ask(window, cx, title, lines.join("\n"), vec![Choice::new("OK", Style::Primary, |_, _| {})]);
     }
 
     fn mark(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -755,16 +772,12 @@ impl FilesView {
     fn go_to_folder(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
         let p = &self.panes[side];
         let Some((_, folder)) = p.at_work() else { return };
-        let here = p.shows == Where::Here;
+        let shows = p.shows;
         let (title, ok) = (tf("Ony.Files.GoTo", &[&p.name]), t("Ony.Files.GoTo.Action"));
         self.ask_text(&title, &folder.display(), ok, window, cx, move |v, text, window, cx| {
-            let text = text.trim();
-            // A part of a path would mean one thing here and another there.
-            let whole = if here { std::path::Path::new(text).is_absolute() } else { text.starts_with('/') };
-            if whole {
-                v.go(side, PlacePath::new(text), None, window, cx);
-            } else {
-                v.say(side, t("Ony.Files.WholePath").to_owned(), cx);
+            match whole_path(shows, &text) {
+                Some(folder) => v.go(side, folder, None, window, cx),
+                None => v.say(side, t("Ony.Files.WholePath").to_owned(), cx),
             }
         });
     }
@@ -843,7 +856,7 @@ impl FilesView {
         let back = self.keyboard_back(cx);
         let line = cx.new(|cx| Line::new(title.to_owned(), text, ok, run, back.clone(), window, cx));
         window.open_dialog(cx, move |dialog, _, _| {
-            let back = back.clone();
+            let (back, answered) = (back.clone(), line.clone());
             dialog
                 .w(px(460.))
                 .close_button(false)
@@ -851,6 +864,12 @@ impl FilesView {
                 .on_cancel(move |_, window, cx| {
                     back(window, cx);
                     true
+                })
+                // Return, also from the line. The dialog would close by itself, and the line and
+                // its answer with it.
+                .on_ok(move |_, window, cx| {
+                    answered.update(cx, |line, cx| line.answer(window, cx));
+                    false
                 })
                 .child(line.clone())
         });
@@ -952,7 +971,9 @@ impl FilesView {
                     let _ = view.update(cx, |v, cx| run(v, window, cx));
                 })
             };
-            menu.item(item(t("Ony.Files.Menu.Rename"), entry, false, |v, w, cx| v.rename(w, cx)))
+            menu.item(item(t("Ony.Files.Menu.Copy"), chosen, false, |v, w, cx| v.carry(Work::Copy, w, cx)))
+                .item(item(t("Ony.Files.Menu.Move"), chosen, false, |v, w, cx| v.carry(Work::Move, w, cx)))
+                .item(item(t("Ony.Files.Menu.Rename"), entry, false, |v, w, cx| v.rename(w, cx)))
                 .item(item(t("Ony.Files.Menu.NewFolder"), working, false, |v, w, cx| v.make_folder(w, cx)))
                 .item(item(t("Ony.Files.Menu.Delete"), chosen, false, |v, w, cx| v.delete(w, cx)))
                 .separator()
@@ -991,6 +1012,7 @@ impl FilesView {
         let key = k.key.as_str();
         if m.alt && !m.control && !m.platform {
             match key {
+                _ if self.answer_key(key, window, cx) => {}
                 "f1" => self.choose_place(0, cx),
                 "f2" => self.choose_place(1, cx),
                 _ => return false,
@@ -1003,14 +1025,20 @@ impl FilesView {
                 "right" => self.activate(1, cx),
                 "r" => self.again(side, window, cx),
                 "u" => self.swap(cx),
-                // Where F6 to F9 are media keys.
-                "6" | "7" | "8" | "9" if m.platform => return self.function(key, window, cx),
+                // Where F5 to F9 are media keys.
+                "5" | "6" | "7" | "8" | "9" if m.platform => return self.function(key, window, cx),
                 _ => return false,
             }
             return true;
         }
         if m.control || m.platform {
             return false;
+        }
+        // F6 with Shift, as in other file managers: in its folder, whatever the other pane shows.
+        if key == "f6" && m.shift {
+            self.panes[side].typed.clear();
+            self.rename(window, cx);
+            return true;
         }
         if let Some(number) = key.strip_prefix('f').filter(|n| !n.is_empty() && !m.shift) {
             return self.function(number, window, cx);
@@ -1046,7 +1074,8 @@ impl FilesView {
             }
             "delete" => self.delete(window, cx),
             "escape" => {
-                if p.typed.is_empty() && !self.stop_reading(side, cx) {
+                // What is to be seen goes first: a folder may be read again without a sign of it.
+                if p.typed.is_empty() && self.close_report(cx).is_none() && !self.stop_reading(side, cx) {
                     self.panes[side].note = None;
                 }
                 self.panes[side].typed.clear();
@@ -1091,7 +1120,8 @@ impl FilesView {
     fn function(&mut self, number: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.panes[self.active].typed.clear();
         match number {
-            "6" => self.rename(window, cx),
+            "5" => self.carry(Work::Copy, window, cx),
+            "6" => self.carry(Work::Move, window, cx),
             "7" => self.make_folder(window, cx),
             "8" => self.delete(window, cx),
             "9" => self.show_menu(MenuAt::Bar, window, cx),
@@ -1428,35 +1458,10 @@ impl FilesView {
             .child(div().flex_1().min_w_0().child(text))
     }
 
-    fn render_work(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let d = self.deleting.first()?;
-        let job = d.job;
-        let theme = cx.theme();
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(ui::SM)
-                .px(ui::SM)
-                .py(ui::XS)
-                .text_sm()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(div().flex_1().min_w_0().truncate().child(tf("Ony.Files.Deleting", &[&d.path])))
-                .child(div().flex_none().text_color(theme.muted_foreground).child(format!("{} / {}", d.done, d.total)))
-                .child(Button::new("files-cancel").small().flex_none().label(t("Delete.Cancel")).on_click(
-                    cx.listener(move |v, _, window, cx| {
-                        v.work.cancel(job);
-                        window.focus(&v.focus, cx);
-                    }),
-                )),
-        )
-    }
-
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let keys: [(&'static str, &'static str); 5] = [
-            ("6", t("Ony.Files.Bar.Rename")),
+        let keys: [(&'static str, &'static str); 6] = [
+            ("5", t("Ony.Files.Bar.Copy")),
+            ("6", t("Ony.Files.Bar.Move")),
             ("7", t("Ony.Files.Bar.NewFolder")),
             ("8", t("Ony.Files.Bar.Delete")),
             ("9", t("Ony.Files.Bar.Menu")),
@@ -1547,6 +1552,32 @@ fn open(session: Session) -> Result<(Arc<Session>, PlacePath), Error> {
     Ok((session, home))
 }
 
+/// A path as typed, when it is a whole one: a part of one would mean one thing here and another
+/// there.
+fn whole_path(place: Where, text: &str) -> Option<PlacePath> {
+    let text = text.trim();
+    let whole = match place {
+        Where::Here => std::path::Path::new(text).is_absolute(),
+        Where::Server(_) => text.starts_with('/'),
+    };
+    whole.then(|| PlacePath::new(text))
+}
+
+type Arriving = oneshot::Receiver<(Result<(Arc<Session>, PlacePath), Error>, String)>;
+
+/// Waits for ssh to log on, on a thread of its own: as long as the person takes to answer its
+/// questions. Told with what ssh said meanwhile.
+fn log_on(opened: Opened) -> (Arc<Link>, Arriving) {
+    let Opened { mut starting, broker, .. } = opened;
+    let link = Arc::new(Link { canceller: starting.canceller(), _broker: broker });
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let opened = starting.finish().and_then(open);
+        let _ = tx.send((opened, starting.said()));
+    });
+    (link, rx)
+}
+
 fn is_separator(b: u8) -> bool {
     b == b'/' || (cfg!(windows) && b == b'\\')
 }
@@ -1584,7 +1615,6 @@ struct Line {
     run: Answer,
     /// Gives the keyboard back: Cancel.
     back: Back,
-    _enter: Subscription,
 }
 
 impl Line {
@@ -1599,11 +1629,6 @@ impl Line {
     ) -> Line {
         let text = text.to_owned();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
-        let enter = cx.subscribe_in(&input, window, |line, _, e: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = e {
-                line.answer(window, cx);
-            }
-        });
         // Once the dialog is there, which takes the keyboard as it opens.
         let typing = input.clone();
         window.defer(cx, move |window, cx| {
@@ -1612,7 +1637,7 @@ impl Line {
                 s.select_all(window, cx);
             });
         });
-        Line { title, ok, input, run, back, _enter: enter }
+        Line { title, ok, input, run, back }
     }
 
     fn answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1666,6 +1691,22 @@ impl FilesView {
         let name = SharedString::from("test");
         p.name = name;
         self.arrived(id, open(session), "", window, cx);
+    }
+
+    /// A server in a pane, which transfers reach too.
+    pub fn attach_server(
+        &mut self,
+        side: usize,
+        to: Source,
+        root: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = ony_sftp::test_server::connect(root, Default::default()).unwrap();
+        self.panes[side] = Pane::new(self.panes[side].id, false);
+        self.panes[side].shows = Where::Server(to);
+        self.serve(to, root, Default::default());
+        self.attach(side, session, window, cx);
     }
 
     pub fn show_folder(&mut self, side: usize, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
