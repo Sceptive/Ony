@@ -193,7 +193,8 @@ your file.
   connections ride the same chain through a tunnel.
 - **SFTP.** It runs as `sftp` in a terminal tab.
 - **The terminal.** Alacritty's engine, with:
-  - selection by word and by line, copy on select and bracketed paste;
+  - selection by word and by line, copy on select, bracketed paste, and a right-click menu
+    with Copy and Paste;
   - mouse reporting and IME;
   - 10,000 lines of scrollback and zoom;
   - six colour themes.
