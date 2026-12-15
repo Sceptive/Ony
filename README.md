@@ -1,79 +1,295 @@
+<p align="center">
+  <img src="docs/media/hero-ssh.png" alt="Ony with SSH sessions in tabs and htop running on a server" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/media/hero-sql.png" alt="A SQL query and its result in Ony's database tab" width="49%">
+  <img src="docs/media/switcher.gif" alt="Tab Tab opens the connection switcher" width="49%">
+</p>
+
 # Ony
 
-A remote connection manager for macOS, Linux and Windows that opens mRemoteNG's
-`confCons.xml` as it is: SSH (with key login), SFTP, RDP, then HTTP/HTTPS and VNC.
-Connections are kept in a file you can read, hand-edit and review in a diff.
-Ony is the cross-platform rewrite of [mRemoteNXT](https://github.com/cremenescu/mRemoteNXT),
-in Rust: a [GPUI](https://www.gpui.rs) interface, Alacritty's terminal engine
-(`alacritty_terminal`), and the system's own web view for HTTP/HTTPS (WKWebView on macOS,
-composited by GPUI as a native view).
+**Ony is a remote connection manager built with security first.** It keeps SSH, SFTP, RDP and
+VNC sessions, SQL databases and web consoles in one window. Every password sits in a file
+encrypted with Argon2id-derived keys, and every save is signed, so a file changed behind your
+back is noticed.
 
-The development plan is [docs/ONY_DEVPLAN.md](docs/ONY_DEVPLAN.md).
+Ony is a complete rewrite of [mRemoteNXT](https://github.com/cremenescu/mRemoteNXT) in Rust,
+with security as its focus, alongside portability, speed and a low memory footprint. It draws
+with the GPU through [GPUI](https://www.gpui.rs) (the framework of the Zed editor), runs its
+terminal on Alacritty's engine, and uses the system's own web view. There is no Electron, and no
+browser is bundled. Beyond what mRemoteNXT does, Ony connects directly to **SQL databases**
+(SQL Server, PostgreSQL, Oracle and SQLite) and opens **HTTP and HTTPS interfaces** in a tab.
 
-## Status
+> **Not backwards compatible with mRemoteNXT.** Ony keeps its connections in its own `.ony`
+> format, which mRemoteNG and mRemoteNXT cannot open, and Ony never writes a `confCons.xml`.
+> It **imports** existing mRemoteNG and mRemoteNXT files: open a `confCons.xml` and Ony
+> converts it to a `.ony` beside it, leaving the original untouched.
 
-Phase 1 (foundation and SSH) has started. Done so far:
+**[Download Ony for macOS](https://github.com/Sceptive/Ony-releases/releases/latest)**
+(Apple silicon, macOS 26 or newer). It is signed with Sceptive's Developer ID, notarized by
+Apple, and updates itself.
 
-- **`ony-core`**: reads mRemoteNG's `confCons.xml`, schemas 2.5 to 2.9, and reads and writes
-  Ony's own `.ony` ([docs/ONY_FORMAT.md](docs/ONY_FORMAT.md)). It also handles mRemoteNG's
-  encryption (AES-GCM with PBKDF2-SHA1, and reading the AES-CBC scheme of 1.75 and older),
-  ChaCha20-Poly1305 as an alternative for a `.ony`, Argon2id keys and a tamper signature for a
-  `.ony`, and Ony's master-password rules.
-- **`onyprobe`**: reads a file in either format and says what Ony makes of it.
-- **`ony-ssh`**: the ssh and sftp commands for a connection, through its jump hosts;
-  SSH key and agent login (`OnySSHAuth`, `OnySSHIdentityFile`, inheritable); and the askpass
-  broker, which answers ssh's password and passphrase prompts from the app instead of reading
-  the terminal (macOS and Linux; Windows still to come). Its tests run real `sshd` servers.
+## Contents
 
-- **`ony-term`** and **`ony`** (the app):
-  - one window per connection file, with the tree, tabs in panels, the connection editor, settings, quick connect and the master-password dialogs; the main window opens where it was last, when that place is still on a screen;
-  - filled, one-colour icons for devices, protocols and folders (Material Design Icons) in the theme's text colour, or a colour of each connection's own (`OnyIconColor`, `#RRGGBB`, inheritable), picked from palettes, typed as hex or set with sliders;
-  - the terminal runs on Alacritty's engine, with selection, mouse reporting, themes and IME;
-  - the interface is in mRemoteNXT's seven languages.
-
-  - VNC tabs: LibVNCClient through mRemoteNXT's engine, with VNC, Apple and UltraVNC Windows sign-ins, VeNCrypt with TLS, scaling, view only and the clipboard's text.
-
-## Master passwords
-
-mRemoteNG uses the built-in password `mR3m` when a file has no master password of its own, so
-anyone with the file can read every stored password. Ony reads those files but never writes one:
-
-- a new file gets a random 24-character master password, shown once;
-- a file sealed with `mR3m` opens **read-only** until you protect it with a new password, which
-  re-encrypts every stored secret;
-- `mR3m` is refused as a new password.
-
-A file Ony protects still opens in mRemoteNG and mRemoteNXT: they ask for the password.
+- [Security](#security)
+- [Tab Tab: the connection switcher](#tab-tab-the-connection-switcher)
+- [SQL databases](#sql-databases)
+- [Network scanning](#network-scanning)
+- [SSH, SFTP and the terminal](#ssh-sftp-and-the-terminal)
+- [Remote desktops: RDP and VNC](#remote-desktops-rdp-and-vnc)
+- [Web interfaces: HTTP and HTTPS](#web-interfaces-http-and-https)
+- [Quick Connect](#quick-connect)
+- [Organising connections](#organising-connections)
+- [Speed and memory](#speed-and-memory)
+- [Platforms](#platforms)
+- [Coming from mRemoteNG or mRemoteNXT](#coming-from-mremoteng-or-mremotenxt)
+- [The connection file](#the-connection-file)
+- [Build and test](#build-and-test)
+- [Licence](#licence)
+- [About Sceptive](#about-sceptive)
 
 ## Security
 
-What Ony does beyond the master password is planned in
-[docs/ONY_SEC_PLAN.md](docs/ONY_SEC_PLAN.md), and set in **Settings › Security**:
+Ony treats the connection file as what it is: a list of every machine you can reach and the
+passwords to them. The full design is in [docs/ONY_SEC_PLAN.md](docs/ONY_SEC_PLAN.md); most of
+it is set in **Settings › Security**.
 
-- new `.ony` files derive their keys with **Argon2id**, and every save is **signed**, so a file
-  changed outside Ony opens read-only until it is accepted;
-- an open file **locks** after a time without input, when the screen locks, or with File › Lock,
-  and can be **unlocked with Touch ID** when its password is kept in the Keychain;
-- a copied password is marked as concealed and **cleared from the clipboard** after 30 seconds;
-- ssh asks before trusting a machine's **first host key** and explains a changed one; a trusted
-  PostgreSQL certificate is **pinned** to the first one seen;
-- windows are **kept out of screen capture** while a password may be on screen.
+<p align="center">
+  <img src="docs/media/encryption.png" alt="Change encryption: AES-256-GCM or ChaCha20-Poly1305, Argon2id or PBKDF2-SHA1" width="49%">
+  <img src="docs/media/tampered.png" alt="A file changed outside Ony opens read-only" width="49%">
+</p>
+
+- **A master password on every file.** A new file gets a random 24-character master password,
+  shown once. The well-known built-in password of mRemoteNG (`mR3m`) is refused, and a file
+  imported under it opens read-only until you give it a password of its own.
+- **Argon2id key derivation.** The master password becomes the file key through Argon2id with
+  64 MiB of memory, so each guess at a stolen file costs memory as well as time, above all on
+  graphics cards. PBKDF2-SHA1 remains available for files that need it.
+- **AES-256-GCM or ChaCha20-Poly1305.** Every stored password is sealed with an authenticated
+  cipher. *File › Change encryption…* moves a file between ciphers and key derivations, sealing
+  every value again.
+- **Tamper detection.** Every save is signed with an HMAC-SHA256 under the file key. If
+  someone without the master password edits the file, for example to point a connection at
+  another machine, Ony opens it read-only, says so, and waits for you to check and accept it.
+- **Locking.** An open file locks after a time without input (15 minutes by default), when the
+  screen locks or the Mac sleeps, or at once with *File › Lock* (⌃⌘L). Locking forgets the
+  master password and the keys. Open sessions keep running behind a lock screen until you unlock.
+- **Touch ID.** With the master password kept in the Keychain, Ony can read it only after Touch
+  ID, an Apple Watch or your Mac's password.
+- **Passwords on the clipboard.** A copied password is marked as concealed, so clipboard
+  managers skip it and it stays on this Mac, and it is cleared after 30 seconds unless you
+  copied something else since. Passwords and keys are wiped from memory once used.
+- **SSH host keys.** The first time you connect to a machine, Ony shows its key's fingerprint
+  and asks before trusting it. A changed key is refused and explained, and Ony offers to forget
+  the old key and connect again.
+- **Database certificates.** When a PostgreSQL connection trusts the server's certificate,
+  Ony remembers the first certificate it sees and refuses any other.
+- **Hidden from screen capture.** While a password may be on screen (a new master password, the
+  connection editor, a question from ssh), Ony's windows are kept out of screenshots and screen
+  sharing.
+- **The system's secret store.** Master passwords and key passphrases can be kept in the
+  Keychain, Windows Credential Manager or Secret Service. On macOS this is off until you turn
+  it on.
+
+<p align="center">
+  <img src="docs/media/hostkey.png" alt="Ony asks before trusting a machine's first SSH host key" width="49%">
+  <img src="docs/media/security.png" alt="Settings, Security page" width="40%">
+</p>
+
+## Tab Tab: the connection switcher
+
+<p align="center">
+  <img src="docs/media/switcher.gif" alt="Tab Tab, typing to filter, Enter to open" width="85%">
+</p>
+
+Press **Tab twice** quickly, anywhere, even inside a terminal or a remote desktop, and every
+open tab and every connection in the file appears as a card.
+
+- **Type to filter.** All words must match, across the name, host, user, port, protocol and
+  folders. Names that start with what you typed come first, and the match is highlighted.
+- **Enter** goes to the tab, or opens the connection if it is not open yet.
+- **Like Alt-Tab.** The switcher opens on the tab you used before, so Tab Tab Enter goes back
+  and forth between two sessions.
+- **Moving around.** The arrows move between cards; Tab and Shift-Tab do too; Esc closes it.
+- **Settings.** It can take three Tabs instead of two, or be turned off.
+
+Other keys that work inside sessions: **Ctrl-W** closes the tab, even in a terminal, and
+**Ctrl-R** reconnects a session that has ended. Both can be changed in Settings.
+
+## SQL databases
+
+<p align="center">
+  <img src="docs/media/sql-editor.gif" alt="Typing a query and running it with Cmd-Enter" width="85%">
+</p>
+
+A database connection opens as a tab of its own, with no other client to install.
+
+- **Engines.**
+  - SQL Server (tiberius).
+  - PostgreSQL (tokio-postgres).
+  - Oracle (the pure-Rust thin driver, no Oracle client needed; beta).
+  - SQLite (built in).
+- **TLS.** Require, prefer or off, with "trust the server's certificate" when you must, and the
+  certificate pinned as above.
+- **Through jump hosts.** A connection with a jump host reaches its server through an SSH tunnel
+  that Ony sets up and closes for you.
+- **The editor.**
+  - Several query tabs per connection, with SQL syntax highlighting and line numbers.
+  - Opening and saving `.sql` files.
+  - Your queries are kept with the connection, so they are there next time.
+- **Running.**
+  - **⌘↩** (or Shift-↩) runs the selection, or the whole tab when nothing is selected; **Esc**
+    stops it.
+  - SQL Server batches split at `GO`, and Oracle scripts split as SQL\*Plus does.
+  - Rows stream into the grid as they arrive. A statement with several results gets one result
+    tab each, with the time it took and the row count.
+- **Schema browser.** Databases, schemas, tables and views load as you open them;
+  double-click a table to see its first rows.
+- **Read-only connections.** Ony reads the SQL before running it and asks before anything that
+  is not plainly a query. PostgreSQL, Oracle and SQLite sessions are also opened read-only on
+  the server side.
+
+## Network scanning
+
+<p align="center">
+  <img src="docs/media/scan.gif" alt="Scanning a network from Quick Connect" width="85%">
+</p>
+
+Type a network instead of a host into Quick Connect, and Ony finds what answers and adds it to
+your file.
+
+- **Ranges.** A CIDR block (`10.0.0.0/24`), a short range (`10.0.0.5-20`) or a full one
+  (`10.0.0.5-10.0.1.9`), optionally with `:port`. IPv4, up to 4,096 addresses.
+- **The port.** The one you typed, or the standard port of the protocol chosen beside the field
+  (RDP 3389, SSH 22, VNC 5900, HTTP 80, HTTPS 443, SQL Server 1433, PostgreSQL 5432,
+  Oracle 1521).
+- **Polite.** Each address gets a plain TCP connection, closed at once. Nothing is sent, no
+  credentials are tried and no privileges are needed.
+- **Results.**
+  - Every address that answers becomes a connection at once, in a new folder named after the
+    range, while the scan goes on.
+  - Connections are named from reverse DNS. RDP servers without one are named from the computer
+    name in their certificate, read before any logon.
+  - Return or the stop button ends the scan early and keeps what was found.
+- **Speed.** Sixteen addresses are tried at a time with a 3-second timeout, so a /24 takes
+  seconds. Both are adjustable in **Settings › Advanced**.
+
+## SSH, SFTP and the terminal
+
+- **OpenSSH.** Ony runs the system's own OpenSSH, so your `~/.ssh/config`, agent and keys
+  work as they do in a terminal.
+- **Logging on.** Per connection: automatic, a key file, or the agent. Passwords are answered
+  from the file through Ony's askpass broker, matched to the machine that asks. Key passphrases
+  can be remembered in the system's secret store.
+- **Jump hosts.** Any connection can be chained through others, and RDP, VNC and database
+  connections ride the same chain through a tunnel.
+- **SFTP.** It runs as `sftp` in a terminal tab.
+- **The terminal.** Alacritty's engine, with:
+  - selection by word and by line, copy on select and bracketed paste;
+  - mouse reporting and IME;
+  - 10,000 lines of scrollback and zoom;
+  - six colour themes.
+- **SSH keys.** Ony generates ed25519 keys (passphrases never reach a command line) and copies
+  public keys for you.
+- **Importing SSH config.** *File › Import SSH Configuration* turns `~/.ssh/config` (with its
+  `Include`s) into connections. Keys come along, and `ProxyJump` becomes a jump-host chain.
+
+## Remote desktops: RDP and VNC
+
+- **RDP** runs on FreeRDP 3, through the engine mRemoteNXT uses.
+  - **Display.** The desktop follows the window size, or is fixed or scaled, at Retina
+    resolution.
+  - **Redirection.** Sound plays locally, the connection's folder can be shared as a drive, and
+    the clipboard carries text and pictures both ways.
+  - **Network.** RD Gateway, and automatic reconnection.
+  - **Certificates.** Ask, strict or accept, with fingerprints remembered.
+  - **Keep remote awake.** Stops the session idling out while you are away.
+- **VNC** runs on LibVNCClient.
+  - **Sign-ins.** VNC password, Apple, UltraVNC MS-Logon II and VeNCrypt with TLS.
+  - **Display and input.** Scaling or 1:1, view only, clipboard text, and Ctrl-Alt-Del.
+
+## Web interfaces: HTTP and HTTPS
+
+Router pages, dashboards and appliance consoles open in a tab, in the system's own web view
+(WKWebView on macOS, WebView2 on Windows), with back, forward, reload and "open in browser".
+
+- **Logging on.** The stored user and password answer HTTP Basic, Digest and NTLM, and fill in
+  the first login form. Ony never submits the form for you, and only fills it on the
+  connection's own host.
+- **Self-signed certificates.** You decide once per host, by fingerprint, and are asked again
+  if the certificate changes.
+- **Cookies.** They are kept per connection file; Quick Connect pages keep none.
+
+## Quick Connect
+
+Type `[protocol://][user@]host[:port]` and press Return. Schemes are `ssh`, `rdp`, `vnc`,
+`http`, `https`, `mssql`, `postgres` and `oracle`, and a path names the database. The last 20
+addresses are remembered. Quick connections live outside your file until you decide to keep
+them.
+
+## Organising connections
+
+- **One window per connection file.** Folders inherit settings down the tree; tabs can be
+  grouped into panels.
+- **Arranging.** Drag and drop, multi-select, copy, duplicate, and sort by name or address.
+- **Icons and colours.** Each connection or folder gets one of 69 one-colour icons and a colour
+  of its own, set from palettes, hex or sliders, for many rows at once.
+- **The editor.** Changes reach open tabs at once; a tab whose session is affected offers to
+  reconnect.
+- **External tools.** Command lines with `%Host%`, `%Username%`, `%Port%` and other macros.
+  The password goes through the environment, never on a command line.
+- **Restoring.** Windows and tabs come back where they were, and Ony saves automatically and
+  keeps numbered backups.
+- **Languages.** English, Czech, French, Polish, Portuguese (Brazil), Romanian and Turkish.
+
+## Speed and memory
+
+- **Native code.** Ony is native Rust apart from two C engines, FreeRDP and LibVNCClient. Its
+  interface is drawn by the GPU through GPUI.
+- **No browser engine bundled.** Web tabs use the system's web view.
+- **Off the interface thread.** Remote desktops keep only their newest frame, so a slow network
+  never queues pictures. Each database session runs on a thread of its own and streams its rows.
+- **Small.** With four SSH sessions and a database tab open, Ony's release build has a physical
+  memory footprint of about 70 MB on macOS.
+
+## Platforms
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Status | Primary: signed, notarized DMG | Builds and runs | Builds; not yet tested |
+| SSH, SFTP, terminal, databases | ✓ | ✓ | Untested |
+| RDP | ✓ | ✓, no clipboard yet | Untested |
+| VNC | ✓ | Untested | Untested |
+| HTTP/HTTPS | ✓ WKWebView | Not yet | WebView2, untested |
+| Touch ID, screen-lock detection | ✓ | — | — |
+| Updates | Sparkle | Package manager | WinSparkle |
+
+The macOS build needs macOS 26 or newer on Apple silicon. On Linux, what works and what is
+still missing is in [docs/LINUX_SUPPORT.md](docs/LINUX_SUPPORT.md).
+
+## Coming from mRemoteNG or mRemoteNXT
+
+Ony is not backwards compatible with them, but it brings your connections over:
+
+- **Open your `confCons.xml` in Ony.** mRemoteNG and mRemoteNXT files of schemas 2.5 to 2.9
+  are read, including their encrypted passwords (AES-GCM, and the AES-CBC of 1.75 and older).
+- **A `.ony` is created beside it.** Ony converts the file to `<name>.ony` and works in that from
+  then on. The `confCons.xml` is never written to, so mRemoteNG can keep using it.
+- **Built-in passwords.** A file protected only by mRemoteNG's built-in password opens read-only
+  until you give it a master password of its own.
+- **Encryption.** Imported files keep mRemoteNG's PBKDF2 key derivation until you choose
+  Argon2id in *File › Change encryption…*.
 
 ## The connection file
 
-Ony's own format is `.ony`: the same connections as `confCons.xml`, written as YAML, so the
-file can be read, hand-edited and reviewed in a diff. It is specified in
-[docs/ONY_FORMAT.md](docs/ONY_FORMAT.md).
+A `.ony` holds the same tree as a `confCons.xml`, written as YAML, so it can be read,
+hand-edited and reviewed in a diff. Passwords inside it stay encrypted, and the last line is
+its signature. The format is specified in [docs/ONY_FORMAT.md](docs/ONY_FORMAT.md).
 
-`ony file.ony` opens that file, and so does `ony confCons.xml` -- which format a file is in
-is decided by what is in it, not by its name. **Opening a `confCons.xml` converts it** to
-`<stem>.ony` beside it and works in that from then on; the XML is never written to, so
-mRemoteNG keeps working on its own file. A file under mRemoteNG's built-in password opens
-read-only and nothing is written at all until you protect it.
-
-Started without a path, Ony opens `connections.ony` in its configuration folder, failing that
-an existing `confCons.xml` in the same folder, and otherwise creates `connections.ony`, empty
-and with a new random master password:
+Started without a path, Ony opens `connections.ony` in its configuration folder. Failing that
+it opens a `confCons.xml` there, and otherwise it creates an empty `connections.ony` with a new
+random master password:
 
 | OS | Folder |
 |---|---|
@@ -81,10 +297,9 @@ and with a new random master password:
 | Windows | `%APPDATA%\Ony` |
 | Linux and others | `$XDG_CONFIG_HOME/ony`, or `~/.config/ony` |
 
-The folder is private to you (0700) and so is the file (0600). The master password goes into
-the system's secret store (Keychain, Credential Manager or Secret Service), under the file's
-path, so Ony opens the file without asking; `ONY_PASSWORD` overrides it. `ONY_TEST_PROFILE=<folder>`
-moves everything, secrets included, into that folder, for tests.
+The folder is private to you (0700) and so is the file (0600). `ONY_PASSWORD` gives the master
+password without asking. `ONY_TEST_PROFILE=<folder>` moves everything, secrets included, into
+that folder, for tests.
 
 ## Build and test
 
@@ -107,54 +322,34 @@ options, in Git for Windows' bash (or MSYS2's, never WSL's):
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 --debug --test
 ```
 
-The package scripts read their signing and update settings from the environment. The settings are listed at the top of each script:
+Packaging:
 
-- `scripts/package-macos.sh`: .app and DMG; Developer ID signing, notarization, Sparkle;
-- `scripts/package-windows.ps1`: MSI through cargo-wix; Authenticode, WinSparkle;
+- `scripts/package-macos.sh`: .app and DMG; Developer ID signing, notarization, Sparkle.
+- `scripts/package-windows.ps1`: MSI through cargo-wix; Authenticode, WinSparkle.
 - `scripts/package-linux.sh`: .deb, AppImage and Flatpak.
 
-Without signing settings the macOS app is signed ad hoc and runs only on the Mac that built it.
+They read their signing and update settings from the environment; the settings are listed at
+the top of each script. A macOS release is made with `scripts/release-macos.sh`, as described in
+[docs/MACOS_RELEASE.md](docs/MACOS_RELEASE.md).
 
-Each package script can be run on its own: it first checks that `dist/` holds a release build of the code as it is now, and builds one when it does not (`scripts/ensure-build.sh`). `scripts/build.sh` records a fingerprint of the sources the build was made from (`crates/`, `resources/`, `Cargo.toml`, `Cargo.lock`, the toolchain) in `dist/<target>/BUILDINFO`, and the check compares it with the tree.
+Each package script first checks that `dist/` holds a release build of the code as it is now,
+and builds one when it does not (`scripts/ensure-build.sh`). The app icons are made from
+`packaging/icon/source.jpg` by `scripts/make-icons.sh`.
 
-The app icons for all three (`.icns`, `.ico` and the Linux PNGs) are made from `packaging/icon/source.jpg` by `scripts/make-icons.sh`; see `packaging/icon/README.md`.
+Versions are pinned: Rust in `rust-toolchain.toml`, and the libraries in the root `Cargo.toml`
+and `Cargo.lock`. The system prerequisites are in [build/deps.env](build/deps.env):
+- **macOS:** full Xcode with its Metal toolchain.
+- **Windows:** MSVC and the WebView2 Runtime.
+- **Linux:** what GPUI links (xkbcommon, Wayland, X11/xcb, the Vulkan loader, fontconfig,
+  freetype).
 
-Versions are pinned: Rust in `rust-toolchain.toml` (1.100.1, the release Zed builds GPUI with), and the libraries in the root
-`Cargo.toml` and `Cargo.lock`:
-
-| Library | Version | For |
-|---|---|---|
-| `gpui-kit` | 0.13.0 | the interface: GPUI (Zed's UI framework, as `gpui-pre` 0.3.16) and gpui-component's tree, tabs, forms and dialogs |
-| `alacritty_terminal` | 0.26.0 | the terminal engine |
-| `objc2-web-kit` | 0.3 | the HTTP/HTTPS tab on macOS: WKWebView |
-
-The system prerequisites are in [build/deps.env](build/deps.env): full Xcode with its Metal
-toolchain on macOS; MSVC and the WebView2 Runtime on Windows; on Linux what GPUI links
-(xkbcommon, Wayland, X11/xcb, the Vulkan loader, fontconfig, freetype), with the WebKitGTK
-packages listed separately for the HTTP/HTTPS tab that is still to come.
 `scripts/install-deps.sh --check` reports what is missing, and `scripts/build.sh
---install-deps` installs the Linux packages (apt, dnf, pacman or zypper, with sudo). A
-missing prerequisite stops the build; `ONY_SKIP_DEPS_CHECK=1` builds anyway.
-
-To run Ony on Linux, two things the package lists cannot name for every machine: a Vulkan
-driver for the card (GPUI draws through Vulkan) and an XDG desktop portal with a backend for
-the desktop (the Open and Save dialogs are the portal's file chooser). `install-deps.sh`
-says whether it finds them.
-
-What works on Linux and what is still missing is in
-[docs/LINUX_SUPPORT.md](docs/LINUX_SUPPORT.md).
+--install-deps` installs the Linux packages.
 
 The fuzz test (`tests/mutation.rs`) uses a fixed seed. `ONY_FUZZ_SEED=random` tries a new
 one and `ONY_FUZZ_ROUNDS` sets the number of inputs; a failure prints the seed and the input.
 
-### Compatibility with mRemoteNXT
-
-Ony reads mRemoteNG and mRemoteNXT `confCons.xml` files; `ony-core`'s tests check that
-against the files in `tests/fixtures`. Nothing compares Ony with mRemoteNXT itself any more.
-
-Ony does not write `confCons.xml` at all. It converts one to `.ony` on open and leaves the
-original untouched, so mRemoteNG and mRemoteNXT go on opening their own file; the two can
-share a folder, backups included.
+The development plan is [docs/ONY_DEVPLAN.md](docs/ONY_DEVPLAN.md).
 
 ## Licence
 
@@ -163,3 +358,22 @@ GPL-2.0-or-later; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 The interface and the terminal use IBM Plex Mono, built in and under the SIL Open Font License
 1.1: see [crates/ony-app/fonts](crates/ony-app/fonts/README.md). The theme is Tokyo Night, dark
 or light as the system is, with colours from enkia's Tokyo Night (MIT).
+
+## About Sceptive
+
+<a href="https://www.sceptive.com/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/sceptive/logo-white.png">
+    <img src="docs/sceptive/logo.png" alt="Sceptive" height="41">
+  </picture>
+</a>
+
+Ony is developed by [**Sceptive LLC**](https://www.sceptive.com/). Sceptive helps organizations
+and businesses strengthen their cyber resiliency with a global cyberdefense grid, post-quantum
+cryptography and real-world security expertise.
+
+| | |
+|---|---|
+| Email | [support@sceptive.com](mailto:support@sceptive.com) |
+| LinkedIn | [linkedin.com/company/sceptive](https://www.linkedin.com/company/sceptive/) |
+| Web | [sceptive.com](https://www.sceptive.com/) |
