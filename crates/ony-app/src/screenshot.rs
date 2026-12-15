@@ -36,6 +36,13 @@
 //! - ONY_SCREENSHOT_KEYS: keystrokes sent to the window last, comma-separated, such as
 //!   "cmd-enter" or "escape".
 //! - ONY_SCREENSHOT_DELAY_MS: how long to wait before rendering (default 2000).
+//! - ONY_SCREENSHOT_RECORD: a folder; with ONY_SCREENSHOT_SCRIPT, frames for an animation
+//!   are written there (frame-NNNN.png and frames.ffconcat, which ffmpeg reads with the time
+//!   each frame stays) while the script runs, after everything above and before the final
+//!   picture. The script is steps separated by `|`: `wait:<ms>`, `key:<keystroke>`,
+//!   `type:<text>` (one character at a time, \n as Enter), `open:<name>`, `quick:<text>`,
+//!   `protocol:<name>` (Quick Connect's protocol), `expand` (every folder), `switcher`, `sql:<text>` (put in the database tab
+//!   and run).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -43,6 +50,115 @@ use std::time::Duration;
 use gpui_kit::*;
 
 use crate::workspace::Workspace;
+
+/// One picture of the window as it is now, drawn first so that it is current.
+fn frame(window: AnyWindowHandle, cx: &mut AsyncApp) -> anyhow::Result<image::RgbaImage> {
+    window.update(cx, |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.render_to_image()
+    })?
+}
+
+/// Runs a script of steps (see the module's comment), writing a frame every 100 ms while it
+/// does, and after each step.
+async fn record(
+    window: AnyWindowHandle,
+    view: Entity<Workspace>,
+    dir: PathBuf,
+    script: &str,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&dir)?;
+    let mut frames: Vec<(PathBuf, std::time::Instant)> = Vec::new();
+    let mut shoot = |cx: &mut AsyncApp| -> anyhow::Result<()> {
+        let image = frame(window, cx)?;
+        let path = dir.join(format!("frame-{:04}.png", frames.len()));
+        image.save(&path)?;
+        frames.push((path, std::time::Instant::now()));
+        Ok(())
+    };
+    let tick = Duration::from_millis(100);
+    shoot(cx)?;
+    for step in script.split('|') {
+        let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
+        let arg = arg.replace("\\n", "\n");
+        match verb.trim() {
+            "wait" => {
+                let ms: u64 = arg.trim().parse().unwrap_or(500);
+                let until = std::time::Instant::now() + Duration::from_millis(ms);
+                while std::time::Instant::now() < until {
+                    cx.background_executor().timer(tick).await;
+                    shoot(cx)?;
+                }
+            }
+            "key" => {
+                let key: &'static str = Box::leak(arg.trim().to_owned().into_boxed_str());
+                if let Ok(keystroke) = gpui_kit::Keystroke::parse(key) {
+                    window.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))?;
+                }
+            }
+            "type" => {
+                for c in arg.chars() {
+                    window.update(cx, |_, window, cx| {
+                        if c == '\n' {
+                            if let Ok(k) = gpui_kit::Keystroke::parse("enter") {
+                                window.dispatch_keystroke(k, cx);
+                            }
+                        } else {
+                            gpui_kit::test::TestWindowExt::input(window, &c.to_string(), cx);
+                        }
+                    })?;
+                    cx.background_executor().timer(Duration::from_millis(60)).await;
+                    shoot(cx)?;
+                }
+            }
+            "open" => {
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.open_named(arg.trim(), window, cx)))?;
+            }
+            "quick" => {
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.quick_connect_text(&arg, window, cx)))?;
+            }
+            "protocol" => {
+                window.update(cx, |_, window, cx| {
+                    view.update(cx, |w, cx| w.quick_choose_protocol(arg.trim(), window, cx))
+                })?;
+            }
+            "expand" => {
+                view.update(cx, |w, cx| w.set_all_expanded(true, cx));
+            }
+            "switcher" => {
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.open_switcher(window, cx)))?;
+            }
+            "sql" => {
+                for _ in 0..100 {
+                    let ran = window.update(cx, |_, window, cx| {
+                        view.update(cx, |w, cx| w.run_sql_for_screenshot(&arg, None, window, cx))
+                    })?;
+                    if ran {
+                        break;
+                    }
+                    cx.background_executor().timer(tick).await;
+                }
+            }
+            other => eprintln!("screenshot: unknown step {other}"),
+        }
+        cx.background_executor().timer(Duration::from_millis(30)).await;
+        shoot(cx)?;
+    }
+    // How long each frame stays: until the next one; the last one a second and a half.
+    let mut list = String::from("ffconcat version 1.0\n");
+    for (i, (path, at)) in frames.iter().enumerate() {
+        let stay = frames.get(i + 1).map_or(1.5, |(_, next)| next.duration_since(*at).as_secs_f64());
+        list.push_str(&format!("file '{}'\nduration {stay:.3}\n", path.file_name().unwrap().to_string_lossy()));
+    }
+    if let Some((last, _)) = frames.last() {
+        list.push_str(&format!("file '{}'\n", last.file_name().unwrap().to_string_lossy()));
+    }
+    std::fs::write(dir.join("frames.ffconcat"), list)?;
+    eprintln!("screenshot: {} frames in {}", frames.len(), dir.display());
+    Ok(())
+}
 
 pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, path: PathBuf, cx: &mut App) {
     let delay = std::env::var("ONY_SCREENSHOT_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
@@ -233,6 +349,11 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
             }
             if let Some(text) = input {
                 view.update(cx, |w, cx| w.type_into_active(&text.replace("\\n", "\r"), cx));
+            }
+            if let (Some(dir), Ok(script)) =
+                (std::env::var_os("ONY_SCREENSHOT_RECORD"), std::env::var("ONY_SCREENSHOT_SCRIPT"))
+            {
+                record(window, view.clone(), PathBuf::from(dir), &script, cx).await?;
             }
             cx.background_executor().timer(Duration::from_millis(delay)).await;
             if save {
