@@ -76,3 +76,13 @@ licensed CDLA-Permissive-2.0.
 Oracle's driver for Rust, oracledb (https://github.com/oracle/rust-oracledb), Copyright (c)
 2026 Oracle and/or its affiliates, licensed UPL-1.0 or Apache-2.0, is compiled into the same
 crate for Oracle connections, unless Ony is built without its `oracle` feature.
+
+The README's pictures of an RDP and a VNC tab show screenshots by others in Ony's window:
+- docs/media/rdp-windows.png: a Windows 11 desktop from Microsoft's Entra documentation
+  (https://github.com/MicrosoftDocs/entra-docs,
+  docs/identity/devices/media/device-join-out-of-box/
+  windows-11-first-run-experience-complete-automatic-sign-in-desktop.png), Copyright (c)
+  Microsoft Corporation, MIT licence; the user's name on it is replaced with "Administrator".
+- docs/media/vnc-ubuntu.png: "Ubuntu 24.04 Noble Numbat Desktop English.png" from Wikimedia
+  Commons (https://commons.wikimedia.org/wiki/File:Ubuntu_24.04_Noble_Numbat_Desktop_English.png),
+  a screenshot of Ubuntu by Canonical Ltd., GNU General Public License.

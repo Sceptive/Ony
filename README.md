@@ -3,6 +3,15 @@
 </p>
 
 <p align="center">
+  <img src="docs/media/rdp-windows.png" alt="An RDP tab showing a Windows 11 desktop (illustration)" width="49%">
+  <img src="docs/media/vnc-ubuntu.png" alt="A VNC tab showing an Ubuntu 24.04 desktop (illustration)" width="49%">
+</p>
+
+<p align="center"><sub>RDP to Windows and VNC to Ubuntu. The remote screens are published
+screenshots of Windows 11 and Ubuntu 24.04 placed in Ony's tabs (credits in
+<a href="NOTICE">NOTICE</a>).</sub></p>
+
+<p align="center">
   <img src="docs/media/hero-sql.png" alt="A SQL query and its result in Ony's database tab" width="49%">
   <img src="docs/media/switcher.gif" alt="Tab Tab opens the connection switcher" width="49%">
 </p>
