@@ -977,6 +977,68 @@ async fn the_whole_file_can_be_encrypted_and_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// Ctrl-R on a terminal that still runs: the session's key while it answers; once what was
+/// typed has gone unanswered for a while (a dropped link, a hung server), a question, and on
+/// Reconnect a new session in the same tab.
+#[gpui_kit::test]
+async fn ctrl_r_offers_to_reconnect_a_terminal_that_does_not_answer(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _) = file_with_connection("unanswered.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    // A program that prints once and then answers nothing, as a hung connection does.
+    let tool = crate::prefs::ExternalTool {
+        id: "T".into(),
+        name: "Quiet".into(),
+        command_line: "stty -echo; echo ready; sleep 60".into(),
+    };
+    cx.update_window(window, |_, window, cx| {
+        ws.update(cx, |w, cx| {
+            let node = w.doc.as_ref().unwrap().cons().roots()[0];
+            w.run_tool(&tool, node, None, window, cx);
+        })
+    })
+    .unwrap();
+    let view = |cx: &mut TestAppContext| {
+        cx.update(|cx| match &ws.read(cx).tabs.first().map(|t| &t.body) {
+            Some(Body::Terminal(v)) => v.clone(),
+            _ => panic!("a terminal tab"),
+        })
+    };
+    let first = view(cx);
+    wait_until(cx, window, 10, |cx| first.read(cx).screen().is_some_and(|s| s.text().contains("ready")));
+    let press = |cx: &mut TestAppContext, key: &str| cx.update_window(window, |_, w, cx| w.press(key, cx)).unwrap();
+    let dialog = |cx: &mut TestAppContext| cx.update_window(window, |_, w, cx| w.has_active_dialog(cx)).unwrap();
+
+    // Answering (nothing typed, or typed just now): the key is the session's.
+    assert_eq!(cx.update(|cx| first.read(cx).unanswered_for()), None);
+    press(cx, "ctrl-r");
+    assert!(!dialog(cx));
+    first.update(cx, |v, _| v.unanswered_since_for_test(Duration::from_millis(500)));
+    press(cx, "ctrl-r");
+    assert!(!dialog(cx), "half a second is a slow link, not a hung one");
+
+    // Unanswered for a while: asked; Keep waiting keeps the session.
+    first.update(cx, |v, _| v.unanswered_since_for_test(Duration::from_secs(10)));
+    press(cx, "ctrl-r");
+    assert!(dialog(cx));
+    press(cx, "escape");
+    assert!(!dialog(cx));
+    assert_eq!(view(cx).entity_id(), first.entity_id(), "kept waiting");
+
+    // Reconnect: a new session in the same tab.
+    press(cx, "ctrl-r");
+    assert!(dialog(cx));
+    cx.update_window(window, |_, w, cx| w.click(("choice", 1usize), cx)).unwrap();
+    assert!(!dialog(cx));
+    let second = view(cx);
+    assert_ne!(second.entity_id(), first.entity_id(), "reconnected");
+    assert_eq!(cx.update(|cx| ws.read(cx).tabs.len()), 1);
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// A file changed without its password (here, a host name) opens read-only with the question;
 /// accepting it makes it editable and saves it signed again.
 #[gpui_kit::test]

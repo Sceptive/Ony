@@ -166,7 +166,9 @@ open tab and every connection in the file appears as a card.
 - **Settings.** It can take three Tabs instead of two, or be turned off.
 
 Other keys that work inside sessions: **Ctrl-W** closes the tab, even in a terminal, and
-**Ctrl-R** reconnects a session that has ended. Both can be changed in Settings.
+**Ctrl-R** reconnects a session that has ended, and offers to reconnect a terminal that has
+not answered what you typed for a few seconds (a dropped network, a hung server); while a
+terminal answers, Ctrl-R is its own (a shell's history search). Both can be changed in Settings.
 
 ## SQL databases
 
