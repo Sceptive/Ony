@@ -2,53 +2,66 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Ony
 #
-# Starts a throwaway PostgreSQL for ony-db's tests, under target/pg-test, on 127.0.0.1:55432
-# with TLS (a self-signed certificate) and two databases, then prints the line that points the
-# tests at it. `scripts/pg-test-server.sh stop` stops it and removes it.
+# Starts a throwaway PostgreSQL 17 for ony-db's tests in a container named ony-pg-test, on
+# 127.0.0.1:55432, with TLS (a self-signed certificate), a random password kept in
+# target/pg-test/pw, a user ony_test and two databases, shop and second. Then it prints the
+# line that points the tests at it. `scripts/pg-test-server.sh stop` removes it.
 #
-# Needs PostgreSQL's server programs: `brew install postgresql@17` on macOS, the distribution's
-# postgresql package on Linux (set PG_BIN to its bin folder if they are not on the PATH).
+# Needs Docker. Only the test server is a container: Ony itself is built natively by
+# scripts/build.sh.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 DIR="$PWD/target/pg-test"
+NAME=ony-pg-test
 PORT=55432
-PASSWORD=ony-test-pw
-if [[ -z "${PG_BIN:-}" ]]; then
-    for d in /opt/homebrew/opt/postgresql@17/bin /usr/local/opt/postgresql@17/bin /usr/lib/postgresql/*/bin; do
-        [[ -x "$d/initdb" ]] && PG_BIN="$d" && break
-    done
-fi
-PG_BIN="${PG_BIN:-$(dirname "$(command -v initdb)")}"
 
 if [[ "${1:-}" == "stop" ]]; then
-    [[ -d "$DIR/data" ]] && "$PG_BIN/pg_ctl" -D "$DIR/data" -m fast -w stop >/dev/null || true
-    rm -rf "$DIR"
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    rm -rf "${DIR:?}"
     exit 0
 fi
 
-if [[ ! -d "$DIR/data" ]]; then
-    mkdir -p "$DIR"
-    printf '%s\n' "$PASSWORD" > "$DIR/pw"
-    "$PG_BIN/initdb" -D "$DIR/data" -U ony_admin --pwfile="$DIR/pw" -A scram-sha-256 >/dev/null
+mkdir -p "$DIR"
+if [[ ! -s "$DIR/pw" ]]; then
+    (umask 077 && printf 'Ony-%s-9x\n' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)" > "$DIR/pw")
+fi
+if [[ ! -s "$DIR/server.crt" ]]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=ony-test" \
-        -keyout "$DIR/data/server.key" -out "$DIR/data/server.crt" 2>/dev/null
-    chmod 600 "$DIR/data/server.key"
-    cat >> "$DIR/data/postgresql.conf" <<EOF
-port = $PORT
-listen_addresses = '127.0.0.1'
-ssl = on
-unix_socket_directories = ''
-EOF
-    printf 'host all all 127.0.0.1/32 scram-sha-256\n' > "$DIR/data/pg_hba.conf"
-    "$PG_BIN/pg_ctl" -D "$DIR/data" -l "$DIR/log" -w start >/dev/null
-    PGPASSWORD="$PASSWORD" "$PG_BIN/psql" -q -h 127.0.0.1 -p $PORT -U ony_admin -d postgres <<EOF
+        -keyout "$DIR/server.key" -out "$DIR/server.crt" 2>/dev/null
+fi
+PASSWORD="$(cat "$DIR/pw")"
+
+# As the administrator, over TCP: the image sets up with a server of its own that listens only
+# on a socket, so a login over TCP means the real one is up.
+sql() { docker exec -i -e "PGPASSWORD=$PASSWORD" "$NAME" psql -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U ony_admin -d postgres; }
+
+if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    # PostgreSQL refuses a key that is not its own user's, so it gets a copy.
+    docker run -d --name "$NAME" -p "127.0.0.1:$PORT:5432" \
+        -v "$DIR/server.crt:/certs/server.crt:ro" -v "$DIR/server.key:/certs/server.key:ro" \
+        -e POSTGRES_USER=ony_admin -e POSTGRES_DB=postgres -e "POSTGRES_PASSWORD=$PASSWORD" \
+        postgres:17 bash -c '
+        install -o postgres -g postgres -m 600 /certs/server.crt /certs/server.key /var/lib/postgresql/ &&
+        exec docker-entrypoint.sh postgres -c ssl=on \
+            -c ssl_cert_file=/var/lib/postgresql/server.crt -c ssl_key_file=/var/lib/postgresql/server.key' >/dev/null
+    ready=0
+    for _ in $(seq 60); do
+        echo "SELECT 1" | sql >/dev/null 2>&1 && ready=1 && break
+        sleep 1
+    done
+    if [[ "$ready" = 0 ]] || ! sql <<SQL
 CREATE ROLE ony_test LOGIN PASSWORD '$PASSWORD';
 CREATE DATABASE shop OWNER ony_test;
 CREATE DATABASE second OWNER ony_test;
-EOF
-elif ! "$PG_BIN/pg_ctl" -D "$DIR/data" status >/dev/null; then
-    "$PG_BIN/pg_ctl" -D "$DIR/data" -l "$DIR/log" -w start >/dev/null
+SQL
+    then
+        echo "error: PostgreSQL did not start; its log ends:" >&2
+        docker logs --tail 20 "$NAME" >&2 || true
+        docker rm -f "$NAME" >/dev/null 2>&1 || true
+        exit 1
+    fi
 fi
 
-echo "export ONY_TEST_POSTGRES=ony_test:$PASSWORD@127.0.0.1:$PORT/shop"
+echo "export ONY_TEST_POSTGRES=\"ony_test:\$(cat '$DIR/pw')@127.0.0.1:$PORT/shop\""
