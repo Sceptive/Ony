@@ -483,6 +483,72 @@ async fn a_quick_connect_tab_saves_as_a_connection(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// After the password, the window is there to connect somewhere too: once a locked file
+/// opens, or a new one is made on the first run, Quick Connect has the keyboard.
+#[gpui_kit::test]
+async fn quick_connect_has_the_keyboard_after_the_password(cx: &mut TestAppContext) {
+    setup(cx);
+    let quick_focused = |cx: &mut TestAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>| {
+        cx.update_window(window, |_, w, cx| {
+            gpui_kit::Focusable::focus_handle(ws.read(cx).quick_field.read(cx), cx).is_focused(w)
+        })
+        .unwrap()
+    };
+
+    // A locked file: the unlock dialog's way, the password tried and the dialog closed.
+    let path = locked_file("quick-after-unlock.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    assert!(!quick_focused(cx, window, &ws), "the password field has it while asked");
+    cx.update_window(window, |_, window, cx| {
+        assert!(ws.update(cx, |w, cx| w.try_unlock(PASSWORD, false, window, cx)));
+        window.close_dialog(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| ws.read(cx).doc.is_some()));
+    assert!(quick_focused(cx, window, &ws), "Quick Connect has the keyboard once the file opened");
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+
+    // The first run: a new file, made with the password the dialog offers.
+    let path = profile().join("quick-after-create.ony");
+    let _ = std::fs::remove_file(&path);
+    let started = crate::startup::create(&path);
+    let mut view = None;
+    let window: AnyWindowHandle = cx
+        .add_window(|window, cx| {
+            let ws = cx.new(|cx| Workspace::new(started, window, cx));
+            view = Some(ws.clone());
+            Root::new(ws, window, cx)
+        })
+        .into();
+    let ws = view.expect("the window's workspace");
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    assert!(!quick_focused(cx, window, &ws), "the password field has it while asked");
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.accept_create_for_test(window, cx))).unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| ws.read(cx).doc.is_some()), "the file was made");
+    assert!(quick_focused(cx, window, &ws), "Quick Connect has the keyboard in the new file");
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// Quick Connect's tooltip names the ways in, and the Tabs that open the switcher as
+/// Settings have them: twice, three times, or off.
+#[::core::prelude::v1::test]
+fn the_quick_connect_tooltip_follows_the_switcher_setting() {
+    use crate::strings::t;
+    let last = |tabs| *crate::workspace::quick_connect_tip_lines(tabs).last().unwrap();
+    assert_eq!(last(2), t("Ony.QuickConnect.Tip.Switcher2"));
+    assert_eq!(last(3), t("Ony.QuickConnect.Tip.Switcher3"));
+    assert_eq!(last(0), t("Ony.QuickConnect.Tip.SwitcherOff"));
+    assert!(last(3).contains("three times"));
+    let lines = crate::workspace::quick_connect_tip_lines(2);
+    assert!(lines[0].contains("10.0.0.5"), "an address");
+    assert!(lines[1].contains("10.0.0.0/24"), "a network");
+}
+
 /// A terminal window running `script` in `sh`, focused, once `ready` is on its screen.
 #[cfg(unix)]
 async fn terminal_running(
@@ -2024,17 +2090,12 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
 
-    // RDP chosen here, not left to the remembered protocol: the tests share one preferences
-    // file, and choosing_a_protocol_keeps_a_typed_network leaves SSH2 in it for a moment, so
-    // a window opened then would start on SSH2.
-    // One address, and the port typed after it rather than the protocol's own.
-    cx.update_window(window, |_, window, cx| {
-        ws.update(cx, |w, cx| {
-            w.quick_choose_protocol("RDP", window, cx);
-            w.quick_connect_text(&format!("127.0.0.1/32:{port}"), window, cx)
-        })
-    })
-    .unwrap();
+    // One address, and the port typed after it rather than the protocol's own. Return asks
+    // for the protocol; RDP is chosen in the question.
+    let dialog = ask(cx, window, &ws, &format!("127.0.0.1/32:{port}"));
+    assert_eq!(cx.update(|cx| dialog.read(cx).step), crate::quick_dialog::Step::Protocol);
+    cx.update_window(window, |_, window, cx| dialog.update(cx, |d, cx| d.choose("RDP", window, cx))).unwrap();
+    assert_eq!(cx.update(|cx| dialog.read(cx).step), crate::quick_dialog::Step::Scan);
 
     // The folder is named after the range and the protocol, and holds the address.
     let found = |cx: &mut TestAppContext| {
@@ -2071,7 +2132,7 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     // the address that answered.
     let resolved = ony_scan::reverse(std::net::Ipv4Addr::LOCALHOST).unwrap_or_else(|| "127.0.0.1".to_owned());
     assert_eq!(label, resolved, "the label is the resolver's name for the address");
-    assert_eq!(protocol, "RDP", "the protocol beside the field");
+    assert_eq!(protocol, "RDP", "the protocol chosen");
     assert_eq!(scanned_port, i64::from(port), "the port typed after the range");
     assert_eq!(parent.as_deref(), Some("127.0.0.1/32 (RDP)"), "in a folder named after the range");
     assert!(cx.update(|cx| ws.read(cx).dirty), "the file has something to save");
@@ -2079,52 +2140,203 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     // A scan that finds nothing adds nothing: the same range once the listener is gone.
     drop(listener);
     let before = found(cx).len();
-    cx.update_window(window, |_, window, cx| {
-        ws.update(cx, |w, cx| w.quick_connect_text(&format!("127.0.0.2/32:{port}"), window, cx))
-    })
-    .unwrap();
-    cx.wait_for(window, Duration::from_secs(20), |w, cx| {
-        // The dialog saying nothing answered is the end of that scan.
-        w.has_active_dialog(cx)
-    })
-    .await;
+    cx.wait_for(window, Duration::from_secs(20), |_, cx| ws.read(cx).scan_outcome.is_some()).await;
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+    let dialog = ask(cx, window, &ws, &format!("127.0.0.2/32:{port}"));
+    cx.update_window(window, |_, window, cx| dialog.update(cx, |d, cx| d.choose("RDP", window, cx))).unwrap();
+    // The dialog says what the scan came to: nothing, and not stopped.
+    cx.wait_for(window, Duration::from_secs(20), |_, cx| ws.read(cx).scan_outcome.is_some()).await;
+    assert_eq!(cx.update(|cx| ws.read(cx).scan_outcome), Some((0, false)));
     assert_eq!(found(cx).len(), before, "a scan that found nothing added nothing");
 }
 
-/// Choosing a protocol with a network in Quick Connect swaps the port and keeps the network:
-/// it used to go through Address::parse, which stops at the "/", so 10.0.0.0/24 became
-/// 10.0.0.0:3389 and Return connected to one host instead of scanning.
+/// Return in Quick Connect, for `text`: the questions it opens.
+fn ask(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    ws: &Entity<Workspace>,
+    text: &str,
+) -> Entity<crate::quick_dialog::QuickDialog> {
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.quick_ask_text(text, window, cx))).unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| ws.read(cx).quick_dialog.clone().and_then(|d| d.upgrade()).expect("the questions"))
+}
+
+/// A scan under way shows how far it got, and Stop (or Escape) ends it, saying so.
 #[gpui_kit::test]
-async fn choosing_a_protocol_keeps_a_typed_network(cx: &mut TestAppContext) {
+async fn a_scan_shows_its_progress_and_stops(cx: &mut TestAppContext) {
     setup(cx);
-    let (path, _id) = file_with_connection("scan-protocol.ony");
+    let (path, _id) = file_with_connection("scan-stop.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
-    let field = |cx: &mut TestAppContext| cx.update(|cx| ws.read(cx).quick_field.read(cx).value().to_string());
-    let choose = |protocol: &'static str, cx: &mut TestAppContext| {
-        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.quick_choose_protocol(protocol, window, cx)))
-            .unwrap();
+
+    // Loopback only, on a port nothing listens on.
+    let dialog = ask(cx, window, &ws, "127.0.0.0/22:1");
+    cx.update_window(window, |_, window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.choose("SSH2", window, cx);
+            assert_eq!(d.step, crate::quick_dialog::Step::Scan);
+        });
+        let (done, total, _) = ws.read(cx).scan_progress().expect("under way");
+        assert_eq!(total, 1022, "every host of the range, without its network and broadcast");
+        assert!(done <= total);
+        // Stopped at once, before it could end by itself.
+        dialog.update(cx, |d, cx| d.stop(cx));
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert!(w.scan_progress().is_none(), "stopped");
+        assert_eq!(w.scan_outcome, Some((0, true)), "said to have been stopped");
+    });
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// The protocol question starts on the protocol the address names, a standard port's, or the
+/// last one, and a protocol in the text skips it.
+#[gpui_kit::test]
+async fn quick_connect_asks_for_the_protocol(cx: &mut TestAppContext) {
+    use crate::quick_dialog::Step;
+    setup(cx);
+    let (path, _id) = file_with_connection("quick-ask.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.quick_choose_protocol("VNC", window, cx)))
+        .unwrap();
+    let asked = |cx: &mut TestAppContext, text: &str| {
+        let d = ask(cx, window, &ws, text);
+        let said = cx.update(|cx| (d.read(cx).step, d.read(cx).protocol.clone()));
+        cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+        (d, said)
     };
-    let type_in = |text: &'static str, cx: &mut TestAppContext| {
+
+    assert_eq!(asked(cx, "10.1.2.3").1, (Step::Protocol, "VNC".to_owned()), "the last protocol");
+    assert_eq!(asked(cx, "10.1.2.3:5432").1, (Step::Protocol, "PostgreSQL".to_owned()), "the port's");
+    assert_eq!(asked(cx, "ssh://root@10.1.2.3").1, (Step::SignIn, "SSH2".to_owned()), "named: no question");
+
+    // Choosing one goes on to its sign-in, with its port and the user typed.
+    let d = ask(cx, window, &ws, "admin@10.1.2.3");
+    cx.update_window(window, |_, window, cx| d.update(cx, |d, cx| d.choose("RDP", window, cx))).unwrap();
+    cx.update(|cx| {
+        let d = d.read(cx);
+        assert_eq!((d.step, d.protocol.as_str()), (Step::SignIn, "RDP"));
+        assert_eq!(d.port.read(cx).value().as_ref(), "3389");
+        assert_eq!(d.user.read(cx).value().as_ref(), "admin");
+    });
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// Connect keeps the connection out of the file; Save and Connect puts it in the file first,
+/// in the selected folder, and opens it from there. Each password is sealed with the key of
+/// the document it goes in. A database tab waits on nothing that leaves the machine: the
+/// port is 1 on the loopback.
+#[gpui_kit::test]
+async fn connect_keeps_it_out_of_the_file_and_save_and_connect_puts_it_in(cx: &mut TestAppContext) {
+    use crate::workspace::Source;
+    setup(cx);
+    let (path, _id) = file_with_connection("quick-connect.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let in_file = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            let cons = w.doc.as_ref().unwrap().cons();
+            cons.all_nodes().into_iter().find(|&n| cons.get(n).is_some_and(|x| x.attr("Protocol") == Some("MySQL")))
+        })
+    };
+    let fill = |cx: &mut TestAppContext, d: &Entity<crate::quick_dialog::QuickDialog>, password: &str| {
         cx.update_window(window, |_, window, cx| {
-            ws.update(cx, |w, cx| {
-                let f = w.quick_field.clone();
-                f.update(cx, |s, cx| s.set_value(text, window, cx))
+            d.update(cx, |d, cx| {
+                d.password.update(cx, |s, cx| s.set_value(password.to_owned(), window, cx));
+                d.database.update(cx, |s, cx| s.set_value("shop", window, cx));
             })
         })
         .unwrap();
     };
 
-    type_in("10.0.0.0/24", cx);
-    choose("RDP", cx);
-    assert_eq!(field(cx), "10.0.0.0/24:3389");
-    // The port the last choice wrote is replaced by the next one's.
-    choose("SSH2", cx);
-    assert_eq!(field(cx), "10.0.0.0/24:22");
-    // A dash range, and a port typed by hand, which a choice leaves alone.
-    type_in("10.0.0.5-20:8443", cx);
-    choose("RDP", cx);
-    assert_eq!(field(cx), "10.0.0.5-20:8443");
+    // Connect.
+    let d = ask(cx, window, &ws, "mysql://ony_test@127.0.0.1:1");
+    assert!(cx.update(|cx| d.read(cx).savable));
+    fill(cx, &d, "first secret");
+    cx.update_window(window, |_, window, cx| d.update(cx, |d, cx| d.connect(false, window, cx))).unwrap();
+    cx.run_until_parked();
+    assert_eq!(in_file(cx), None, "Connect leaves the file alone");
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert!(!w.dirty);
+        let tab = w.tabs.iter().find(|t| matches!(t.source, Source::Quick(_))).expect("a Quick Connect tab");
+        let Source::Quick(node) = tab.source else { unreachable!() };
+        let doc = w.quick_doc.as_ref().unwrap();
+        let n = doc.cons().get(node).unwrap();
+        assert_eq!(n.attr("Username"), Some("ony_test"));
+        assert_eq!(n.attr(ony_core::model::DB_NAME_ATTRIBUTE), Some("shop"));
+        assert_ne!(n.attr("Password"), Some("first secret"), "sealed");
+        assert_eq!(doc.decrypt_secret(doc.cons().encrypted_password(node)).as_deref(), Some("first secret"));
+        assert!(w.quick_history.iter().any(|h| h.address == "ony_test@127.0.0.1:1" && h.protocol == "MySQL"));
+        assert!(w.quick_field.read(cx).value().is_empty(), "the field is emptied");
+    });
+
+    // Save and Connect.
+    let d = ask(cx, window, &ws, "mysql://ony_test@127.0.0.1:1");
+    fill(cx, &d, "second secret");
+    cx.update_window(window, |_, window, cx| d.update(cx, |d, cx| d.connect(true, window, cx))).unwrap();
+    cx.run_until_parked();
+    let node = in_file(cx).expect("Save and Connect puts it in the file");
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        assert!(w.dirty, "the file has something to save");
+        let doc = w.doc.as_ref().unwrap();
+        let n = doc.cons().get(node).unwrap();
+        assert_eq!(n.attr("Hostname"), Some("127.0.0.1"));
+        assert_eq!(n.attr("Port"), Some("1"));
+        assert_eq!(n.attr(ony_core::model::DB_TLS_ATTRIBUTE), Some("require"));
+        assert_eq!(doc.decrypt_secret(doc.cons().encrypted_password(node)).as_deref(), Some("second secret"));
+        assert!(w.tabs.iter().any(|t| t.source == Source::File(node)), "opened from the file");
+    });
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// A file that cannot be changed: Save and Connect is refused, and so is a scan, before it
+/// starts. Connect still works.
+#[gpui_kit::test]
+async fn a_read_only_file_takes_no_quick_connect_or_scan(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = profile().join("quick-read-only.xml");
+    let xml = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/seed-2.6.xml")).expect("read");
+    std::fs::write(&path, &xml).expect("written");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    assert!(!cx.update(|cx| ws.read(cx).editable()));
+    let nodes = |cx: &mut TestAppContext| cx.update(|cx| ws.read(cx).doc.as_ref().unwrap().cons().all_nodes().len());
+    let before = nodes(cx);
+
+    let d = ask(cx, window, &ws, "mysql://ony_test@127.0.0.1:1");
+    assert!(!cx.update(|cx| d.read(cx).savable), "Save and Connect is off");
+    cx.update_window(window, |_, window, cx| d.update(cx, |d, cx| d.connect(true, window, cx))).unwrap();
+    cx.run_until_parked();
+    assert_eq!(nodes(cx), before);
+    assert!(cx.update(|cx| ws.read(cx).tabs.is_empty()), "nothing opened");
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+
+    let d = ask(cx, window, &ws, "127.0.0.1/32:1");
+    assert!(cx.update(|cx| d.read(cx).error.is_some()), "said before it starts");
+    cx.update_window(window, |_, window, cx| d.update(cx, |d, cx| d.choose("RDP", window, cx))).unwrap();
+    assert!(cx.update(|cx| ws.read(cx).scan_progress().is_none()), "no scan");
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx)).unwrap();
+
+    // A range too wide is said at once, too.
+    let d = ask(cx, window, &ws, "10.0.0.0/8");
+    assert!(cx.update(|cx| d.read(cx).error.is_some()));
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]
