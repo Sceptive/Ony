@@ -146,7 +146,7 @@ case "$target" in
         ;;
     *-windows-*)
         vswhere="${ProgramFiles:-C:/Program Files} (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-        if [ -f "$vswhere" ] && [ -n "$("$vswhere" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>/dev/null)" ]; then
+        if [ -f "$vswhere" ] && [ -n "$("$vswhere" -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>/dev/null)" ]; then
             say "MSVC" "found"
         else
             say "MSVC" "MISSING: Visual Studio 2022 Build Tools with \"Desktop development with C++\""
