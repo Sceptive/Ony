@@ -23,6 +23,7 @@ ony-update.workspace = true
 ony-platform.workspace = true
 ony-scan.workspace = true
 ony-ssh.workspace = true
+ony-sftp.workspace = true
 ony-term.workspace = true
 ony-rdp.workspace = true
 ony-vnc.workspace = true
@@ -37,10 +38,14 @@ serde_json = "1"
 # The RDP view hands GPUI its pictures as image::Frame; png for the screenshot tool.
 image = { version = "0.25", default-features = false, features = ["png"] }
 zeroize = "1"
+# The local time of a file's date, as ony-platform has it.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [dev-dependencies]
 # The UI tests (src/ui_tests.rs): headless windows, clicks and key presses.
 gpui-kit = { workspace = true, features = ["test-support"] }
+# A small SFTP server over a temporary folder, for the file manager's.
+ony-sftp = { workspace = true, features = ["test-server"] }
 
 # The RDP tab against the tests' RDP server (src/ui_tests.rs), where the engine is built.
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dev-dependencies]

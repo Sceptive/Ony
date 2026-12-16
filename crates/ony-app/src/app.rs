@@ -437,7 +437,7 @@ pub fn open_file(cx: &mut App) {
 /// mRemoteNXT does.
 pub fn quit(cx: &mut App) {
     let all = workspaces(cx);
-    let sessions: usize = all.iter().map(|(_, ws)| ws.read(cx).session_count()).sum();
+    let sessions: usize = all.iter().map(|(_, ws)| ws.read(cx).session_count(cx)).sum();
     let unsaved = all.iter().any(|(_, ws)| ws.read(cx).is_dirty());
     for (_, ws) in &all {
         ws.update(cx, |w, cx| w.persist_sessions(cx));
@@ -447,11 +447,14 @@ pub fn quit(cx: &mut App) {
         cx.quit();
         return;
     }
-    let body = match (sessions > 0, unsaved) {
+    let mut body = match (sessions > 0, unsaved) {
         (true, true) => tf("Quit.BodyBoth", &[&sessions.to_string()]),
         (true, false) => tf("Quit.BodySessions", &[&sessions.to_string()]),
         _ => t("Quit.BodyUnsaved").to_owned(),
     };
+    if all.iter().any(|(_, ws)| ws.read(cx).files_busy(cx)) {
+        body = format!("{body}\n\n{}", t("Ony.Files.Stop.Body"));
+    }
     let Some((handle, _)) =
         cx.active_window().and_then(|a| all.iter().find(|(h, _)| *h == a).cloned()).or(all.first().cloned())
     else {

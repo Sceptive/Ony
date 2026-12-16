@@ -134,11 +134,7 @@ impl Workspace {
         }
         if matches(&CLOSE_TAB, k, cx) {
             let Some(id) = self.active else { return false };
-            self.close_id(id, cx);
-            if let Some(next) = self.active {
-                self.activate(next, window, cx);
-            }
-            cx.notify();
+            self.close_asking(id, window, cx);
             return true;
         }
         if matches(&RECONNECT, k, cx) {
@@ -195,7 +191,8 @@ impl Workspace {
             Some(Body::Vnc(v)) => v.read(cx).ended(),
             Some(Body::Database(v)) => v.read(cx).failed(),
             Some(Body::Message(_)) => true,
-            Some(Body::Web(_)) | None => false,
+            // A pane that lost its server is connected again by the view, which gets the key.
+            Some(Body::Web(_) | Body::Files(_)) | None => false,
         }
     }
 }

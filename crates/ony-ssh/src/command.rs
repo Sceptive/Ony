@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Ony. The ssh and sftp commands follow mRemoteNXT's TerminalView.swift and
+// Ony. The ssh command follows mRemoteNXT's TerminalView.swift and
 // SSHAgentKey.swift, Copyright (c) 2026 Razvan Cremenescu.
 
 //! What to run for an SSH or SFTP tab. Passwords never appear here: ssh asks for
@@ -43,7 +43,7 @@ impl Endpoint {
         }
     }
 
-    /// `[user@]host` for the last argument of ssh and sftp.
+    /// `[user@]host` for the last argument of ssh.
     pub fn destination(&self) -> String {
         if self.user.is_empty() {
             self.host.clone()
@@ -68,7 +68,6 @@ pub struct Launch {
 #[derive(Clone, Debug)]
 pub struct Environment {
     pub ssh: PathBuf,
-    pub sftp: PathBuf,
     /// The app's known_hosts, kept apart from `~/.ssh/known_hosts` so that a key the person
     /// accepts in Ony does not touch their own list.
     pub known_hosts: PathBuf,
@@ -79,11 +78,10 @@ pub struct Environment {
 }
 
 impl Environment {
-    /// ssh and sftp from PATH, with the usual places of this operating system tried first.
+    /// ssh from PATH, with the usual places of this operating system tried first.
     pub fn detect(app_dir: &Path, config_dir: &Path) -> Result<Environment, CommandError> {
         Ok(Environment {
             ssh: crate::exec::find("ssh").ok_or(CommandError::NotFound("ssh"))?,
-            sftp: crate::exec::find("sftp").ok_or(CommandError::NotFound("sftp"))?,
             known_hosts: app_dir.join("known_hosts"),
             config_dir: config_dir.to_path_buf(),
             system_config: default_system_config().into(),
@@ -108,12 +106,28 @@ pub fn ssh(env: &Environment, target: &Endpoint, hops: &[Endpoint]) -> Result<La
     Ok(Launch { program: env.ssh.clone(), args, env: Vec::new(), files })
 }
 
-/// The sftp command: the same as ssh, but the port is an uppercase `-P`.
-pub fn sftp(env: &Environment, target: &Endpoint, hops: &[Endpoint]) -> Result<Launch, CommandError> {
-    let mut args = vec!["-P".to_owned(), target.port.to_string()];
+/// ssh running the server's SFTP subsystem, to be spoken to over its standard input and output
+/// (the file manager, `ony-sftp`). What a configuration may add to a session is turned off: it
+/// would open ports, or put something other than SFTP on the line.
+pub fn sftp_subsystem(env: &Environment, target: &Endpoint, hops: &[Endpoint]) -> Result<Launch, CommandError> {
+    let mut args = vec!["-p".to_owned(), target.port.to_string()];
+    for option in [
+        "ForwardX11=no",
+        "ForwardAgent=no",
+        "PermitLocalCommand=no",
+        "ClearAllForwardings=yes",
+        "RemoteCommand=none",
+        "RequestTTY=no",
+        // A server that stops answering ends the session, so the pane says so.
+        "ServerAliveInterval=15",
+        "ServerAliveCountMax=3",
+    ] {
+        args.extend(["-o".to_owned(), option.to_owned()]);
+    }
     let files = common_args(env, target, hops, &mut args)?;
-    args.push(target.destination());
-    Ok(Launch { program: env.sftp.clone(), args, env: Vec::new(), files })
+    // After `--`, a host that starts with a dash is a host and not an option.
+    args.extend(["-s".to_owned(), "--".to_owned(), target.destination(), "sftp".to_owned()]);
+    Ok(Launch { program: env.ssh.clone(), args, env: Vec::new(), files })
 }
 
 pub(crate) fn common_args(

@@ -75,6 +75,9 @@ pub struct SavedFrame {
 /// The terminal theme mRemoteNXT starts with.
 pub const DEFAULT_THEME: &str = "Implicit";
 
+/// Folders by connection id, and this computer's under "".
+const LAST_FOLDERS: &str = "filesLastFolders";
+
 impl Prefs {
     pub fn load() -> Prefs {
         let path = ony_platform::paths::Places::detect().map(|p| p.config.join("preferences.json"));
@@ -357,6 +360,21 @@ impl Prefs {
             Some(v) => self.values.insert(key, v),
             None => self.values.remove(&key),
         };
+    }
+
+    // MARK: the file manager
+
+    /// The folder last shown of a connection (its id), or of this computer.
+    pub fn last_folder(&self, connection: Option<&str>) -> Option<String> {
+        let folder = self.values.get(LAST_FOLDERS)?.get(connection.unwrap_or_default())?;
+        folder.as_str().map(str::to_owned)
+    }
+
+    pub fn set_last_folder(&mut self, connection: Option<&str>, folder: &str) {
+        let folders = self.values.entry(LAST_FOLDERS).or_insert_with(|| Value::Object(Default::default()));
+        if let Some(folders) = folders.as_object_mut() {
+            folders.insert(connection.unwrap_or_default().to_owned(), folder.into());
+        }
     }
 
     // MARK: Quick Connect

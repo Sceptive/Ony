@@ -17,17 +17,19 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestAppContextExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, TestAppContext};
 
-use gpui_kit::{point, px, ClipboardItem, Modifiers, MouseButton, MouseDownEvent, Pixels, Point};
+#[cfg(unix)]
+use gpui_kit::{point, px, ClipboardItem, MouseDownEvent};
+use gpui_kit::{Modifiers, MouseButton, Pixels, Point};
 
 use crate::dialogs::{self, Choice, Style};
 use crate::prefs::Prefs;
 use crate::strings::t;
 use crate::workspace::{Body, Workspace};
 
-const PASSWORD: &str = "ui-Test-Password-4r7q";
+pub(crate) const PASSWORD: &str = "ui-Test-Password-4r7q";
 
 /// The tests' profile folder, set before anything reads it.
-fn profile() -> &'static PathBuf {
+pub(crate) fn profile() -> &'static PathBuf {
     static PROFILE: OnceLock<PathBuf> = OnceLock::new();
     PROFILE.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("ony-ui-tests-{}", std::process::id()));
@@ -69,7 +71,7 @@ fn locked_file(name: &str) -> PathBuf {
 }
 
 /// Ony's window on `path`, as the app opens it.
-fn open(cx: &mut TestAppContext, path: &std::path::Path) -> (AnyWindowHandle, Entity<Workspace>) {
+pub(crate) fn open(cx: &mut TestAppContext, path: &std::path::Path) -> (AnyWindowHandle, Entity<Workspace>) {
     let started = crate::startup::open(path);
     let mut view = None;
     let handle = cx.add_window(|window, cx| {
@@ -606,7 +608,7 @@ async fn cancelling_a_question_closes_the_tab_that_asked(cx: &mut TestAppContext
         let (reply, answer) = std::sync::mpsc::channel();
         ws.update(cx, |w, _| {
             w.pending.push(crate::workspace::Pending {
-                ask: crate::connect::Ask { prompt: "Password:".into(), reply, visible: false },
+                ask: crate::connect::Ask { prompt: "Password:".into(), reply, visible: false, pane: None },
                 tab,
             })
         });
@@ -634,7 +636,12 @@ async fn cancelling_a_question_closes_the_tab_that_asked(cx: &mut TestAppContext
 
 /// Polls `f` with real waits between frames, for up to `seconds`: for work done on threads
 /// of its own, as a database session's.
-fn wait_until(cx: &mut TestAppContext, window: AnyWindowHandle, seconds: u64, mut f: impl FnMut(&mut App) -> bool) {
+pub(crate) fn wait_until(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    seconds: u64,
+    mut f: impl FnMut(&mut App) -> bool,
+) {
     let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
     loop {
         cx.executor().advance_clock(Duration::from_millis(10));
@@ -1330,7 +1337,7 @@ fn the_interface_is_tokyo_night_whatever_the_old_preferences_say(cx: &mut TestAp
 /// nothing connects and no program runs), its
 /// master password in the tests' store: it opens unlocked. Ony's own format, which is what
 /// `Document::save` writes; `confcons_xml` below makes the other kind.
-fn file_with_connection(name: &str) -> (PathBuf, String) {
+pub(crate) fn file_with_connection(name: &str) -> (PathBuf, String) {
     let path = profile().join(name);
     let mut doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
     let id = "4f1c2a52-6a8e-4c43-9a51-2d1f0a7e0b10".to_owned();

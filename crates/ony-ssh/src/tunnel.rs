@@ -156,7 +156,7 @@ impl Waiter {
 }
 
 /// ssh's last meaningful line: its own warnings about adding a host key are left out.
-fn last_words(text: &str) -> Option<String> {
+pub fn last_words(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
         .rfind(|l| !l.is_empty() && !l.starts_with("Warning: Permanently added"))
@@ -171,7 +171,6 @@ mod tests {
     fn env() -> Environment {
         Environment {
             ssh: "/usr/bin/ssh".into(),
-            sftp: "/usr/bin/sftp".into(),
             known_hosts: "/data/known_hosts".into(),
             config_dir: "/run/ssh".into(),
             system_config: "/etc/ssh/ssh_config".into(),

@@ -107,7 +107,6 @@ fn user() -> String {
 fn environment(dir: &Path) -> Environment {
     Environment {
         ssh: tool("ssh").unwrap(),
-        sftp: tool("sftp").unwrap(),
         // A space in it, as in "Application Support".
         known_hosts: dir.join("App Support").join("known_hosts"),
         config_dir: dir.join("cfg"),

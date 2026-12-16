@@ -33,7 +33,7 @@ pub struct DraggedNodes {
 }
 
 /// What follows the pointer while rows are dragged.
-struct DragPreview(SharedString);
+pub(crate) struct DragPreview(pub SharedString);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -317,6 +317,8 @@ impl Workspace {
             .tabs
             .iter()
             .filter(|t| matches!(t.source, crate::workspace::Source::File(n) if gone.contains(&n)))
+            // A copy under way is not stopped by that: its tab stays until it is closed.
+            .filter(|t| !t.files_busy(cx))
             .map(|t| t.id)
             .collect();
         for id in ids {

@@ -5773,6 +5773,7 @@ name = "ony-app"
 version = "0.1.0-dev.2"
 dependencies = [
  "anyhow",
+ "chrono",
  "futures",
  "gpui-kit",
  "image",
@@ -5784,6 +5785,7 @@ dependencies = [
  "ony-platform",
  "ony-rdp",
  "ony-scan",
+ "ony-sftp",
  "ony-ssh",
  "ony-term",
  "ony-update",
@@ -5891,6 +5893,16 @@ name = "ony-scan"
 version = "0.1.0-dev.2"
 dependencies = [
  "libc",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "ony-sftp"
+version = "0.1.0-dev.2"
+dependencies = [
+ "ony-sftp",
+ "ony-ssh",
+ "thiserror 2.0.21",
  "windows-sys 0.59.0",
 ]
 

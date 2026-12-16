@@ -10,9 +10,12 @@ sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: ony
-# Ony runs ssh and sftp from inside the sandbox, so they must be in it: check that the
-# runtime has them (`flatpak run --command=sh org.freedesktop.Platform//24.08 -c 'command -v
-# ssh sftp'`) and add an OpenSSH module if it lacks them. Not yet tried.
+# Ony runs ssh from inside the sandbox, so it must be in it: check that the runtime has it
+# (`flatpak run --command=sh org.freedesktop.Platform//24.08 -c 'command -v ssh'`) and add an
+# OpenSSH module if it lacks it. Not yet tried.
+# To decide: the file manager's "This computer" shows only what the sandbox may see, which is
+# ~/.ssh below. Copying to and from the person's folders needs --filesystem=home, or less
+# (xdg-download, xdg-documents).
 finish-args:
   - --share=network
   - --share=ipc

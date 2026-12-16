@@ -244,7 +244,10 @@ your file.
   can be remembered in the system's secret store.
 - **Jump hosts.** Any connection can be chained through others, and RDP, VNC and database
   connections ride the same chain through a tunnel.
-- **SFTP.** It runs as `sftp` in a terminal tab.
+- **SFTP.** A file manager with two panes, each this computer or any SSH connection of the
+  file, so files also go from one server to another, through this computer. It is
+  worked from the keyboard (F5 copies, F6 moves) or by dragging, resumes what was interrupted
+  and asks before replacing anything.
 - **The terminal.** Alacritty's engine, with:
   - selection by word and by line, copy on select, bracketed paste, and a right-click menu
     with Copy and Paste;

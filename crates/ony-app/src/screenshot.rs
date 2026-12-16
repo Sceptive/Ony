@@ -3,7 +3,7 @@
 
 //! The `screenshot` feature: renders the window to a PNG and quits.
 //! - ONY_SCREENSHOT_OPEN: the names of connections to open first, separated by commas
-//!   ("Shell" for a local shell).
+//!   ("Shell" for a local shell, "name (SFTP)" for its files).
 //! - ONY_SCREENSHOT_SELECT: names of rows to select together, separated by commas, as
 //!   Cmd-clicks would (folders open so the rows show).
 //! - ONY_SCREENSHOT_LANGUAGE: the interface language (a code such as "ro").

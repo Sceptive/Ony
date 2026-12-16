@@ -74,6 +74,8 @@ pub(crate) enum Body {
     Web(Entity<crate::web_view::WebTab>),
     /// A database: its objects, a query and its results.
     Database(Entity<crate::db_view::DbView>),
+    /// The file manager: two panes, each this computer or a server.
+    Files(Entity<crate::files_view::FilesView>),
     /// A connection that could not start, with the reason.
     Message(String),
 }
@@ -126,6 +128,20 @@ pub(crate) struct OpenTab {
     /// ssh refused the machine because its key is not the one known for it (see
     /// `ony_ssh::host_keys`): the tab says so and offers to forget the old key.
     pub host_key_changed: Option<ony_ssh::host_keys::Changed>,
+}
+
+impl OpenTab {
+    fn files(&self) -> Option<&Entity<crate::files_view::FilesView>> {
+        match &self.body {
+            Body::Files(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a file manager with work under way, which closing it would stop.
+    pub fn files_busy(&self, cx: &App) -> bool {
+        self.files().is_some_and(|v| v.read(cx).busy())
+    }
 }
 
 /// A question from ssh the stored passwords could not answer, waiting for the person.
@@ -201,6 +217,9 @@ pub struct Workspace {
     pub(crate) tab_run: Option<(Instant, u32)>,
     /// The window was locked over open sessions (see `lock`): unlocking shows them again.
     pub(crate) relocked: bool,
+    /// The ids of the nodes when the window was locked: unlocking reads the file anew, which
+    /// may number them otherwise, and a tab must not become another connection's.
+    pub(crate) before_lock: Vec<(NodeId, String)>,
     /// The last key pressed in this window, for idle time where the system does not tell.
     pub(crate) last_input: Instant,
     pub(crate) lock_watch: Option<Task<()>>,
@@ -399,6 +418,7 @@ impl Workspace {
             switcher: None,
             tab_run: None,
             relocked: false,
+            before_lock: Vec::new(),
             last_input: Instant::now(),
             lock_watch: None,
             paths: Arc::new(Paths::detect()),
@@ -592,8 +612,18 @@ impl Workspace {
     }
 
     /// The connections open (tabs still running).
-    pub fn session_count(&self) -> usize {
-        self.tabs.iter().filter(|t| matches!(t.body, Body::Terminal(_) | Body::Rdp(_) | Body::Vnc(_))).count()
+    pub fn session_count(&self, cx: &App) -> usize {
+        let counts = |t: &&OpenTab| match &t.body {
+            Body::Terminal(_) | Body::Rdp(_) | Body::Vnc(_) => true,
+            Body::Files(v) => v.read(cx).connected() || v.read(cx).busy(),
+            _ => false,
+        };
+        self.tabs.iter().filter(counts).count()
+    }
+
+    /// Whether a file manager has work under way, which closing the window would stop.
+    pub fn files_busy(&self, cx: &App) -> bool {
+        self.tabs.iter().any(|t| t.files_busy(cx))
     }
 
     pub(crate) fn doc(&self) -> Option<&Document> {
@@ -769,6 +799,8 @@ impl Workspace {
 
     /// Writes down the open tabs, to reopen them next time (when the setting is on).
     pub fn persist_sessions(&mut self, cx: &mut Context<Self>) {
+        let folders: Vec<_> = self.tabs.iter().filter_map(|t| t.files()).flat_map(|v| v.read(cx).folders()).collect();
+        self.keep_folders(&folders, cx);
         let Some(path) = self.path.clone() else { return };
         if !Prefs::global(cx).restore_sessions() || self.doc.is_none() {
             Prefs::update(cx, |p| p.set_saved_sessions(&path, None));
@@ -839,16 +871,19 @@ impl Workspace {
     ) -> bool {
         self.persist_sessions(cx);
         self.keep_all_queries(cx);
-        let sessions = self.session_count();
+        let sessions = self.session_count(cx);
         if sessions == 0 && !self.dirty {
             app::window_closed(handle, cx);
             return true;
         }
-        let body = match (sessions > 0, self.dirty) {
+        let mut body = match (sessions > 0, self.dirty) {
             (true, true) => tf("CloseWindow.BodyBoth", &[&sessions.to_string()]),
             (true, false) => tf("CloseWindow.BodySessions", &[&sessions.to_string()]),
             _ => t("CloseWindow.BodyUnsaved").to_owned(),
         };
+        if self.files_busy(cx) {
+            body = format!("{body}\n\n{}", t("Ony.Files.Stop.Body"));
+        }
         let this = cx.entity().downgrade();
         let mut choices = Vec::new();
         if self.dirty {
@@ -1126,8 +1161,14 @@ impl Workspace {
             let view = cx.new(|cx| crate::web_view::WebTab::new(target, window, cx));
             return Some((name, panel, Body::Web(view), None));
         }
+        if sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Ssh {
+            let title = c.get(node).map(|n| n.name().to_owned()).unwrap_or_default();
+            let here = Prefs::global(cx).last_folder(None);
+            let view = cx.new(|cx| crate::files_view::FilesView::new(source, title, here, window, cx));
+            return Some((name, panel, Body::Files(view), None));
+        }
         let asks = self.asks.clone();
-        let started = connect::start(doc, node, sftp, &self.paths, move |ask| {
+        let started = connect::start(doc, node, &self.paths, move |ask| {
             let _ = asks.unbounded_send((ask, tab));
         });
         Some(match started {
@@ -1285,6 +1326,17 @@ impl Workspace {
             ));
             return;
         }
+        if let Some(Body::Files(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
+            let view = view.clone();
+            self._subscriptions.push(cx.subscribe_in(
+                &view,
+                window,
+                move |w, v, event: &crate::files_view::FilesEvent, window, cx| w.on_files(id, v, event, window, cx),
+            ));
+            // Only now is there someone to ask for the connection.
+            view.update(cx, |v, cx| v.start(window, cx));
+            return;
+        }
         if let Some(Body::Vnc(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
             let view = view.clone();
             self._subscriptions.push(cx.subscribe_in(
@@ -1343,11 +1395,164 @@ impl Workspace {
         }));
     }
 
+    /// What a file manager's tab cannot do itself, for want of the connection file: say which
+    /// connections there are, and start ssh to one.
+    fn on_files(
+        &mut self,
+        tab: u64,
+        view: &Entity<crate::files_view::FilesView>,
+        event: &crate::files_view::FilesEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::files_view::FilesEvent;
+        // A tab connected again has another view; this one's questions are nobody's.
+        let current =
+            self.tabs.iter().find(|t| t.id == tab).is_some_and(|t| matches!(&t.body, Body::Files(v) if v == view));
+        if !current {
+            return;
+        }
+        // Whatever a pane's ssh asked is void once the pane starts another or none.
+        let mut void = |pane: u64| {
+            self.pending.retain(|p| p.tab != tab || p.ask.pane.as_ref().map(|(id, _)| *id) != Some(pane));
+        };
+        match event {
+            FilesEvent::Choose(pane) => {
+                let places = self.ssh_connections();
+                view.update(cx, |v, cx| v.show_places(*pane, places, window, cx));
+            }
+            FilesEvent::Left(pane) => void(*pane),
+            FilesEvent::Forget { host, pane, to } => {
+                match ony_ssh::host_keys::forget(&self.paths.data.join("known_hosts"), host) {
+                    Ok(()) => self.start_pane(tab, view, *pane, *to, window, cx),
+                    Err(e) => self.save_error = Some(e),
+                }
+            }
+            FilesEvent::Connect { pane, to } => {
+                void(*pane);
+                self.start_pane(tab, view, *pane, *to, window, cx);
+            }
+            FilesEvent::Close => self.close_asking(tab, window, cx),
+            FilesEvent::Went(folders) => self.keep_folders(folders, cx),
+            // For the tab to say so, when another one is shown.
+            FilesEvent::Asks => {}
+        }
+        cx.notify();
+    }
+
+    /// After unlocking: the open tabs follow their connections to the nodes of the file as read
+    /// anew. One that is not in it any more belongs to none.
+    pub(crate) fn follow_nodes(&mut self, cx: &mut Context<Self>) {
+        let before = std::mem::take(&mut self.before_lock);
+        let Some(doc) = &self.doc else { return };
+        if before.is_empty() {
+            return;
+        }
+        let now: std::collections::HashMap<NodeId, NodeId> =
+            before.iter().filter_map(|(n, id)| Some((*n, doc.cons().find_by_id(id)?))).collect();
+        let follow = |s: Source| match s {
+            Source::File(n) => now.get(&n).map_or(Source::Local, |n| Source::File(*n)),
+            other => other,
+        };
+        for tab in &mut self.tabs {
+            tab.source = follow(tab.source);
+            if let Body::Files(view) = &tab.body {
+                view.update(cx, |v, _| v.follow(follow));
+            }
+        }
+    }
+
+    /// Remembers the folders a file manager showed, in the preferences: the connection file is
+    /// not changed by looking around. Quick Connect leaves nothing.
+    fn keep_folders(&self, folders: &[(Option<Source>, String)], cx: &mut Context<Self>) {
+        let mut kept = Vec::new();
+        for (place, folder) in folders {
+            match place {
+                None => kept.push((None, folder)),
+                Some(Source::File(n)) => kept.extend(doc_id(self.doc.as_ref(), *n).map(|id| (Some(id), folder))),
+                Some(_) => {}
+            }
+        }
+        if !kept.is_empty() {
+            Prefs::update_quietly(cx, |p| {
+                for (id, folder) in kept {
+                    p.set_last_folder(id.as_deref(), folder);
+                }
+            });
+        }
+    }
+
+    fn start_pane(
+        &mut self,
+        tab: u64,
+        view: &Entity<crate::files_view::FilesView>,
+        pane: u64,
+        to: Source,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = match to {
+            Source::File(n) => self.doc.as_ref().map(|d| (d, n)),
+            Source::Quick(n) => self.quick_doc.as_ref().map(|d| (d, n)),
+            Source::Local => None,
+        };
+        let found = found.and_then(|(d, n)| Some((d, n, d.cons().get(n)?.name().to_owned())));
+        let opened = match found {
+            // Removed from the file, or the file is locked.
+            None => Err(t("Ony.Files.NoConnection").to_owned()),
+            Some((doc, node, name)) => {
+                let asks = self.asks.clone();
+                let folder = match to {
+                    Source::File(_) => doc_id(Some(doc), node).and_then(|id| Prefs::global(cx).last_folder(Some(&id))),
+                    _ => None,
+                };
+                connect::sftp(doc, node, &self.paths, move |ask| {
+                    let _ = asks.unbounded_send((Ask { pane: Some((pane, name.clone())), ..ask }, tab));
+                })
+                .map(|opened| crate::files_view::Opened { folder, ..opened })
+                .map_err(|e| e.to_string())
+            }
+        };
+        view.update(cx, |v, cx| v.connecting(pane, opened, window, cx));
+    }
+
+    /// The file's SSH connections, in the tree's order: the folders each is in, its name, and
+    /// where it is.
+    fn ssh_connections(&self) -> Vec<(String, String, Source)> {
+        let Some(c) = self.doc.as_ref().map(|d| d.cons()) else { return Vec::new() };
+        let ssh = |n: &NodeId| {
+            c.get(*n).is_some_and(|x| !x.is_container()) && ony_ssh::session::kind(c, *n) == ony_ssh::session::Kind::Ssh
+        };
+        c.all_nodes()
+            .into_iter()
+            .filter(ssh)
+            .map(|n| {
+                let name = c.get(n).map(|x| x.name().to_owned()).unwrap_or_default();
+                let mut folders = String::new();
+                let mut at = c.parent(n);
+                while let Some(f) = at {
+                    if let Some(x) = c.get(f) {
+                        folders = format!("{} / {folders}", x.name());
+                    }
+                    at = c.parent(f);
+                }
+                (folders, name, Source::File(n))
+            })
+            .collect()
+    }
+
     /// Starts a tab's connection again, in the same tab.
     pub(crate) fn reconnect(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked.is_some() {
             return self.ask_unlock(window, cx);
         }
+        if self.tabs.iter().any(|t| t.id == id && t.files_busy(cx)) {
+            return self.ask_to_stop(window, cx, move |w, window, cx| w.reconnect_now(id, window, cx));
+        }
+        self.reconnect_now(id, window, cx);
+    }
+
+    fn reconnect_now(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
         let (source, kind) = (tab.source, tab.kind.clone());
         let fresh = match &kind {
@@ -1495,15 +1700,17 @@ impl Workspace {
         }
     }
 
-    /// Opens the first connection called `name`, or a local shell for "Shell". For the
+    /// Opens the first connection called `name`, or a local shell for "Shell", or its SFTP
+    /// tab for "name (SFTP)". For the
     /// screenshot tool and tests.
     #[allow(dead_code)]
     pub fn open_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if name == "Shell" {
             return self.open_shell(window, cx);
         }
+        let (name, sftp) = name.strip_suffix(" (SFTP)").map_or((name, false), |n| (n, true));
         if let Some(node) = self.find_named(name) {
-            self.open(node, false, window, cx);
+            self.open(node, sftp, window, cx);
         }
     }
 
@@ -1904,6 +2111,10 @@ impl Workspace {
                 let focus = view.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             }
+            Body::Files(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
             Body::Message(_) => {}
         }
         cx.notify();
@@ -2063,12 +2274,50 @@ impl Workspace {
                 }
             }
         }
+        if tab.files().is_some_and(|v| v.read(cx).asks()) {
+            return tf("Ony.Files.TabAsks", &[&tab.name]).into();
+        }
         tab.name.clone()
+    }
+
+    /// The person closes a tab: asks first when its file manager has work under way.
+    pub(crate) fn close_asking(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let close = move |w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            w.close_id(id, cx);
+            if let Some(next) = w.active {
+                w.activate(next, window, cx);
+            }
+            cx.notify();
+        };
+        if self.tabs.iter().any(|t| t.id == id && t.files_busy(cx)) {
+            return self.ask_to_stop(window, cx, close);
+        }
+        close(self, window, cx);
+    }
+
+    fn ask_to_stop(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+    ) {
+        let this = cx.entity().downgrade();
+        let choices = vec![
+            Choice::new(t("Ony.Files.Stop.Action"), Style::Danger, move |window, cx| {
+                let _ = this.update(cx, |w, cx| then(w, window, cx));
+            }),
+            Choice::cancel(t("Ony.Files.Stop.Keep")),
+        ];
+        dialogs::ask(window, cx, t("Ony.Files.Stop.Title"), t("Ony.Files.Stop.Body"), choices);
     }
 
     pub(crate) fn close_id(&mut self, id: u64, cx: &mut Context<Self>) {
         // What was typed in the last moment, before the tab and its text go.
         self.keep_queries(id, cx);
+        if let Some(view) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.files()) {
+            let folders = view.read(cx).folders();
+            self.keep_folders(&folders, cx);
+        }
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
         self.recent.retain(|r| *r != tab.id);
@@ -2092,10 +2341,7 @@ impl Workspace {
             return self.close_window(&CloseWindow, window, cx);
         }
         if let Some(id) = self.active {
-            self.close_id(id, cx);
-            if let Some(id) = self.active {
-                self.activate(id, window, cx);
-            }
+            self.close_asking(id, window, cx);
         }
     }
 
@@ -2143,11 +2389,11 @@ impl Workspace {
         let (user_tx, user_rx) = std::sync::mpsc::channel();
         if user {
             let prompt = tf("Ony.Prompt.UserFor", &[&host]);
-            self.on_ask(Ask { prompt, reply: user_tx, visible: true }, tab, window, cx);
+            self.on_ask(Ask { prompt, reply: user_tx, visible: true, pane: None }, tab, window, cx);
         }
         let (password_tx, password_rx) = std::sync::mpsc::channel();
         let prompt = tf("Ony.Prompt.PasswordFor", &[&host]);
-        self.on_ask(Ask { prompt, reply: password_tx, visible: false }, tab, window, cx);
+        self.on_ask(Ask { prompt, reply: password_tx, visible: false, pane: None }, tab, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             // The bar answers on its own clock: looked at until both are in or refused.
             let answer = async |rx: &std::sync::mpsc::Receiver<Option<String>>| loop {
@@ -2183,7 +2429,7 @@ impl Workspace {
     pub fn simulate_ask(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active else { return };
         let (reply, _) = std::sync::mpsc::channel();
-        self.on_ask(Ask { prompt: prompt.to_owned(), reply, visible: false }, tab, window, cx);
+        self.on_ask(Ask { prompt: prompt.to_owned(), reply, visible: false, pane: None }, tab, window, cx);
         let focused = self.answer.read(cx).focus_handle(cx).is_focused(window);
         eprintln!("answer box focused: {focused}");
     }
@@ -2212,7 +2458,15 @@ impl Workspace {
         // to its next way of logging on and asks again, until the server ends it with "Too
         // many authentication failures". Closing the tab stops ssh (and a tunnel's).
         if !accept {
-            self.close_id(p.tab, cx);
+            // In the file manager only the pane: the other one may be at work.
+            if let Some((pane, _)) = p.ask.pane {
+                self.pending.retain(|q| q.tab != p.tab || q.ask.pane.as_ref().map(|(id, _)| *id) != Some(pane));
+                if let Some(Body::Files(view)) = self.tabs.iter().find(|t| t.id == p.tab).map(|t| &t.body) {
+                    view.clone().update(cx, |v, cx| v.give_up(pane, cx));
+                }
+            } else {
+                self.close_id(p.tab, cx);
+            }
             if let Some(next) = self.active {
                 self.activate(next, window, cx);
             }
@@ -2226,6 +2480,9 @@ impl Workspace {
             // Another question waits (the next hop's password, say): it gets the keyboard.
             self.answer.update(cx, |s, cx| s.focus(window, cx));
         } else if let Some(Body::Terminal(view)) = self.active_tab().map(|t| &t.body) {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        } else if let Some(Body::Files(view)) = self.active_tab().map(|t| &t.body) {
             let focus = view.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         }
@@ -2765,6 +3022,8 @@ impl Workspace {
     fn render_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.pending.first()?;
         let tab = self.tabs.iter().find(|t| t.id == p.tab).map(|t| t.name.clone()).unwrap_or_default();
+        // Two servers in one tab: which of them asks.
+        let tab = p.ask.pane.as_ref().map_or(tab, |(_, name)| name.clone().into());
         if let Some(q) = ony_ssh::host_keys::question(&p.ask.prompt) {
             return Some(
                 div()
@@ -2934,10 +3193,7 @@ impl Workspace {
                                         .icon(IconName::Close)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
-                                            this.close_id(id, cx);
-                                            if let Some(id) = this.active {
-                                                this.activate(id, window, cx);
-                                            }
+                                            this.close_asking(id, window, cx);
                                         })),
                                 )
                         })),
@@ -3062,6 +3318,7 @@ impl Workspace {
             Some(OpenTab { body: Body::Database(view), .. }) => {
                 div().size_full().child(view.clone()).into_any_element()
             }
+            Some(OpenTab { body: Body::Files(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
             Some(OpenTab { body: Body::Message(m), id, .. }) => {
                 let id = *id;
                 div()

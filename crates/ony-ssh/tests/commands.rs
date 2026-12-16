@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Ony: the ssh, sftp command lines, key login, jump hosts and the password queue.
+// Ony: the ssh command lines, key login, jump hosts and the password queue.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,6 @@ use ony_ssh::{Endpoint, Environment, SshAuth};
 fn env() -> Environment {
     Environment {
         ssh: "/usr/bin/ssh".into(),
-        sftp: "/usr/bin/sftp".into(),
         known_hosts: "/Users/u/Library/Application Support/Ony/known_hosts".into(),
         config_dir: "/tmp/ony-ssh".into(),
         system_config: "/etc/ssh/ssh_config".into(),
@@ -54,11 +53,23 @@ fn plain_ssh_matches_mremotenxt_but_quotes_the_known_hosts_path() {
 }
 
 #[test]
-fn sftp_uses_uppercase_port_and_no_user_leaves_the_host_alone() {
-    let l = command::sftp(&env(), &ep("", "files", 22, SshAuth::Auto), &[]).unwrap();
-    assert_eq!(l.program, PathBuf::from("/usr/bin/sftp"));
-    assert_eq!(&l.args[..2], ["-P", "22"]);
+fn no_user_leaves_the_host_alone() {
+    let l = command::ssh(&env(), &ep("", "files", 22, SshAuth::Auto), &[]).unwrap();
+    assert_eq!(l.program, PathBuf::from("/usr/bin/ssh"));
+    assert_eq!(&l.args[..2], ["-p", "22"]);
     assert_eq!(l.args.last().unwrap(), "files");
+}
+
+#[test]
+fn the_sftp_subsystem_has_a_plain_line_and_takes_no_host_for_an_option() {
+    let l = command::sftp_subsystem(&env(), &ep("", "-oProxyCommand=x", 2222, SshAuth::Auto), &[]).unwrap();
+    assert_eq!(l.program, PathBuf::from("/usr/bin/ssh"));
+    assert_eq!(&l.args[..2], ["-p", "2222"]);
+    assert_eq!(&l.args[l.args.len() - 4..], ["-s", "--", "-oProxyCommand=x", "sftp"]);
+    let joined = l.args.join(" ");
+    for option in ["RemoteCommand=none", "RequestTTY=no", "ClearAllForwardings=yes", "ForwardAgent=no"] {
+        assert!(joined.contains(option), "{option} in {joined}");
+    }
 }
 
 #[test]

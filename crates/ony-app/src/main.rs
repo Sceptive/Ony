@@ -7,6 +7,8 @@ mod connect;
 mod db_view;
 mod dialogs;
 mod editor;
+mod files_list;
+mod files_view;
 mod fonts;
 mod keygen;
 mod lock;
@@ -33,6 +35,8 @@ mod vnc_view;
 mod web_view;
 mod workspace;
 
+#[cfg(test)]
+mod files_tests;
 #[cfg(test)]
 mod ui_tests;
 
