@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Ony
 #
-# Makes a Linux release for x86_64 and aarch64: for each, the AppImage, the .deb (Debian,
+# Makes a Linux release, for x86_64 or, when asked, aarch64: the AppImage, the .deb (Debian,
 # Ubuntu), the .rpm (Fedora, openSUSE), the Arch package and the Flatpak, with their SHA-256
 # sums. With --publish it then uploads them to the GitHub release of this version, the one
 # scripts/release-macos.sh made from the same commit, or a new one, tagged on the commit they
@@ -11,9 +11,11 @@
 #   scripts/release-linux.sh [--arch <arch>]             build and package, into dist/
 #   scripts/release-linux.sh [--arch <arch>] --publish   the same, then upload
 #
-#   --arch x86_64|aarch64   only this one
+#   --arch x86_64|aarch64   default: x86_64. Each is a run of its own; the second to publish
+#                           adds to the first one's release. No aarch64 package has been
+#                           built or tried yet (docs/LINUX_RELEASE.md).
 #
-# This machine's own architecture is built here, with scripts/package-linux.sh. The other one is
+# This machine's own architecture is built here, with scripts/package-linux.sh. Another one is
 # built by its own compiler under QEMU: in an Ubuntu container (packaging/linux/release.Dockerfile)
 # from a clone of the commit in target/release-<arch>, and the Flatpak in the Flatpak SDK. That
 # takes hours. If the machine cannot run the other architecture's programs yet, the script
@@ -41,7 +43,7 @@ die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
 publish=false
-arches=(x86_64 aarch64)
+arches=(x86_64)
 while [ $# -gt 0 ]; do
     case "$1" in
         --publish) publish=true ;;
@@ -50,7 +52,7 @@ while [ $# -gt 0 ]; do
                 x86_64|aarch64) arches=("$2"); shift ;;
                 *) die "--arch is x86_64 or aarch64" ;;
             esac ;;
-        -h|--help) sed -n '5,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '5,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
     shift
@@ -118,7 +120,9 @@ package_emulated() {
     git -C "$work/src" checkout --quiet --force --detach "$commit"
     [ -z "$(git -C "$work/src" status --porcelain)" ] || die "$work/src has files that are not the commit's: remove it"
     rm -rf "${work:?}/src/dist"
-    docker buildx build --load --platform "$platform" -t "ony-release-$arch" \
+    # The limit on open files: Docker gives a build a million, and apt closes every one of them
+    # for each program it starts, which takes half an hour under QEMU.
+    docker buildx build --load --ulimit nofile=1024:1024 --platform "$platform" -t "ony-release-$arch" \
         -f packaging/linux/release.Dockerfile .
     docker run --rm --init --platform "$platform" --user "$(id -u):$(id -g)" \
         -v "$work/src:/src" -v "$work/cargo:/cargo" -e CARGO_HOME=/cargo -e HOME=/tmp \

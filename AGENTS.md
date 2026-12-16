@@ -8,8 +8,8 @@ Context for AI coding agents working on Ony. The plan is
 - Every source file starts with `// SPDX-License-Identifier: GPL-2.0-or-later`. A file ported
   from mRemoteNXT names the Swift file and keeps its copyright line.
 - Build with `scripts/build.sh`, on the machine the build is for: no containers or VMs.
-  The one exception is a Linux release, whose other architecture is built in a container under
-  QEMU (`scripts/release-linux.sh`).
+  The one exception is a Linux release for an architecture its machine is not, built in a
+  container under QEMU (`scripts/release-linux.sh`).
   `scripts/build.sh --test` (format check, clippy, tests) passes before a change is proposed;
   `--test-servers` also runs the tests that need a database, SFTP or VNC server, against
   throwaway Docker containers (the only other use of containers). New build steps (the GPUI app,

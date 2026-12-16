@@ -1,14 +1,14 @@
 # Releasing Ony for Linux
 
-Releases are made on one Linux machine, for x86_64 and aarch64 both: its own architecture
-natively, the other one under emulation (QEMU). Each is a GitHub release of this repository, the same one that has the macOS DMG when both are
-released, and it has to be public for people to download it without logging in. Nothing is
-signed, and there is no update feed: Ony has no updater on Linux, so people update by installing
-the newer package.
+Releases are made on a Linux machine, for x86_64. aarch64 is optional, and **untested: none of
+its packages has been built yet** (see below). Each is a GitHub release of this repository, the
+same one that has the macOS DMG when both are released, and it has to be public for people to
+download it without logging in. Nothing is signed, and there is no update feed: Ony has no
+updater on Linux, so people update by installing the newer package.
 
 ## What a release holds
 
-For each of the two architectures:
+For each architecture it is made for:
 
 | File | For | Made with |
 |---|---|---|
@@ -41,10 +41,20 @@ machine is, so use Ubuntu 24.04 for the machine as well and both need the same. 
 2.39, which Debian 13 (2.41)
 and the current Fedora, openSUSE Tumbleweed and Arch are newer than, and Debian 12 (2.36) is not.
 
-## The other architecture
+## aarch64, optional
 
-On an x86_64 machine that is aarch64, and the other way round. Nothing is cross-compiled: the
-other architecture's own compiler runs, and QEMU translates it as it goes.
+`scripts/release-linux.sh` makes x86_64 packages unless told `--arch aarch64`. Each architecture
+is a run of its own; with `--publish`, the second adds to the release the first one made, if both
+are from the same commit.
+
+**Best on an aarch64 machine**, where nothing is emulated: set it up as below and run
+
+    scripts/release-linux.sh --arch aarch64 --publish
+
+On an x86_64 machine the same command works under emulation (and `--arch x86_64` on an aarch64
+one). Nothing is cross-compiled: the other architecture's own compiler runs, and QEMU translates
+it as it goes. As of 2026-12-16 only the first two steps below have been run, for aarch64 on
+x86_64; compiling Ony that way has not.
 
 1. The kernel hands programs of the other architecture to QEMU (`binfmt_misc`). If it does not
    yet, the script installs `qemu-user-static` with apt and sudo, which stays installed.
@@ -60,12 +70,8 @@ Emulated compiling is many times slower than native: allow hours, twice, since t
 compiles Ony again. Leave 30 GB of disk free. `target/release-<arch>` and Docker's image make
 the next release quicker; removing them only costs time.
 
-`--arch x86_64` or `--arch aarch64` makes one architecture only. With a machine of each kind,
-run `scripts/release-linux.sh --arch <its own> --publish` on both, from the same commit, one
-after the other: nothing is emulated, and the second adds to the first one's release.
-
-Emulation proves that the packages can be built, not that they work: try the other
-architecture's on a real machine, its graphics above all.
+Emulation proves that the packages can be built, not that they work: try them on
+a real machine, its graphics above all. `scripts/try-linux-packages.sh aarch64` is a first check.
 
 ## Once per machine
 
@@ -82,7 +88,7 @@ architecture's on a real machine, its graphics above all.
 
    The script adds Flathub for your user, and downloads the runtime and SDK (several GB) the
    first time.
-4. For the other architecture, **Docker** with buildx, usable by your user; on Debian and Ubuntu:
+4. For trying the packages, and for an architecture the machine is not, **Docker** with buildx, usable by your user; on Debian and Ubuntu:
 
        sudo apt install docker.io docker-buildx qemu-user-static
        sudo usermod -aG docker $USER      # then log out and in; this is as good as root
@@ -98,7 +104,7 @@ architecture's on a real machine, its graphics above all.
 3. If this version is also released for macOS, publish that one first
    ([MACOS_RELEASE.md](MACOS_RELEASE.md)), from the same commit: `release-macos.sh` stops when
    the release is already there, while the Linux script adds to it.
-4. `scripts/release-linux.sh` builds and packages both architectures, and leaves everything in `dist/` with the
+4. `scripts/release-linux.sh` builds and packages for x86_64, and leaves everything in `dist/` with the
    checksums. Try the packages first (below).
 5. `scripts/release-linux.sh --publish` does the same, then uploads the files to the release
    `v<version>` in Sceptive/Ony, or creates it, tagged on the commit they were built from.
@@ -110,7 +116,7 @@ architecture's on a real machine, its graphics above all.
 
 It also stops when a packaging tool or a package is missing, so a release never quietly lacks
 one. `--publish` packages again: what it uploads is a fresh build of the same commit, not the
-files you tried. The second time is quicker, except for the Flatpaks.
+files you tried. The second time is quicker, except for the Flatpak.
 
 `ONY_RELEASES_REPO` changes the repository, for a trial run against another. Run it from a clone
 whose `origin` is that repository, because the tag is looked up there.
