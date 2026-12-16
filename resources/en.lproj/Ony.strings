@@ -215,7 +215,7 @@
 "Ony.Settings.KeepRemoteAwakeNote" = "While an RDP session is open and you have not used it for a minute, Ony moves the pointer in it a few pixels now and then, so the remote computer does not lock itself or go to sleep. Nothing is clicked and no key is sent. Where a lock is your organisation's rule, this defeats it. A connection can say yes or no for itself in its editor.";
 "Ony.Settings.SaveDbQueries" = "Keep database queries with their connections";
 "Ony.Settings.SaveDbQueriesNote" = "A database tab's query tabs are saved in the configuration file with its connection, and come back when it is opened again.";
-"Ony.Settings.MasterPasswordNote" = "For the frontmost window's file. Ony makes a new random password, or takes one with at least 40 bits of entropy; mRemoteNG's built-in password is never used.";
+"Ony.Settings.MasterPasswordNote" = "For the frontmost window's file. Ony makes a new random password, or takes one with at least 64 bits of entropy; mRemoteNG's built-in password is never used.";
 "Ony.Menu.CheckForUpdates" = "Check for Updates…";
 
 /* New configuration file */
