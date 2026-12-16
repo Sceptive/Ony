@@ -62,7 +62,10 @@ if ($env:ONY_WINSPARKLE_DLL) {
     $updater = Join-Path $env:TEMP "ony-updater-$PID"
     New-Item -ItemType Directory -Force $updater | Out-Null
     Copy-Item $env:ONY_WINSPARKLE_DLL "$updater\WinSparkle.dll"
-    "feed=$($env:ONY_APPCAST_URL)`nkey=$($env:ONY_SPARKLE_PUBLIC_KEY)" | Set-Content -Encoding ascii "$updater\update.ini"
+    # The build is the commit count, as on macOS: it is what the feed's sparkle:version is compared with.
+    $build = git rev-list --count HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'git rev-list failed: the update check needs the build number' }
+    "feed=$($env:ONY_APPCAST_URL)`nkey=$($env:ONY_SPARKLE_PUBLIC_KEY)`nversion=$version`nbuild=$build" | Set-Content -Encoding ascii "$updater\update.ini"
     $wixArgs += "-dUpdater=$updater"
 } else {
     Write-Host 'No ONY_WINSPARKLE_DLL: the MSI has no update check'
