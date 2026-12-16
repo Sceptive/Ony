@@ -153,8 +153,10 @@ impl Workspace {
             self.ask_tampered(window, cx);
             return;
         }
-        // The tabs of last time, as for a file that opened without asking.
+        // The tabs of last time, as for a file that opened without asking, and the keyboard
+        // in Quick Connect when there are none.
         self.restore_sessions(window, cx);
+        self.focus_quick_connect(window, cx);
     }
 
     /// The question for a file whose signature does not match: something without its
@@ -823,7 +825,8 @@ impl Workspace {
         self.refresh_tree(cx);
         // After this update: it reads every window's workspace, this one included.
         cx.defer(crate::app::remember_open_documents);
-        let _ = window;
+        // Once the dialog has closed: the new file is empty, so Quick Connect gets the keyboard.
+        cx.defer_in(window, |w, window, cx| w.focus_quick_connect(window, cx));
         cx.notify();
         Ok(())
     }
