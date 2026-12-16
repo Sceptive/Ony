@@ -40,7 +40,7 @@
 //!   are written there (frame-NNNN.png and frames.ffconcat, which ffmpeg reads with the time
 //!   each frame stays) while the script runs, after everything above and before the final
 //!   picture. The script is steps separated by `|`: `wait:<ms>`, `key:<keystroke>`,
-//!   `type:<text>` (one character at a time, \n as Enter), `open:<name>`, `quick:<text>`,
+//!   `type:<text>` (one character at a time, \n as Enter), `open:<name>`, `quick:<text>`, `ask:<text>` (typed into Quick Connect, then Return: its questions), `hover:<x>,<y>` (the pointer there, in window points),
 //!   `protocol:<name>` (Quick Connect's protocol), `expand` (every folder), `switcher`, `sql:<text>` (put in the database tab
 //!   and run).
 
@@ -98,6 +98,16 @@ async fn record(
                     window.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))?;
                 }
             }
+            "hover" => {
+                // The pointer moved to x,y (window points), for tooltips and hover states.
+                let (x, y) = arg.trim().split_once(',').unwrap_or(("0", "0"));
+                let at = point(px(x.trim().parse().unwrap_or(0.)), px(y.trim().parse().unwrap_or(0.)));
+                let event =
+                    gpui_kit::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() };
+                window.update(cx, |_, window, cx| {
+                    window.dispatch_event(gpui_kit::PlatformInput::MouseMove(event), cx);
+                })?;
+            }
             "type" => {
                 for c in arg.chars() {
                     window.update(cx, |_, window, cx| {
@@ -118,6 +128,9 @@ async fn record(
             }
             "quick" => {
                 window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.quick_connect_text(&arg, window, cx)))?;
+            }
+            "ask" => {
+                window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.quick_ask_text(&arg, window, cx)))?;
             }
             "protocol" => {
                 window.update(cx, |_, window, cx| {

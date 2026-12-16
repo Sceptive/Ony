@@ -216,12 +216,13 @@ A database connection opens as a tab of its own, with no other client to install
   <img src="docs/media/scan.gif" alt="Scanning a network from Quick Connect" width="85%">
 </p>
 
-Type a network instead of a host into Quick Connect, and Ony finds what answers and adds it to
-your file.
+Type a network instead of a host into Quick Connect and press Return. Ony asks which protocol to
+look for, then scans in a dialog with a progress bar and finds what answers and adds it to your
+file.
 
 - **Ranges.** A CIDR block (`10.0.0.0/24`), a short range (`10.0.0.5-20`) or a full one
   (`10.0.0.5-10.0.1.9`), optionally with `:port`. IPv4, up to 4,096 addresses.
-- **The port.** The one you typed, or the standard port of the protocol chosen beside the field
+- **The port.** The one you typed, or the standard port of the protocol chosen
   (RDP 3389, SSH 22, VNC 5900, HTTP 80, HTTPS 443, SQL Server 1433, PostgreSQL 5432,
   Oracle 1521, MySQL 3306).
 - **Polite.** Each address gets a plain TCP connection, closed at once. Nothing is sent, no
@@ -231,7 +232,9 @@ your file.
     range, while the scan goes on.
   - Connections are named from reverse DNS. RDP servers without one are named from the computer
     name in their certificate, read before any logon.
-  - Return or the stop button ends the scan early and keeps what was found.
+  - Stop or Escape ends the scan early and keeps what was found. The dialog then says how many
+    answered and which folder they are in.
+  - A scan needs a file that can be changed; the dialog says so before it starts.
 - **Speed.** Sixteen addresses are tried at a time with a 3-second timeout, so a /24 takes
   seconds. Both are adjustable in **Settings › Advanced**.
 
@@ -293,12 +296,24 @@ Router pages, dashboards and appliance consoles open in a tab, in the system's o
 ## Quick Connect
 
 A new window starts with the keyboard in Quick Connect. Type
-`[protocol://][user@]host[:port]` and press Return. Schemes are `ssh`, `rdp`, `vnc`, `http`,
-`https`, `mssql`, `postgres`, `mysql` (or `mariadb`) and `oracle`, and a path names the
-database. The last 20 addresses are remembered. Quick connections live outside your file until
-you decide to keep one: *File › Save Current Tab as Connection…*, or right-click its tab, puts
-it in the selected folder, with the user and database you signed in with, and opens the editor
-to name it.
+`[protocol://][user@]host[:port]` and press Return.
+
+1. **The protocol.** Ony asks which protocol to use, starting on the one a standard port points
+   to (`:5432` is PostgreSQL), the one used for that address before, or the last one. A scheme
+   skips the question: `ssh`, `rdp`, `vnc`, `http`, `https`, `mssql`, `postgres`, `mysql` (or
+   `mariadb`) and `oracle`. A path names the database.
+2. **Signing in.** The fields that protocol signs in with: user and password; the domain for
+   RDP; the database for SQL Server, PostgreSQL, Oracle and MySQL; for SSH, how it signs in
+   (automatic, password, key file or agent) and the key file. **Advanced** has the port and
+   the settings people change most: colours and the clipboard for RDP, view only for VNC, TLS
+   and trusting the server's certificate for databases.
+3. **Connect or Save and Connect.** Connect keeps the connection outside your file. Save and
+   Connect puts it in the selected folder first, password included, and opens it from there;
+   it needs a file that can be changed.
+
+The last 20 addresses are remembered with their protocol. A connection made with Connect can
+still be kept later: *File › Save Current Tab as Connection…*, or right-click its tab, puts it
+in the selected folder and opens the editor to name it.
 
 ## Organising connections
 

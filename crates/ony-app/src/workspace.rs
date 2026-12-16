@@ -29,10 +29,10 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ony_core::model::{default_port, make_connection, make_container};
-use ony_core::quick_connect::{self, Address, HistoryEntry, HISTORY_LIMIT, PROTOCOLS};
+use ony_core::quick_connect::{self, Address, HistoryEntry, HISTORY_LIMIT};
 use ony_core::{ConfCons, Document, Format, NodeId};
 use ony_platform::{paths, secrets};
-use ony_scan::{Event as ScanEvent, Range, Scan, TooWide};
+use ony_scan::{Event as ScanEvent, Range, Scan};
 use ony_ssh::askpass::classify;
 use ony_ssh::Prompt;
 
@@ -242,13 +242,18 @@ pub struct Workspace {
     pub(crate) to_create: bool,
 
     pub(crate) quick_field: Entity<InputState>,
-    quick_protocol: String,
-    /// How a Quick Connect over SSH signs in, and its key file (see `Prefs`).
-    quick_auth: String,
-    quick_identity: String,
-    /// The port the last choice of a protocol wrote into the field, while it is still there.
-    quick_filled_port: Option<u16>,
-    quick_history: Vec<HistoryEntry>,
+    /// The protocol of the last Quick Connect or scan, which the next one's question starts on.
+    pub(crate) quick_protocol: String,
+    /// How a Quick Connect over SSH signed in last, and its key file (see `Prefs`).
+    pub(crate) quick_auth: String,
+    pub(crate) quick_identity: String,
+    pub(crate) quick_history: Vec<HistoryEntry>,
+    /// What the last scan came to, for the scan dialog: how many answered, and whether it
+    /// was stopped.
+    pub(crate) scan_outcome: Option<(u32, bool)>,
+    /// The Quick Connect questions last opened, while they are. For tests.
+    #[allow(dead_code)]
+    pub(crate) quick_dialog: Option<WeakEntity<crate::quick_dialog::QuickDialog>>,
     /// Holds Quick Connect's connections, which are in no file.
     pub(crate) quick_doc: Option<Document>,
     /// A Quick Connect tab whose connection is in the editor to be saved: the tab, its
@@ -328,7 +333,7 @@ impl Workspace {
         let quick_field = cx.new(|cx| InputState::new(window, cx).placeholder(t("QuickConnect.Placeholder")));
         subs.push(cx.subscribe_in(&quick_field, window, |this, _, event: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
-                this.quick_connect_now(window, cx);
+                this.quick_ask(window, cx);
             }
         }));
         subs.push(cx.observe_global::<Prefs>(|this, cx| this.refresh_tree(cx)));
@@ -437,8 +442,9 @@ impl Workspace {
             quick_protocol,
             quick_auth,
             quick_identity,
-            quick_filled_port: None,
             quick_history,
+            scan_outcome: None,
+            quick_dialog: None,
             quick_doc: None,
             saving_quick: None,
             title_shown: String::new(),
@@ -469,11 +475,16 @@ impl Workspace {
             self.ask_protect(window, cx);
         } else {
             self.restore_sessions(window, cx);
-            // With nothing restored, the window is there to connect somewhere: Quick
-            // Connect gets the keyboard. A restored tab keeps it, as before.
-            if self.tabs.is_empty() {
-                self.quick_field.update(cx, |s, cx| s.focus(window, cx));
-            }
+            self.focus_quick_connect(window, cx);
+        }
+    }
+
+    /// With nothing restored, the window is there to connect somewhere: Quick Connect gets
+    /// the keyboard, whether the file opened at once or after its password. A restored tab
+    /// keeps it, as before, and so does a dialog still waiting on the person.
+    pub(crate) fn focus_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() && !window.has_active_dialog(cx) {
+            self.quick_field.update(cx, |s, cx| s.focus(window, cx));
         }
     }
 
@@ -1722,12 +1733,86 @@ impl Workspace {
 
     // MARK: Quick Connect
 
-    /// Return: connect, with the protocol the address, the history or the button decides on.
-    /// A network or a range of addresses is scanned instead; see [`Self::scan_now`].
-    fn quick_connect_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Return in Quick Connect: a question for the protocol, then the sign-in or the scan
+    /// (see `quick_dialog`). Text that is neither an address nor a network is left alone.
+    pub(crate) fn quick_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.quick_field.read(cx).value().trim().to_owned();
+        if self.editor_open || text.is_empty() {
+            return;
+        }
+        self.quick_dialog = crate::quick_dialog::open(cx.entity().downgrade(), &text, self, window, cx);
+    }
+
+    /// The Quick Connect dialog's connection: opened as it is, kept out of the file
+    /// (Connect), or put in the file first, in the selected folder, and opened from there
+    /// (Save and Connect). The password is sealed with the key of the document it goes in.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn quick_connect_made(
+        &mut self,
+        made: ony_core::model::Node,
+        password: &str,
+        save: bool,
+        entry: HistoryEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let protocol = made.attr("Protocol").unwrap_or_default().to_owned();
+        let mut made = made;
+        if save {
+            let Some(doc) = self.doc.as_ref().filter(|_| self.editable()) else {
+                return Err(t("Ony.QuickAsk.CannotSave").to_owned());
+            };
+            if !password.is_empty() {
+                made.set_attr("Password", doc.encrypt_secret(password).map_err(|e| e.to_string())?);
+            }
+            let Some(n) = self.insert_new(made, cx) else { return Err(t("Ony.QuickAsk.CannotSave").to_owned()) };
+            self.quick_remember(entry, &protocol, cx);
+            self.open(n, false, window, cx);
+        } else {
+            if self.quick_doc.is_none() {
+                self.quick_doc = Document::new_empty().ok().map(|(d, _)| d);
+            }
+            let Some(doc) = self.quick_doc.as_mut() else { return Err(String::new()) };
+            if !password.is_empty() {
+                made.set_attr("Password", doc.encrypt_secret(password).map_err(|e| e.to_string())?);
+            }
+            let Ok(cons) = doc.cons_mut() else { return Err(String::new()) };
+            let node = cons.insert(made);
+            cons.place(node, None, None);
+            self.quick_remember(entry, &protocol, cx);
+            self.open_source(Source::Quick(node), false, window, cx);
+        }
+        self.quick_field.update(cx, |s, cx| s.set_value("", window, cx));
+        Ok(())
+    }
+
+    /// The protocol and the address, for the next Quick Connect and its history.
+    fn quick_remember(&mut self, entry: HistoryEntry, protocol: &str, cx: &mut Context<Self>) {
+        self.quick_protocol = protocol.to_owned();
+        self.quick_history = HistoryEntry::adding(entry, &self.quick_history, HISTORY_LIMIT);
+        let (history, protocol) = (self.quick_history.clone(), protocol.to_owned());
+        Prefs::update(cx, |p| {
+            p.set_quick_connect_protocol(&protocol);
+            p.set_quick_connect_history(&history);
+        });
+    }
+
+    /// Types `text` into Quick Connect and presses Return, which asks. For the screenshot
+    /// tool and tests.
+    #[allow(dead_code)]
+    pub fn quick_ask_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_field.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+        self.quick_ask(window, cx);
+    }
+
+    /// An address connected to at once, with the protocol the address, the history or the
+    /// last one decides on, and without the dialog; a network scanned. For the screenshot
+    /// tool and tests.
+    fn quick_connect_direct(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.quick_field.read(cx).value().to_string();
-        if let Some(range) = Range::parse(&text) {
-            self.scan_now(range, &text, window, cx);
+        if let Some(Ok(range)) = Range::parse(&text) {
+            let protocol = self.quick_protocol.clone();
+            self.start_scan(range, &text, &protocol, window, cx);
             return;
         }
         let Some(protocol) = quick_connect::protocol_to_connect(&text, &self.quick_history, &self.quick_protocol)
@@ -1735,11 +1820,6 @@ impl Workspace {
             return;
         };
         let Some(address) = Address::parse(&text) else { return };
-        self.quick_protocol = protocol.clone();
-        if self.quick_doc.is_none() {
-            self.quick_doc = Document::new_empty().ok().map(|(d, _)| d);
-        }
-        let Some(cons) = self.quick_doc.as_mut().and_then(|d| d.cons_mut().ok()) else { return };
         let mut made = address.make_connection(&protocol);
         if protocol.starts_with("SSH") {
             quick_connect_sign_in(&mut made, &self.quick_auth, &self.quick_identity);
@@ -1749,73 +1829,40 @@ impl Workspace {
                 made.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, database);
             }
         }
-        let node = cons.insert(made);
-        cons.place(node, None, None);
-        self.quick_history = HistoryEntry::adding(
-            HistoryEntry::new(&address.without_protocol(), &protocol),
-            &self.quick_history,
-            HISTORY_LIMIT,
-        );
-        let history = self.quick_history.clone();
-        Prefs::update(cx, |p| {
-            p.set_quick_connect_protocol(&protocol);
-            p.set_quick_connect_history(&history);
-        });
-        self.quick_field.update(cx, |s, cx| s.set_value("", window, cx));
-        self.quick_filled_port = None;
-        self.open_source(Source::Quick(node), false, window, cx);
+        let entry = HistoryEntry::new(&address.without_protocol(), &protocol);
+        let _ = self.quick_connect_made(made, "", false, entry, window, cx);
     }
 
     /// Types `text` into Quick Connect and presses Return. For the screenshot tool and tests.
     #[allow(dead_code)]
     pub fn quick_connect_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.quick_field.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
-        self.quick_connect_now(window, cx);
+        self.quick_connect_direct(window, cx);
     }
 
-    /// A network typed into Quick Connect: every address is tried on one port, and what
-    /// answers becomes a connection in a folder of the open file.
+    /// A network typed into Quick Connect, its protocol chosen: every address is tried on
+    /// one port, and what answers becomes a connection in a folder of the open file. The
+    /// scan dialog has checked that the range is not too wide and the file can be changed.
     ///
-    /// The port is the one typed after the range, or the standard port of the protocol
-    /// beside the field -- 3389 for RDP, 22 for SSH, and so on. Return while a scan runs
-    /// stops it, so the same key both starts and stops.
-    fn scan_now(&mut self, range: Result<Range, TooWide>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scan.take().is_some() {
-            // Dropping the scan cancels it; the folder keeps what was found by then.
-            return;
-        }
-        let range = match range {
-            Ok(range) => range,
-            Err(TooWide::Addresses(count)) => {
-                let most = ony_scan::MOST_ADDRESSES;
-                dialogs::ask(
-                    window,
-                    cx,
-                    t("Ony.Scan.TooWide.Title"),
-                    tf("Ony.Scan.TooWide.Body", &[&count.to_string(), &most.to_string()]),
-                    vec![Choice::new(t("Gateway.OK"), Style::Primary, |_, _| {})],
-                );
-                return;
-            }
-        };
-        if self.doc.is_none() {
-            // The connections a scan makes go into the open file; there is none to put
-            // them in.
-            dialogs::ask(
-                window,
-                cx,
-                t("Ony.Scan.NoFile.Title"),
-                t("Ony.Scan.NoFile.Body"),
-                vec![Choice::new(t("Gateway.OK"), Style::Primary, |_, _| {})],
-            );
-            return;
-        }
-        let protocol = self.quick_protocol.clone();
+    /// The port is the one typed after the range, or the protocol's standard port -- 3389
+    /// for RDP, 22 for SSH, and so on. Returns the port, or None when there is none.
+    pub(crate) fn start_scan(
+        &mut self,
+        range: Range,
+        text: &str,
+        protocol: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<u16> {
+        // Dropping a scan cancels it; the folder keeps what was found by then.
+        self.scan = None;
+        self.scan_outcome = None;
+        let protocol = protocol.to_owned();
         // A port typed after the range wins over the protocol's own. Read through
         // ony_scan, because Address::parse drops everything from the "/" of a network on.
         let port =
             ony_scan::split_port(text).1.or_else(|| u16::try_from(default_port(&protocol)).ok().filter(|p| *p != 0));
-        let Some(port) = port else { return };
+        let port = port?;
         let (tx, mut rx) = mpsc::unbounded::<ScanEvent>();
         let pace = Prefs::global(cx).scan_pace();
         let scan = Scan::start(range, port, pace, move |event| {
@@ -1839,11 +1886,25 @@ impl Workspace {
             _events: events,
         });
         cx.notify();
+        Some(port)
+    }
+
+    /// How the scan is going: addresses tried, of how many, and how many answered.
+    pub(crate) fn scan_progress(&self) -> Option<(u32, u32, u32)> {
+        self.scan.as_ref().map(|s| (s.done, s.total, s.found))
+    }
+
+    /// Stops the scan; what it found stays in the file.
+    pub(crate) fn stop_scan(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = self.scan.take() {
+            self.scan_outcome = Some((s.found, true));
+        }
+        cx.notify();
     }
 
     /// What the scan has to say: an address that answered becomes a connection at once, so
     /// a long scan is of use before it ends.
-    fn scan_said(&mut self, event: ScanEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn scan_said(&mut self, event: ScanEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(scanning) = &mut self.scan else { return };
         match event {
             ScanEvent::Progress { done, total } => {
@@ -1895,20 +1956,9 @@ impl Workspace {
                 }
             }
             ScanEvent::Ended { cancelled } => {
+                // The scan dialog says what it came to.
                 let Some(scanning) = self.scan.take() else { return };
-                cx.notify();
-                if scanning.found == 0 && !cancelled {
-                    dialogs::ask(
-                        window,
-                        cx,
-                        t("Ony.Scan.NoneFound.Title"),
-                        tf(
-                            "Ony.Scan.NoneFound.Body",
-                            &[&scanning.scan.range().to_string(), &scanning.port.to_string()],
-                        ),
-                        vec![Choice::new(t("Gateway.OK"), Style::Primary, |_, _| {})],
-                    );
-                }
+                self.scan_outcome = Some((scanning.found, cancelled));
             }
         }
         cx.notify();
@@ -1943,88 +1993,33 @@ impl Workspace {
         self.certificate_names.push(task);
     }
 
-    /// Choosing a protocol beside the field connects nothing: it sets the protocol and
-    /// writes its standard port into the field, so the address shows where Return will go.
-    pub(crate) fn quick_choose_protocol(&mut self, protocol: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// The protocol the next Quick Connect question starts on. For the screenshot tool and
+    /// tests.
+    #[allow(dead_code)]
+    pub(crate) fn quick_choose_protocol(&mut self, protocol: &str, _: &mut Window, cx: &mut Context<Self>) {
         self.quick_protocol = protocol.to_owned();
         let p = protocol.to_owned();
         Prefs::update(cx, |prefs| prefs.set_quick_connect_protocol(&p));
-        let text = self.quick_field.read(cx).value().to_string();
-        // A network keeps its "/": Address::parse stops at it, so 10.0.0.0/24 used to become
-        // 10.0.0.0:3389 and Return connected to one host instead of scanning. The port is
-        // swapped by the same rule as for a host, read through ony_scan as the scan reads it.
-        if Range::parse(&text).is_some() {
-            let (body, typed) = ony_scan::split_port(&text);
-            let port = match typed {
-                Some(p) if Some(p) != self.quick_filled_port => Some(p),
-                _ => u16::try_from(default_port(protocol)).ok().filter(|p| *p != 0),
-            };
-            self.quick_filled_port = port;
-            let new = match port {
-                Some(port) => format!("{body}:{port}"),
-                None => body.to_owned(),
-            };
-            self.quick_field.update(cx, |s, cx| s.set_value(new, window, cx));
-        } else if let Some(new) = quick_connect::text_choosing(&text, protocol, self.quick_filled_port) {
-            self.quick_filled_port = Address::parse(&new).and_then(|a| a.port);
-            self.quick_field.update(cx, |s, cx| s.set_value(new, window, cx));
-        }
         cx.notify();
     }
 
-    /// An entry from the list of the Quick Connects made before: into the field, with its
-    /// protocol beside it. Return connects.
+    /// An entry from the list of the Quick Connects made before: into the field, and its
+    /// protocol the one the question starts on. Return asks.
     fn quick_choose_entry(&mut self, entry: HistoryEntry, window: &mut Window, cx: &mut Context<Self>) {
         self.quick_protocol = entry.protocol.clone();
-        self.quick_filled_port = None;
         self.quick_field.update(cx, |s, cx| s.set_value(entry.address.clone(), window, cx));
         cx.notify();
     }
 
-    /// How a Quick Connect over SSH signs in, kept for the next one.
-    fn quick_set_auth(&mut self, auth: &str, identity: Option<String>, cx: &mut Context<Self>) {
+    /// How an SSH Quick Connect signed in, kept for the next one.
+    pub(crate) fn quick_set_auth(&mut self, auth: &str, identity: &str, cx: &mut Context<Self>) {
         self.quick_auth = auth.to_owned();
-        if let Some(identity) = identity {
-            self.quick_identity = identity;
-        }
-        let (auth, identity) = (self.quick_auth.clone(), self.quick_identity.clone());
+        self.quick_identity = identity.to_owned();
+        let (auth, identity) = (auth.to_owned(), identity.to_owned());
         Prefs::update(cx, |p| {
             p.set("onyQuickConnectSSHAuth", auth);
             p.set("onyQuickConnectIdentityFile", identity);
         });
-        cx.notify();
-    }
-
-    /// The key file for Quick Connect, from the file dialog; choosing one signs in with it.
-    fn quick_choose_key(&mut self, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t("Ony.QuickConnect.ChooseKey").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = chosen.await {
-                if let Some(path) = paths.into_iter().next() {
-                    let _ = this.update(cx, |w, cx| w.quick_set_auth("key", Some(path.display().to_string()), cx));
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// Generate key… from Quick Connect: the new key becomes the one it signs in with.
-    fn quick_generate_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        crate::editor::open_keygen(
-            "quick-connect",
-            move |path, _, cx| {
-                let path = path.display().to_string();
-                let _ = this.update(cx, |w, cx| w.quick_set_auth("key", Some(path), cx));
-            },
-            window,
-            cx,
-        );
     }
 
     fn quick_clear_history(&mut self, cx: &mut Context<Self>) {
@@ -2533,70 +2528,6 @@ impl Workspace {
                 menu
             }
         };
-        let protocols = {
-            let this = this.clone();
-            let current = self.quick_protocol.clone();
-            move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-                for p in PROTOCOLS {
-                    let this = this.clone();
-                    // Each protocol with its picture, as in mRemoteNXT's picker.
-                    let picture = Some(crate::sidebar::protocol_picture(p));
-                    let item = PopupMenuItem::element(move |_, _| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(match &picture {
-                                Some(pic) => {
-                                    crate::sidebar::picture(pic.clone()).small().flex_none().into_any_element()
-                                }
-                                None => div().size_4().flex_none().into_any_element(),
-                            })
-                            .child(protocol_label(p))
-                    });
-                    menu = menu.item(item.checked(p == current).on_click(move |_, window, cx| {
-                        let _ = this.update(cx, |w, cx| w.quick_choose_protocol(p, window, cx));
-                    }));
-                }
-                menu
-            }
-        };
-        let ssh_auth = {
-            let this = this.clone();
-            let (current, identity) = (self.quick_auth.clone(), self.quick_identity.clone());
-            move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-                for mode in crate::editor::SSH_AUTH_MODES {
-                    let this = this.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(t(&format!("Ony.SSH.Auth.{mode}"))).checked(mode == current).on_click(
-                            move |_, _, cx| {
-                                let _ = this.update(cx, |w, cx| w.quick_set_auth(mode, None, cx));
-                            },
-                        ),
-                    );
-                }
-                menu = menu.separator();
-                if !identity.is_empty() {
-                    menu = menu.item(PopupMenuItem::new(tf("Ony.QuickConnect.Key", &[&identity])).disabled(true));
-                }
-                let (a, b, c) = (this.clone(), this.clone(), identity.clone());
-                menu = menu
-                    .item(PopupMenuItem::new(t("Ony.QuickConnect.ChooseKey")).on_click(move |_, _, cx| {
-                        let _ = a.update(cx, |w, cx| w.quick_choose_key(cx));
-                    }))
-                    .item(PopupMenuItem::new(t("Ony.Editor.GenerateKey")).on_click(move |_, window, cx| {
-                        let _ = b.update(cx, |w, cx| w.quick_generate_key(window, cx));
-                    }));
-                if !identity.is_empty() {
-                    menu = menu.item(PopupMenuItem::new(t("Ony.Editor.CopyPublicKey")).on_click(move |_, _, cx| {
-                        if let Ok(k) = crate::keygen::public_key(&crate::keygen::expand(&c)) {
-                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(k));
-                        }
-                    }));
-                }
-                menu
-            }
-        };
         let history = {
             let this = this.clone();
             let entries = self.quick_history.clone();
@@ -2708,7 +2639,6 @@ impl Workspace {
         let tool = |id: &'static str, icon: Lucide, tip: &str| {
             Button::new(id).ghost().small().icon(icon).tooltip(tip.to_owned())
         };
-        let protocol_picture = Some(crate::sidebar::protocol_picture(&self.quick_protocol));
         let (file_name, folder) = match &self.path {
             Some(p) => (
                 p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -2807,85 +2737,22 @@ impl Workspace {
                                     })),
                             ),
                     )
-                    // mRemoteNG's Quick Connect: a host, connected to without saving it, and the
-                    // protocol with its picture.
-                    .children(self.scan.as_ref().map(|scanning| {
-                        // A scan under way, beside the field it was typed into: what it is
-                        // doing, and the way to stop it.
-                        group("tb-scan").pl_2().gap_1().child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tf(
-                                    "Ony.Scan.Running",
-                                    &[
-                                        &scanning.scan.range().to_string(),
-                                        &scanning.protocol,
-                                        &scanning.port.to_string(),
-                                        &scanning.done.to_string(),
-                                        &scanning.total.to_string(),
-                                        &scanning.found.to_string(),
-                                    ],
-                                )))
-                                .child(Button::new("scan-stop").ghost().xsmall().label(t("Ony.Scan.Stop")).on_click(
-                                    cx.listener(|w, _, _, cx| {
-                                        // Dropping it cancels the scan; what it found stays.
-                                        w.scan = None;
-                                        cx.notify();
-                                    }),
-                                )),
-                        )
-                    }))
+                    // mRemoteNG's Quick Connect: a host or a network; Return asks for the
+                    // protocol, then signs in or scans (quick_dialog).
                     .child(rule())
                     .child(
-                        group("tb-quick")
-                            .gap_1()
-                            .child(
-                                div().w(px(260.)).child(
-                                    Input::new(&self.quick_field).small().suffix(
-                                        Button::new("quick-history")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::ChevronDown)
-                                            .tooltip(t("QuickConnect.Help"))
-                                            .dropdown_menu(history),
-                                    ),
-                                ),
-                            )
-                            .child(
-                                Button::new("quick-protocol")
-                                    .ghost()
-                                    .small()
-                                    .tooltip(t("QuickConnect.Protocol"))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .children(
-                                                protocol_picture
-                                                    .map(|p| crate::sidebar::picture(p).small().flex_none()),
-                                            )
-                                            .child(protocol_label(&self.quick_protocol))
-                                            .child(Icon::new(IconName::ChevronDown).xsmall()),
-                                    )
-                                    .dropdown_menu(protocols),
-                            )
-                            // How an SSH Quick Connect signs in, as the editor's SSH page offers.
-                            .when(self.quick_protocol.starts_with("SSH"), |g| {
-                                g.child(
-                                    Button::new("quick-auth")
+                        group("tb-quick").gap_1().child(
+                            div().id("quick-field").w(px(260.)).tooltip(quick_connect_tip).child(
+                                Input::new(&self.quick_field).small().suffix(
+                                    Button::new("quick-history")
                                         .ghost()
-                                        .small()
-                                        .icon(Lucide::KeyRound)
-                                        .tooltip(tf(
-                                            "Ony.QuickConnect.SSHAuth",
-                                            &[t(&format!("Ony.SSH.Auth.{}", self.quick_auth))],
-                                        ))
-                                        .dropdown_menu(ssh_auth),
-                                )
-                            }),
+                                        .xsmall()
+                                        .icon(IconName::ChevronDown)
+                                        .tooltip(t("Ony.QuickConnect.HistoryHelp"))
+                                        .dropdown_menu(history),
+                                ),
+                            ),
+                        ),
                     ),
             )
             // Right: the file, its name and the folder under it, then the application's buttons,
@@ -3397,7 +3264,36 @@ fn doc_id(doc: Option<&Document>, node: NodeId) -> Option<String> {
 /// The person's login shell.
 /// Quick Connect's sign-in on a new SSH connection: `OnySSHAuth` and, for a key, the file,
 /// as the editor writes them. "auto" leaves both out, as a new connection has them.
-fn quick_connect_sign_in(node: &mut ony_core::model::Node, auth: &str, identity: &str) {
+/// What Quick Connect takes, for its tooltip: an address, a network, the history, and the
+/// Tabs that open the connection switcher, as many as Settings say.
+fn quick_connect_tip(window: &mut Window, cx: &mut App) -> AnyView {
+    let lines = quick_connect_tip_lines(Prefs::global(cx).switcher_tabs());
+    gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
+        div()
+            .max_w(px(380.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(t("Ony.QuickConnect.Tip.Title")))
+            .children(lines.iter().map(|line| div().child(*line)))
+    })
+    .build(window, cx)
+}
+
+/// The tooltip's lines, the last one for the switcher's setting: 2 or 3 Tabs, or 0 for off.
+pub(crate) fn quick_connect_tip_lines(switcher_tabs: u32) -> Vec<&'static str> {
+    let switcher = match switcher_tabs {
+        0 => "Ony.QuickConnect.Tip.SwitcherOff",
+        3 => "Ony.QuickConnect.Tip.Switcher3",
+        _ => "Ony.QuickConnect.Tip.Switcher2",
+    };
+    ["Ony.QuickConnect.Tip.Address", "Ony.QuickConnect.Tip.Network", "Ony.QuickConnect.Tip.History", switcher]
+        .into_iter()
+        .map(t)
+        .collect()
+}
+
+pub(crate) fn quick_connect_sign_in(node: &mut ony_core::model::Node, auth: &str, identity: &str) {
     if auth != "auto" && crate::editor::SSH_AUTH_MODES.contains(&auth) {
         node.set_attr("OnySSHAuth", auth);
         node.set_attr("InheritOnySSHAuth", "false");
