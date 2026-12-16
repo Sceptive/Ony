@@ -111,6 +111,17 @@ extern "C" {
     pub fn rdpcore_set_keyboard_layout(core: *mut RDPCore, klid: u32);
     pub fn rdpcore_set_sound(core: *mut RDPCore, mode: c_int);
     #[allow(clippy::too_many_arguments)]
+    pub fn rdpcore_set_display(
+        core: *mut RDPCore,
+        color_depth: c_int,
+        wallpaper: bool,
+        themes: bool,
+        font_smoothing: bool,
+        desktop_composition: bool,
+        cache_bitmaps: bool,
+        clipboard: bool,
+    );
+    #[allow(clippy::too_many_arguments)]
     pub fn rdpcore_set_gateway(
         core: *mut RDPCore,
         host: *const c_char,
@@ -181,6 +192,9 @@ pub mod test_server {
         pub width: c_int,
         pub height: c_int,
         pub client_capabilities: u32,
+        pub color_depth: u32,
+        pub performance_flags: u32,
+        pub clipboard_channel: bool,
     }
 
     pub const RDPTEST_MOUSE: c_int = 1;

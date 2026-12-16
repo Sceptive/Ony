@@ -105,9 +105,45 @@ pub fn trust_store(data: &std::path::Path) -> Arc<Store> {
     STORE.get_or_init(|| Arc::new(Store::open(&data.join("rdp-certificates.json")))).clone()
 }
 
-/// What a connection of the file asks for. `shared_folder` is Settings' folder, shared when
-/// the connection asks for drives and names none of its own.
-pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, shared_folder: &str) -> Target {
+/// The settings a connection's target depends on beyond the file: Settings' shared folder,
+/// shared when the connection asks for drives and names none of its own, and whether a
+/// connection's low colour depth is used as it says.
+#[derive(Default)]
+pub struct Local {
+    pub shared_folder: String,
+    pub use_color_depth: bool,
+}
+
+impl Local {
+    pub fn of(prefs: &Prefs) -> Local {
+        Local { shared_folder: prefs.shared_folder_path(), use_color_depth: prefs.rdp_use_connection_color_depth() }
+    }
+}
+
+/// How the connection says the desktop should look and what it shares. 256 colours are used
+/// as chosen; 15 and 16 bits only when Settings says to, since 16 is mRemoteNG's default and
+/// most connections carry it unchosen; otherwise, and for 24 bits, the session is 32 bits,
+/// which keeps the graphics pipeline.
+pub fn display(c: &ony_core::ConfCons, node: ony_core::NodeId, use_color_depth: bool) -> ony_rdp::Display {
+    let depth = ony_rdp::color_depth(c.rdp_colors(node)).unwrap_or(32);
+    ony_rdp::Display {
+        color_depth: match depth {
+            8 => 8,
+            15 | 16 if use_color_depth => depth,
+            _ => 32,
+        },
+        wallpaper: c.rdp_switch(node, "DisplayWallpaper"),
+        themes: c.rdp_switch(node, "DisplayThemes"),
+        font_smoothing: c.rdp_switch(node, "EnableFontSmoothing"),
+        desktop_composition: c.rdp_switch(node, "EnableDesktopComposition"),
+        cache_bitmaps: c.rdp_switch(node, "CacheBitmaps"),
+        clipboard: c.redirect_clipboard(node),
+    }
+}
+
+/// What a connection of the file asks for.
+pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, local: &Local) -> Target {
+    let shared_folder = local.shared_folder.as_str();
     let c = doc.cons();
     let (user, domain) = ony_rdp::split_account(c.username(node), c.domain(node));
     let password = doc.decrypt_secret(c.encrypted_password(node)).filter(|p| !p.is_empty());
@@ -152,6 +188,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, shared_folder: &
             share,
             sound: ony_rdp::Sound::from_attribute(c.redirect_sound(node)),
             gateway,
+            display: display(c, node, local.use_color_depth),
             ..Default::default()
         },
         resolution: c.resolution(node).to_owned(),
@@ -712,7 +749,8 @@ impl RdpView {
     /// clipboard is empty, so a paste there cannot fetch it.
     fn offer_clipboard(&mut self) {
         let (Some(s), State::Up) = (&self.session, &self.state) else { return };
-        if self.clipboard_paused {
+        // Paused while locked; with the connection's clipboard off there is no channel.
+        if self.clipboard_paused || !self.target.config.display.clipboard {
             return;
         }
         let Some(count) = ony_platform::clipboard::change_count() else { return };
@@ -1337,6 +1375,39 @@ mod tests {
         assert!(tunnelled.verify_certificate(question()), "remembered for db.example:3389");
         let direct = Bridge { tx, policy: Policy::Ask, store, server: None };
         assert!(!direct.verify_certificate(question()), "nothing is remembered for 127.0.0.1:50000");
+    }
+
+    /// Colour depth: 256 colours as chosen, 15 and 16 bits only when Settings asks for them,
+    /// otherwise 32, and 24 bits as 32; the switches and the clipboard as the connection says.
+    #[::core::prelude::v1::test]
+    fn the_connection_decides_the_display_and_settings_the_low_colour() {
+        let mut c = ony_core::ConfCons::new("AES", "GCM", 1000, false, "", "2.6");
+        let mut node = ony_core::Node::new("r", "rdp", false, Default::default());
+        node.set_attr("Protocol", "RDP");
+        let n = c.insert(node);
+        assert!(c.place(n, None, None));
+        let set = |c: &mut ony_core::ConfCons, k: &str, v: &str| c.get_mut(n).unwrap().set_attr(k, v);
+        // mRemoteNG's defaults: 16 bits, no extras, a shared clipboard.
+        let d = display(&c, n, false);
+        assert_eq!(d.color_depth, 32, "16 bits read as 32 unless Settings says otherwise");
+        assert!(!d.wallpaper && !d.themes && !d.font_smoothing && !d.desktop_composition && !d.cache_bitmaps);
+        assert!(d.clipboard);
+        assert_eq!(display(&c, n, true).color_depth, 16);
+        for (colors, off, on) in
+            [("Colors256", 8, 8), ("Colors15Bit", 32, 15), ("Colors24Bit", 32, 32), ("Colors32Bit", 32, 32)]
+        {
+            set(&mut c, "Colors", colors);
+            assert_eq!((display(&c, n, false).color_depth, display(&c, n, true).color_depth), (off, on), "{colors}");
+        }
+        for k in
+            ["DisplayWallpaper", "DisplayThemes", "EnableFontSmoothing", "EnableDesktopComposition", "CacheBitmaps"]
+        {
+            set(&mut c, k, "true");
+        }
+        set(&mut c, "RedirectClipboard", "false");
+        let d = display(&c, n, false);
+        assert!(d.wallpaper && d.themes && d.font_smoothing && d.desktop_composition && d.cache_bitmaps);
+        assert!(!d.clipboard);
     }
 
     #[::core::prelude::v1::test]

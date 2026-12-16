@@ -1656,6 +1656,31 @@ void rdpcore_set_sound(RDPCore *core, int mode) {
     }
 }
 
+void rdpcore_set_display(RDPCore *core, int colorDepth, bool wallpaper, bool themes, bool fontSmoothing,
+                         bool desktopComposition, bool cacheBitmaps, bool clipboard) {
+    if (!core || !core->context) return;
+    rdpSettings *s = core->context->settings;
+    const UINT32 depth = (colorDepth == 8 || colorDepth == 15 || colorDepth == 16 || colorDepth == 24)
+        ? (UINT32)colorDepth : 32;
+    freerdp_settings_set_uint32(s, FreeRDP_ColorDepth, depth);
+    if (depth != 32) {
+        freerdp_settings_set_bool(s, FreeRDP_SupportGraphicsPipeline, FALSE);
+        core->gfxNegotiated = 0;
+        WLog_INFO("com.mrng.core", "%u-bit colour: graphics pipeline OFF (legacy bitmap path)", depth);
+    }
+    // The experience the server is asked for: what it leaves out to save bandwidth.
+    freerdp_settings_set_bool(s, FreeRDP_DisableWallpaper, !wallpaper);
+    freerdp_settings_set_bool(s, FreeRDP_DisableThemes, !themes);
+    freerdp_settings_set_bool(s, FreeRDP_AllowFontSmoothing, fontSmoothing);
+    freerdp_settings_set_bool(s, FreeRDP_AllowDesktopComposition, desktopComposition);
+    freerdp_performance_flags_make(s);
+    // Bitmaps the server need not send again, kept in memory for the session (the classic
+    // path's cache; the graphics pipeline keeps its own either way).
+    freerdp_settings_set_bool(s, FreeRDP_BitmapCacheEnabled, cacheBitmaps);
+    // Without it client/common does not load the clipboard channel at all.
+    freerdp_settings_set_bool(s, FreeRDP_RedirectClipboard, clipboard);
+}
+
 void rdpcore_set_gateway(RDPCore *core, const char *host, int port, int usage, bool sameCredentials,
                          const char *user, const char *domain, const char *pass) {
     if (!core || !core->context || !host || !host[0]) return;

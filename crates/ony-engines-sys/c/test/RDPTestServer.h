@@ -57,6 +57,9 @@ typedef struct {
     bool automatic;     // the client asked to be logged on with them (INFO_AUTOLOGON)
     int width, height;  // the desktop the client asked for
     uint32_t clientCapabilities;   // earlyCapabilityFlags of its core data (RNS_UD_CS_*)
+    uint32_t colorDepth;           // the colour depth it asked for, in bits
+    uint32_t performanceFlags;     // what it asked the server to leave out (PERF_*)
+    bool clipboardChannel;         // it asked for the clipboard channel (cliprdr)
 } RDPTestLogon;
 
 /// What the latest session's client sent to log on, as the server had it when the session

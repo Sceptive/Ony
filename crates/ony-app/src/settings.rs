@@ -421,6 +421,18 @@ impl SettingsView {
             ))
             .child(row(
                 "",
+                toggle(
+                    "rdp-color-depth",
+                    t("Ony.Settings.RdpUseConnectionColorDepth"),
+                    "rdpUseConnectionColorDepth",
+                    false,
+                    cx,
+                ),
+                Some(t("Ony.Settings.RdpUseConnectionColorDepthNote")),
+                cx,
+            ))
+            .child(row(
+                "",
                 toggle("vnc-clipboard", t("Settings.VNCClipboard"), "vncClipboard", true, cx),
                 Some(t("Ony.Settings.VNCClipboardNote")),
                 cx,

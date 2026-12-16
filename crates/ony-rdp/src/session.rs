@@ -153,6 +153,17 @@ impl Session {
                     Sound::None => sys::RDPCORE_SOUND_NONE,
                 },
             );
+            let d = &config.display;
+            sys::rdpcore_set_display(
+                core,
+                d.color_depth as c_int,
+                d.wallpaper,
+                d.themes,
+                d.font_smoothing,
+                d.desktop_composition,
+                d.cache_bitmaps,
+                d.clipboard,
+            );
             if let Some(g) = &config.gateway {
                 let (gh, gu, gd, gp) = (
                     c(&g.host, "gateway host")?,

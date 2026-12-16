@@ -47,10 +47,18 @@ enum Page {
     Connection,
     Credentials,
     Advanced,
+    /// RDP connections and folders only.
+    RdpDisplay,
+    RdpResources,
 }
 
 impl Page {
-    const ALL: [Page; 4] = [Page::General, Page::Connection, Page::Credentials, Page::Advanced];
+    /// By index, as `set_page` takes them; the RDP pages last so the others keep theirs.
+    const ALL: [Page; 6] =
+        [Page::General, Page::Connection, Page::Credentials, Page::Advanced, Page::RdpDisplay, Page::RdpResources];
+    /// In the order the list shows them.
+    const SHOWN: [Page; 6] =
+        [Page::General, Page::Connection, Page::RdpDisplay, Page::RdpResources, Page::Credentials, Page::Advanced];
 
     fn title(self) -> &'static str {
         match self {
@@ -58,7 +66,14 @@ impl Page {
             Page::Connection => t("Editor.Category.Connection"),
             Page::Credentials => t("Editor.Category.Credentials"),
             Page::Advanced => t("Editor.Category.Advanced"),
+            Page::RdpDisplay => t("Editor.Page.RDPDisplay"),
+            Page::RdpResources => t("Editor.Page.RDPLocalResources"),
         }
+    }
+
+    /// Whether a node has this page: the RDP pages are for RDP connections and folders.
+    fn applies(self, s: &Snap) -> bool {
+        !matches!(self, Page::RdpDisplay | Page::RdpResources) || s.protocol == "RDP" || s.container
     }
 }
 
@@ -208,7 +223,15 @@ impl Editor {
         self.pick_keep_awake(value.to_owned(), cx);
     }
 
-    /// Shows page `index` (0 General, 1 Connection, 2 Credentials, 3 Advanced). For the
+    /// Picking `value` in one of the RDP rows' menus, for tests.
+    #[cfg(test)]
+    pub(crate) fn choose_rdp(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
+        let flag: &'static str = String::leak(format!("Inherit{key}"));
+        self.pick_value(key, flag, value.to_owned(), cx);
+    }
+
+    /// Shows page `index` (0 General, 1 Connection, 2 Credentials, 3 Advanced, 4 RDP display,
+    /// 5 RDP local resources). For the
     /// screenshot tool and tests.
     #[allow(dead_code)]
     pub fn set_page(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -489,7 +512,67 @@ struct Snap {
     db_read_only: bool,
     /// The VNC settings, as the file has them through the folders.
     vnc: ony_core::vnc::Settings,
+    /// The RDP display and local resources, through the folders.
+    rdp: RdpSnap,
+    /// The file's schema version, which says how drive sharing is written.
+    conf_version: String,
 }
+
+/// An RDP connection's display and what it shares, as the file has them.
+struct RdpSnap {
+    resolution: String,
+    automatic_resize: bool,
+    colors: String,
+    /// The visual switches, in [`RDP_SWITCHES`]' order.
+    switches: Vec<bool>,
+    clipboard: bool,
+    drives: bool,
+    /// The connection's own folder, through the folders; empty for Settings' one.
+    folder: String,
+}
+
+/// mRemoteNG's visual switches: the attribute, its label and the note under it.
+const RDP_SWITCHES: [(&str, &str, &str, &str); 5] = [
+    ("CacheBitmaps", "InheritCacheBitmaps", "Ony.Editor.Rdp.CacheBitmaps", "Ony.Editor.Rdp.CacheBitmapsNote"),
+    (
+        "EnableFontSmoothing",
+        "InheritEnableFontSmoothing",
+        "Ony.Editor.Rdp.FontSmoothing",
+        "Ony.Editor.Rdp.FontSmoothingNote",
+    ),
+    ("DisplayWallpaper", "InheritDisplayWallpaper", "Ony.Editor.Rdp.Wallpaper", "Ony.Editor.Rdp.ExtrasNote"),
+    ("DisplayThemes", "InheritDisplayThemes", "Ony.Editor.Rdp.Themes", "Ony.Editor.Rdp.ExtrasNote"),
+    (
+        "EnableDesktopComposition",
+        "InheritEnableDesktopComposition",
+        "Ony.Editor.Rdp.Composition",
+        "Ony.Editor.Rdp.ExtrasNote",
+    ),
+];
+
+/// The menu ids of the visual switches' rows.
+const SWITCH_IDS: [&str; 5] = ["rdp-cache", "rdp-smoothing", "rdp-wallpaper", "rdp-themes", "rdp-composition"];
+
+/// The fixed sizes mRemoteNG offers (its RDPResolutions enum, without the "Res").
+const FIXED_RESOLUTIONS: [&str; 17] = [
+    "800x600",
+    "1024x768",
+    "1152x864",
+    "1280x800",
+    "1280x1024",
+    "1366x768",
+    "1440x900",
+    "1600x900",
+    "1600x1200",
+    "1680x1050",
+    "1920x1080",
+    "1920x1200",
+    "2048x1536",
+    "2560x1440",
+    "2560x1600",
+    "2560x2048",
+    "3840x2160",
+];
 
 fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
     let cons = doc.cons();
@@ -519,6 +602,17 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         "InheritVNCColors",
         "InheritVNCEncoding",
         "InheritVNCViewOnly",
+        "InheritResolution",
+        "InheritAutomaticResize",
+        "InheritColors",
+        "InheritCacheBitmaps",
+        "InheritEnableFontSmoothing",
+        "InheritDisplayWallpaper",
+        "InheritDisplayThemes",
+        "InheritEnableDesktopComposition",
+        "InheritRedirectClipboard",
+        "InheritRedirectDiskDrives",
+        "InheritRedirectDiskDrivesCustom",
     ];
     let inherits = flags
         .into_iter()
@@ -599,6 +693,16 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         db_trust_cert: cons.db_trust_cert(n),
         db_read_only: cons.db_read_only(n),
         vnc: ony_core::vnc::settings(cons, n),
+        rdp: RdpSnap {
+            resolution: cons.resolution(n).to_owned(),
+            automatic_resize: cons.automatic_resize(n),
+            colors: cons.rdp_colors(n).to_owned(),
+            switches: RDP_SWITCHES.iter().map(|(key, ..)| cons.rdp_switch(n, key)).collect(),
+            clipboard: cons.redirect_clipboard(n),
+            drives: cons.redirect_disk_drives(n),
+            folder: cons.redirect_disk_drives_custom(n).trim().to_owned(),
+        },
+        conf_version: cons.conf_version.clone(),
     })
 }
 
@@ -1185,6 +1289,220 @@ impl Editor {
 
 impl Editor {
     /// The VNC display section: mRemoteNG's own attributes, each with its Inherit flag.
+    /// The RDP display page, then the RDP local resources page (`resources`): mRemoteNG's own
+    /// attributes, each inheritable.
+    fn rdp_rows(&self, s: &Snap, resources: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let r = &s.rdp;
+        let mut rows = Vec::new();
+        let option = |value: &str, label: &str| (value.to_owned(), label.to_owned());
+        let yes_no = || vec![option("true", t("Ony.Editor.Db.Yes")), option("false", t("Ony.Editor.Db.No"))];
+        let pick = |id: &'static str,
+                    label: &str,
+                    key: &'static str,
+                    flag: &'static str,
+                    options: Vec<(String, String)>,
+                    current: String,
+                    notes: Vec<String>,
+                    rows: &mut Vec<AnyElement>,
+                    cx: &mut Context<Self>| {
+            let shown = options.iter().find(|(o, _)| *o == current).map(|(_, l)| l.clone()).unwrap_or(current.clone());
+            let picker =
+                self.menu_button(id, shown, options, current, move |e, v, _, cx| e.pick_value(key, flag, v, cx), cx);
+            rows.push(self.row(s, label, Some((key, flag)), picker, notes, cx));
+        };
+
+        if !resources {
+            let mut sizes = vec![
+                option("FitToWindow", t("Ony.Editor.Rdp.FitToPanel")),
+                option("SmartSize", t("Editor.Resolution.SmartSize")),
+                option("Fullscreen", t("Editor.Resolution.Fullscreen")),
+            ];
+            sizes.extend(FIXED_RESOLUTIONS.iter().map(|r| option(&format!("Res{r}"), &r.replace('x', " × "))));
+            // mRemoteNG 1.78, which writes 2.8 and 2.9, reads a fixed size as Smart size.
+            let mut notes = vec![t("Ony.Editor.Rdp.ResolutionHint").to_owned()];
+            if r.resolution.starts_with("Res") && ["2.8", "2.9"].contains(&s.conf_version.as_str()) {
+                notes.push(t("Editor.ResolutionFixedNote").to_owned());
+            }
+            pick(
+                "rdp-resolution",
+                t("Editor.Field.Resolution"),
+                "Resolution",
+                "InheritResolution",
+                sizes,
+                r.resolution.clone(),
+                notes,
+                &mut rows,
+                cx,
+            );
+            if r.resolution == "FitToWindow" {
+                pick(
+                    "rdp-resize",
+                    t("Ony.Editor.Rdp.Resize"),
+                    "AutomaticResize",
+                    "InheritAutomaticResize",
+                    yes_no(),
+                    r.automatic_resize.to_string(),
+                    vec![t("Ony.Editor.Rdp.ResizeNote").to_owned()],
+                    &mut rows,
+                    cx,
+                );
+            }
+
+            let depth = ony_rdp::color_depth(&r.colors).unwrap_or(32);
+            let use_depth = crate::prefs::Prefs::global(cx).rdp_use_connection_color_depth();
+            let mut notes = vec![t("Ony.Editor.Rdp.ColorsNote").to_owned()];
+            if depth == 24 || (matches!(depth, 15 | 16) && !use_depth) {
+                notes.push(
+                    t(if depth == 24 { "Ony.Editor.Rdp.Colors24" } else { "Ony.Editor.Rdp.ColorsAt32" }).to_owned(),
+                );
+            }
+            pick(
+                "rdp-colors",
+                t("Ony.Editor.Rdp.Colors"),
+                "Colors",
+                "InheritColors",
+                vec![
+                    option("Colors256", t("Ony.Editor.Rdp.Colors256")),
+                    option("Colors15Bit", t("Ony.Editor.Rdp.Colors15")),
+                    option("Colors16Bit", t("Ony.Editor.Rdp.Colors16")),
+                    option("Colors24Bit", t("Ony.Editor.Rdp.Colors24Bit")),
+                    option("Colors32Bit", t("Ony.Editor.Rdp.Colors32")),
+                ],
+                r.colors.clone(),
+                notes,
+                &mut rows,
+                cx,
+            );
+            for (i, (key, flag, label, note)) in RDP_SWITCHES.into_iter().enumerate() {
+                pick(
+                    SWITCH_IDS[i],
+                    t(label),
+                    key,
+                    flag,
+                    yes_no(),
+                    r.switches[i].to_string(),
+                    vec![t(note).to_owned()],
+                    &mut rows,
+                    cx,
+                );
+            }
+            return rows;
+        }
+
+        pick(
+            "rdp-clipboard",
+            t("Ony.Editor.Rdp.Clipboard"),
+            "RedirectClipboard",
+            "InheritRedirectClipboard",
+            yes_no(),
+            r.clipboard.to_string(),
+            vec![t("Ony.Editor.Rdp.ClipboardNote").to_owned()],
+            &mut rows,
+            cx,
+        );
+        // mRemoteNG's RedirectDiskDrives: on Windows every local drive; here the one folder
+        // below, or Settings' one. 2.6 and 2.7 write it as a boolean, 2.8 and later as the
+        // RDPDiskDrives enum.
+        let enum_form = !matches!(s.conf_version.as_str(), "2.6" | "2.7");
+        let (on, off) =
+            if enum_form { (if r.folder.is_empty() { "Local" } else { "Custom" }, "None") } else { ("true", "false") };
+        let shared = crate::prefs::Prefs::global(cx).shared_folder_path();
+        let folder_note = if !r.folder.is_empty() {
+            tf("Editor.RedirectDiskDrivesFolder", &[&r.folder])
+        } else if !shared.is_empty() {
+            tf("Editor.RedirectDiskDrivesFallback", &[&shared])
+        } else if r.drives {
+            t("Ony.Editor.Rdp.ChooseFolder").to_owned()
+        } else {
+            t("Ony.Editor.Rdp.NoFolder").to_owned()
+        };
+        pick(
+            "rdp-drives",
+            t("Ony.Editor.Rdp.Drives"),
+            "RedirectDiskDrives",
+            "InheritRedirectDiskDrives",
+            vec![option(on, t("Ony.Editor.Db.Yes")), option(off, t("Ony.Editor.Db.No"))],
+            if r.drives { on } else { off }.to_owned(),
+            if r.drives { Vec::new() } else { vec![folder_note.clone()] },
+            &mut rows,
+            cx,
+        );
+        if r.drives {
+            let inheriting = s.inherits.get("InheritRedirectDiskDrivesCustom").is_some_and(|(on, _)| *on);
+            let shown = match (r.folder.is_empty(), shared.is_empty()) {
+                (false, _) => r.folder.clone(),
+                (true, false) => shared.clone(),
+                (true, true) => t("Ony.Editor.Rdp.NoFolderChosen").to_owned(),
+            };
+            let control = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().truncate().text_sm().child(shown))
+                .child(
+                    Button::new("rdp-folder-choose")
+                        .small()
+                        .label(t("Settings.SharedFolderChoose"))
+                        .disabled(inheriting)
+                        .on_click(cx.listener(|e, _, _, cx| e.choose_shared_folder(cx))),
+                )
+                .when(!r.folder.is_empty() && !inheriting, |d| {
+                    d.child(
+                        Button::new("rdp-folder-clear")
+                            .small()
+                            .ghost()
+                            .label(t("Settings.SharedFolderClear"))
+                            .on_click(cx.listener(|e, _, _, cx| e.set_shared_folder(String::new(), cx))),
+                    )
+                })
+                .into_any_element();
+            rows.push(self.row(
+                s,
+                t("Editor.Field.SharedFolder"),
+                Some(("RedirectDiskDrivesCustom", "InheritRedirectDiskDrivesCustom")),
+                control,
+                vec![folder_note],
+                cx,
+            ));
+        }
+        rows
+    }
+
+    /// The folder this connection shares, from the file dialog.
+    fn choose_shared_folder(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(t("Settings.SharedFolderChoose").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |e, cx| e.set_shared_folder(path.display().to_string(), cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// This connection's own folder; empty shares Settings' one. In a 2.8 or later file,
+    /// RedirectDiskDrives says Custom while there is one, as mRemoteNG writes it.
+    pub(crate) fn set_shared_folder(&mut self, folder: String, cx: &mut Context<Self>) {
+        self.change(cx, |cons, n| {
+            let enum_form = !matches!(cons.conf_version.as_str(), "2.6" | "2.7");
+            let drives_on = cons.redirect_disk_drives(n);
+            if let Some(node) = cons.get_mut(n) {
+                if enum_form && drives_on {
+                    node.set_attr("RedirectDiskDrives", if folder.is_empty() { "Local" } else { "Custom" });
+                    node.set_attr("InheritRedirectDiskDrives", "false");
+                }
+                node.set_attr("RedirectDiskDrivesCustom", folder);
+                node.set_attr("InheritRedirectDiskDrivesCustom", "false");
+            }
+        });
+    }
+
     fn vnc_rows(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use ony_core::vnc::{Encoding, Logon, Scaling};
         let v = &s.vnc;
@@ -1284,27 +1602,33 @@ impl Render for Editor {
         let Some(s) = self.with_doc(cx, |d| snap(d, node)).flatten() else {
             return div().p_4().child(t("Placeholder.SelectToEdit")).into_any_element();
         };
+        // A page this node has not (the protocol changed from RDP): Connection instead.
+        if !self.page.applies(&s) {
+            self.page = Page::Connection;
+        }
         let rows = match self.page {
             Page::General => self.general_page(&s, cx),
             Page::Connection => self.connection_page(&s, cx),
             Page::Credentials => self.credentials_page(&s, cx),
             Page::Advanced => self.advanced_page(&s, cx),
+            Page::RdpDisplay => self.rdp_rows(&s, false, cx),
+            Page::RdpResources => self.rdp_rows(&s, true, cx),
         };
         let current = self.page;
-        let pages =
-            div().w(px(160.)).flex_shrink_0().flex().flex_col().gap_1().children(Page::ALL.into_iter().map(|p| {
-                Button::new(SharedString::from(format!("page-{}", p.title())))
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .justify_start()
-                    .selected(p == current)
-                    .label(p.title())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.page = p;
-                        cx.notify();
-                    }))
-            }));
+        let shown: Vec<Page> = Page::SHOWN.into_iter().filter(|p| p.applies(&s)).collect();
+        let pages = div().w(px(160.)).flex_shrink_0().flex().flex_col().gap_1().children(shown.into_iter().map(|p| {
+            Button::new(SharedString::from(format!("page-{}", p.title())))
+                .ghost()
+                .small()
+                .w_full()
+                .justify_start()
+                .selected(p == current)
+                .label(p.title())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.page = p;
+                    cx.notify();
+                }))
+        }));
         let footer = div()
             .flex()
             .items_center()

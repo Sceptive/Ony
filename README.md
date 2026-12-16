@@ -262,10 +262,14 @@ your file.
 ## Remote desktops: RDP and VNC
 
 - **RDP** runs on FreeRDP 3, through the engine mRemoteNXT uses.
-  - **Display.** The desktop follows the window size, or is fixed or scaled, at Retina
-    resolution.
-  - **Redirection.** Sound plays locally, the connection's folder can be shared as a drive, and
-    the clipboard carries text and pictures both ways, except copied passwords.
+  - **Display.** The desktop fits the panel and follows its size, or is fixed or scaled, at
+    Retina resolution. Each connection or folder sets, on its *RDP display* page, mRemoteNG's
+    colour depth and visual switches (cached bitmaps, font smoothing, wallpaper, themes,
+    desktop composition), which trade looks for bandwidth. 15- and 16-bit colour, mRemoteNG's
+    default, connect at 32 bits unless Settings says to use them.
+  - **Redirection.** On the *RDP local resources* page: a folder of this Mac shared as a drive,
+    and the clipboard, which carries text and pictures both ways (except copied passwords) and
+    can be turned off per connection. Sound plays locally.
   - **Network.** RD Gateway, and automatic reconnection.
   - **Certificates.** Ask, strict or accept, with fingerprints remembered.
   - **Keep remote awake.** Stops the session idling out while you are away.
