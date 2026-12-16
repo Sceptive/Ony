@@ -521,14 +521,15 @@ static bool send_input(VNCCore *c) {
     pthread_mutex_unlock(&c->lock);
 
     rfbClient *cl = c->client;
-    bool ok = true;
+    // Ony: the clipboard first. A paste key queued with it (Ctrl+V after the text copied
+    // here) would otherwise reach the server before the text, and paste what it held.
+    bool ok = !clip || send_clipboard(cl, clip);
     for (int i = 0; i < n && ok; i++) {
         if (batch[i].type == EV_POINTER)
             ok = SendPointerEvent(cl, batch[i].a, batch[i].b, batch[i].c);
         else if (batch[i].type == EV_KEY)
             ok = SendKeyEvent(cl, (uint32_t)batch[i].a, batch[i].b ? TRUE : FALSE);
     }
-    if (ok && clip) ok = send_clipboard(cl, clip);
     free(clip);
     return ok;
 }

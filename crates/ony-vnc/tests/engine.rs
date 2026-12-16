@@ -1186,3 +1186,44 @@ fn a_vnc_password_leaves_the_apple_logon_working() {
     t.close_cleanly();
     assert_eq!(found.lock().unwrap().take(), Some(("admin".into(), "s3cret".into())));
 }
+
+/// Text copied here and the paste key right after it: the server has the text before the
+/// key, or the paste gives what the server held. Both are queued before the engine's thread
+/// sends, so they go in one batch, which used to send the keys first.
+#[test]
+fn the_clipboard_goes_before_the_keys_queued_with_it() {
+    let seen = shared::<Vec<String>>();
+    let (collected, wait) = mpsc::channel::<()>();
+    let collected = Mutex::new(collected);
+    let mut t = Test::new();
+    let seen_by_server = seen.clone();
+    t.serve(move |s| {
+        if s.open_session("RFB 003.008\n", 32, 32, "Paste").is_none() {
+            return;
+        }
+        while seen_by_server.lock().unwrap().len() < 3 {
+            let Some(m) = s.next() else { break };
+            let line = match m.kind {
+                FAKEVNC_KEY => format!("key {:x} {}", m.key, if m.down { "down" } else { "up" }),
+                FAKEVNC_CUT_TEXT => {
+                    let text: Vec<u8> = m.text[..m.text_length as usize].iter().map(|c| *c as u8).collect();
+                    format!("clipboard {}", String::from_utf8_lossy(&text))
+                }
+                _ => continue,
+            };
+            seen_by_server.lock().unwrap().push(line);
+        }
+        let _ = collected.lock().unwrap().send(());
+        s.wait_for_close(30.0);
+    });
+    t.connect(|_| {});
+    assert!(t.wait_for_connected());
+    let session = t.session();
+    session.clipboard("copied here");
+    session.key(0x76, true); // v
+    session.key(0x76, false);
+    assert!(wait.recv_timeout(Duration::from_secs(10)).is_ok());
+    t.close_cleanly();
+    assert!(t.server_done(10.0));
+    assert_eq!(*seen.lock().unwrap(), ["clipboard copied here", "key 76 down", "key 76 up"]);
+}
