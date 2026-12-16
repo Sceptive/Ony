@@ -15,7 +15,7 @@ pub const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23
 pub const GENERATED_LENGTH: usize = 24;
 
 /// The least entropy, in bits, a password a person chooses must have, by [`entropy_bits`].
-pub const MIN_ENTROPY_BITS: u32 = 40;
+pub const MIN_ENTROPY_BITS: u32 = 64;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PolicyError {
