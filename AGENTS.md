@@ -8,9 +8,10 @@ Context for AI coding agents working on Ony. The plan is
 - Every source file starts with `// SPDX-License-Identifier: GPL-2.0-or-later`. A file ported
   from mRemoteNXT names the Swift file and keeps its copyright line.
 - Build with `scripts/build.sh`, on the machine the build is for: no containers or VMs.
-  `scripts/build.sh --test` (format check, clippy, tests) passes before a change is proposed.
-  New build
-  steps (the GPUI app, packaging) go into that script, and CI calls it too.
+  `scripts/build.sh --test` (format check, clippy, tests) passes before a change is proposed;
+  `--test-servers` also runs the tests that need a database, SFTP or VNC server, against
+  throwaway Docker containers (the one use of containers). New build steps (the GPUI app,
+  packaging) go into that script, and CI calls it too.
 - Library versions are pinned exactly in the root `Cargo.toml` (`[workspace.dependencies]`) and
   `Cargo.lock`, Rust in `rust-toolchain.toml`, system prerequisites in `build/deps.env`. GPUI is
   before 1.0 and breaks its API between releases: a version change is a `deps/…` pull request.

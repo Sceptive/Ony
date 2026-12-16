@@ -383,6 +383,7 @@ under Git Bash/MSYS2). It builds for the host and puts the binaries and a `BUILD
 ```bash
 scripts/build.sh                 # release build
 scripts/build.sh --test          # plus format check, clippy and all tests
+scripts/build.sh --test-servers  # --test, with database, SFTP and VNC servers in Docker
 scripts/build.sh --debug         # debug build
 scripts/build.sh --package       # plus the packages for this OS, in dist/
 scripts/build.sh --help          # all options

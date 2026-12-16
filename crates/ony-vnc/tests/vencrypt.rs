@@ -5,7 +5,7 @@
 //! starts and points these tests at with `ONY_TEST_VNC_TLSPLAIN` and `ONY_TEST_VNC_X509`
 //! (`user:password@host:port` each) and `ONY_TEST_VNC_CA` (the certificate authority of the
 //! X509 server, whose certificate names `vnc.ony.test`). Without them each test says it was
-//! skipped and passes, as on CI.
+//! skipped and passes.
 
 #![cfg(any(target_os = "macos", target_os = "linux", windows))]
 

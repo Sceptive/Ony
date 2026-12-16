@@ -3,7 +3,7 @@
 
 //! Oracle through the public API, against a real server: the one `ONY_TEST_ORACLE` names as
 //! `user:password@host:port/service`, which scripts/oracle-test-server.sh starts and prints.
-//! Without it each test says it was skipped and passes, as on CI.
+//! Without it each test says it was skipped and passes.
 //!
 //! The server is expected to listen without TLS only (as the test container does), and the
 //! user to be able to create tables in its own schema.

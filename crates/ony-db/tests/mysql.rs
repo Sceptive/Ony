@@ -4,7 +4,7 @@
 //! MySQL and MariaDB through the public API, against real servers: the ones `ONY_TEST_MYSQL`
 //! and `ONY_TEST_MARIADB` name as `user:password@host:port/database`, which
 //! scripts/mysql-test-server.sh starts and prints. Each test runs against every server named;
-//! with none it says it was skipped and passes, as on CI.
+//! with none it says it was skipped and passes.
 //!
 //! The servers are expected to offer TLS with a certificate no one trusts (the images make
 //! their own, self-signed), to accept connections without TLS, and to have a second database
