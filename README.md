@@ -28,8 +28,9 @@ with security as its focus, alongside portability, speed and a low memory footpr
 with the GPU through [GPUI](https://www.gpui.rs) (the framework of the Zed editor), runs its
 terminal on Alacritty's engine, and uses the system's own web view. There is no Electron, and no
 browser is bundled. Beyond what mRemoteNXT does, Ony connects directly to **SQL databases**
-(SQL Server, PostgreSQL, MySQL, MariaDB, Oracle and SQLite) and opens **HTTP and HTTPS
-interfaces** in a tab.
+(SQL Server, PostgreSQL, MySQL, MariaDB, Oracle and SQLite), opens **HTTP and HTTPS
+interfaces** in a tab, and has a **two-pane file manager** in the manner of Norton Commander
+that copies over SFTP in every direction, from one server to another included.
 
 > **Not backwards compatible with mRemoteNXT.** Ony keeps its connections in its own `.ony`
 > format, which mRemoteNG and mRemoteNXT cannot open, and Ony never writes a `confCons.xml`.
@@ -49,11 +50,13 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 
 ## Contents
 
+- [The window](#the-window)
 - [Security](#security)
 - [Tab Tab: the connection switcher](#tab-tab-the-connection-switcher)
 - [SQL databases](#sql-databases)
 - [Network scanning](#network-scanning)
 - [SSH, SFTP and the terminal](#ssh-sftp-and-the-terminal)
+- [File manager: SFTP in two panes](#file-manager-sftp-in-two-panes)
 - [Remote desktops: RDP and VNC](#remote-desktops-rdp-and-vnc)
 - [Web interfaces: HTTP and HTTPS](#web-interfaces-http-and-https)
 - [Quick Connect](#quick-connect)
@@ -65,6 +68,22 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 - [Build and test](#build-and-test)
 - [Licence](#licence)
 - [About Sceptive](#about-sceptive)
+
+## The window
+
+One window per connection file: the connections in a tree on the left, their tabs on the right,
+and one toolbar across the top.
+
+- **New connection**, with the arrow beside it for a folder or a particular protocol.
+- **The tree's buttons:** new folder, save, expand and collapse all, sort, and edit the selected
+  connection.
+- **Quick Connect**, a single field: an address to connect to, or a network to scan. Return asks
+  the rest in a dialog (see [Quick Connect](#quick-connect)); the arrow lists the addresses
+  used before, and pointing at the field sums up what it takes.
+- **On the right:** the file's name and folder, a local shell, Settings and the menu.
+
+The status bar names the active tab's connection, protocol and address, and says when the file
+has unsaved changes or is read-only.
 
 ## Security
 
@@ -213,7 +232,7 @@ A database connection opens as a tab of its own, with no other client to install
 ## Network scanning
 
 <p align="center">
-  <img src="docs/media/scan.gif" alt="Scanning a network from Quick Connect" width="85%">
+  <img src="docs/media/scan.gif" alt="A network typed into Quick Connect, SSH2 chosen in the dialog, five servers found and added to a folder" width="85%">
 </p>
 
 Type a network instead of a host into Quick Connect and press Return. Ony asks which protocol to
@@ -247,10 +266,8 @@ file.
   can be remembered in the system's secret store.
 - **Jump hosts.** Any connection can be chained through others, and RDP, VNC and database
   connections ride the same chain through a tunnel.
-- **SFTP.** A file manager with two panes, each this computer or any SSH connection of the
-  file, so files also go from one server to another, through this computer. It is
-  worked from the keyboard (F5 copies, F6 moves) or by dragging, resumes what was interrupted
-  and asks before replacing anything.
+- **SFTP.** A two-pane file manager, each pane this computer or any SSH connection of the
+  file: see [File manager: SFTP in two panes](#file-manager-sftp-in-two-panes).
 - **The terminal.** Alacritty's engine, with:
   - selection by word and by line, copy on select, bracketed paste, and a right-click menu
     with Copy and Paste;
@@ -261,6 +278,77 @@ file.
   public keys for you.
 - **Importing SSH config.** *File › Import SSH Configuration* turns `~/.ssh/config` (with its
   `Include`s) into connections. Keys come along, and `ProxyJump` becomes a jump-host chain.
+
+## File manager: SFTP in two panes
+
+<p align="center">
+  <img src="docs/media/sftp-copy.gif" alt="Two servers side by side in the file manager; F5 copies a 180 MB backup from web-01 to web-02 through this computer" width="85%">
+</p>
+
+*Transfer files (SFTP)* on an SSH connection opens a file manager in the manner of Norton
+Commander: two panes side by side, worked from the keyboard, with copying from one pane to the
+other. The connection is on the left and this computer on the right, and each pane's header
+changes what it shows.
+
+- **Any place in either pane.** This computer, or any SSH connection of the file, chosen in the
+  pane's header (Alt-F1, Alt-F2). So files go up, down, between two folders of one server,
+  and **from one server to another**.
+- **Server to server, through this computer.** The data is read from one server and written to
+  the other through this computer's memory, never its disk, with only a few megabytes held at a
+  time. The servers need not reach or trust each other, may sit behind different jump hosts,
+  and get no credentials or agent forwarded. The status line says *through this computer*,
+  with the speed, so the time it takes is no surprise. A move within one server is a rename
+  and moves no data.
+- **The same SSH as a terminal.** Ony runs the system's `ssh` with the SFTP subsystem, so keys,
+  the agent, jump hosts, Ony's known hosts, host-key questions and stored passwords all work as
+  they do in an SSH tab. There is no separate SSH library to configure.
+
+<p align="center">
+  <img src="docs/media/sftp-conflict.png" alt="A copy that finds index.html already there asks: Replace, Skip, Keep both or Cancel all, with both sizes and dates" width="85%">
+</p>
+
+**Transfers that do not lose data**
+
+- **Written beside, then renamed.** A file is written as `.<name>.<number>.ony-part` next to
+  its destination and renamed when it is complete, so an interrupted copy never leaves half a
+  file under the real name.
+- **Resumed.** An interrupted copy carries on from its `.ony-part` when the source has not
+  changed, after checking that what is there is really what was written.
+- **Asked, not replaced.** A name that is already there is a question, in a strip under the
+  panes: Replace, Skip, Keep both or Cancel all, with both sizes and dates, and *For all like
+  this*. Browsing goes on meanwhile, and the tab's title says it is waiting.
+- **Moves keep the original** until the copy is complete and its size matches, and one file
+  reached through two connections is recognised before a move could delete it.
+- **Failures are collected.** One file that fails does not stop the rest; they are listed at the
+  end, with Try again. Times and permissions are kept where the destination has them.
+- **Names from a server are not trusted.** A name with `/` or that is `..` is refused, so no
+  server can make a download write outside its folder, and symbolic links are never followed
+  in a recursive copy or delete.
+
+**Keys**
+
+| Key | Does |
+|---|---|
+| Ctrl-Left / Ctrl-Right (Cmd on a Mac) | the left / right pane |
+| Return, Backspace | open a folder, go to its parent |
+| Insert or Space; `+`, `-`, `*` | mark and move down; mark or unmark by pattern, invert |
+| letters | jump to the name that starts with them |
+| F5 / F6 (Cmd-5 / Cmd-6) | copy / move to the other pane; F6 within one folder renames |
+| Shift-F6 | rename |
+| F7 / F8 or Delete | new folder / delete (always asked, with the count) |
+| F9 (Cmd-9) | the menu: sort, hidden files, go to a folder, copy the path, swap the panes |
+| F10 | close the tab |
+| Alt-F1 / Alt-F2 | what the left / right pane shows |
+| Alt-1 … Alt-4, Alt-0 | answer a copy's question / for all like it |
+| Ctrl-R / Ctrl-U (Cmd on a Mac) | read the folder again or reconnect / swap the panes |
+
+Everything is on the mouse too: the bar at the bottom is made of buttons, rows have a menu,
+and column headers sort. **Dragging** copies, between the panes and from Finder into a pane; a
+drop on a folder's row goes into that folder. Tab keeps its meaning: Tab Tab opens the
+[connection switcher](#tab-tab-the-connection-switcher) here as everywhere else.
+
+Not included: viewing or editing files, changing permissions, FTP, SCP, and keeping folders in
+sync.
 
 ## Remote desktops: RDP and VNC
 
@@ -295,8 +383,10 @@ Router pages, dashboards and appliance consoles open in a tab, in the system's o
 
 ## Quick Connect
 
-A new window starts with the keyboard in Quick Connect. Type
-`[protocol://][user@]host[:port]` and press Return.
+A window with no tabs to reopen starts with the keyboard in Quick Connect, also once its
+file's password has been typed. Type `[protocol://][user@]host[:port]` and press Return; a
+network instead scans it (see [Network scanning](#network-scanning)). Pointing at the field
+sums this up, with the number of Tabs that opens the connection switcher.
 
 1. **The protocol.** Ony asks which protocol to use, starting on the one a standard port points
    to (`:5432` is PostgreSQL), the one used for that address before, or the last one. A scheme
