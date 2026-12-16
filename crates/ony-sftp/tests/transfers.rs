@@ -430,8 +430,12 @@ fn a_lost_source_is_told_and_nothing_half_done_has_the_name() {
 
 #[test]
 fn cancelling_ends_a_copy_and_takes_its_piece_away() {
-    let (from, to) = (Side::local("cancel-from"), Side::server("cancel-to"));
-    from.write("big", &noise(100 * MB));
+    // Written to as over a network, so the file is still on its way when the first progress
+    // is told, however fast this machine is (an Apple silicon Mac took 100 MB through the
+    // pipe before the first report, and there was nothing left to cancel).
+    let slow = Faults { write_delay: Some(Duration::from_millis(1)), ..Faults::default() };
+    let (from, to) = (Side::local("cancel-from"), Side::faulty("cancel-to", slow));
+    from.write("big", &noise(20 * MB));
     from.write("later", b"later");
     let (transfers, id, events) = start(job(Work::Move, &from, &["big", "later"], &to, ""));
     let waiting = transfers.add(job(Work::Copy, &from, &["later"], &to, ""));

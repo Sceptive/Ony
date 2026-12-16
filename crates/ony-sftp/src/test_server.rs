@@ -34,6 +34,9 @@ pub struct Faults {
     pub unreadable: Option<Vec<u8>>,
     /// Changes to files and folders are refused.
     pub read_only: bool,
+    /// Each WRITE is answered this much later, as over a network: on a fast machine a
+    /// pipe to this server takes a large file in less time than a progress report.
+    pub write_delay: Option<Duration>,
 }
 
 /// A session with a server of its own over `root`, which it shows as `/`.
@@ -193,6 +196,9 @@ impl Server {
                 return Ok(Body::new(p::DATA, id).string(&data));
             }
             p::WRITE => {
+                if let Some(delay) = self.faults.write_delay {
+                    std::thread::sleep(delay);
+                }
                 let (at, data) = (f.u64().map_err(bad)?, f.string().map_err(bad)?);
                 if self.faults.full_after.is_some_and(|most| at + data.len() as u64 > most) {
                     return fail(io::ErrorKind::StorageFull);
