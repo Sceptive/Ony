@@ -15,6 +15,7 @@ mod lock;
 mod look;
 mod master;
 mod prefs;
+mod quick_dialog;
 mod rdp_view;
 mod save;
 #[cfg(feature = "screenshot")]

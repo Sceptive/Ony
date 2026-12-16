@@ -146,14 +146,37 @@
 "Ony.Settings.CloseTabOnDisconnect" = "Close the tab when the connection ends";
 "Ony.Settings.CtrlShiftWClosesTab" = "Ctrl+Shift+W closes the tab";
 /* Quick Connect: a network typed in instead of a host is scanned for the protocol's port */
-"Ony.Scan.Running" = "Scanning %@ for %@ on port %@: %@ of %@, %@ found";
+"Ony.QuickConnect.Tip.Title" = "Quick Connect";
+"Ony.QuickConnect.Tip.Address" = "An address, such as 10.0.0.5, admin@server:2222 or ssh://server, then Return: Ony asks for the protocol (unless the address names one) and how to sign in, then connects, with or without saving it in the file.";
+"Ony.QuickConnect.Tip.Network" = "A network, such as 10.0.0.0/24 or 10.0.0.5-20, optionally with :port, then Return: Ony asks for the protocol and scans it, and what answers is added to a folder of the file.";
+"Ony.QuickConnect.Tip.History" = "The arrow lists the addresses used before.";
+"Ony.QuickConnect.Tip.Switcher2" = "Tab twice quickly, anywhere in the window, opens the connection switcher (Settings can make it three times).";
+"Ony.QuickConnect.Tip.Switcher3" = "Tab three times quickly, anywhere in the window, opens the connection switcher (Settings can make it twice).";
+"Ony.QuickConnect.Tip.SwitcherOff" = "The connection switcher, opened by pressing Tab quickly two or three times, is off; Settings can turn it on.";
+"Ony.QuickConnect.HistoryHelp" = "Addresses used before";
+"Ony.QuickAsk.ProtocolTitle" = "Connect to %@ with";
+"Ony.QuickAsk.ScanTitle" = "Scan %@ for";
+"Ony.QuickAsk.SignInTitle" = "Sign in to %@ (%@)";
+"Ony.QuickAsk.ScanningTitle" = "Scanning %@";
+"Ony.QuickAsk.ScanNeedsFile" = "What a scan finds goes into the open file, and this one cannot be changed. Open a file you can change, or protect this one, then scan.";
+"Ony.QuickAsk.NoPort" = "This protocol has no port to try. Type one after the range, as in 10.0.0.0/24:8080.";
+"Ony.QuickAsk.CannotSave" = "Save and Connect needs a file that can be changed, and this one cannot be. Connect still works.";
+"Ony.QuickAsk.Choose" = "Choose…";
+"Ony.QuickAsk.VncUser" = "A Mac asks for an account name as well; other VNC servers ask only for the password.";
+"Ony.QuickAsk.Advanced" = "Advanced";
+"Ony.QuickAsk.ScanPort" = "%@ on port %@";
+"Ony.QuickAsk.ScanCount" = "%@ of %@ addresses checked, %@ found";
+"Ony.QuickAsk.ScanNone" = "Nothing answered on port %@. Nothing was added.";
+"Ony.QuickAsk.ScanStoppedNone" = "Stopped. Nothing had answered by then.";
+"Ony.QuickAsk.ScanFound" = "%@ found, added to the folder “%@”.";
+"Ony.QuickAsk.ScanStopped" = "Stopped. %@ found by then, in the folder “%@”.";
+"Ony.QuickAsk.Next" = "Next";
+"Ony.QuickAsk.Scan" = "Scan";
+"Ony.QuickAsk.Connect" = "Connect";
+"Ony.QuickAsk.SaveAndConnect" = "Save and Connect";
+"Ony.QuickAsk.Close" = "Close";
 "Ony.Scan.Stop" = "Stop";
-"Ony.Scan.TooWide.Title" = "That is a lot of addresses";
 "Ony.Scan.TooWide.Body" = "%@ addresses is more than Ony scans at once (%@). Type a smaller network, such as a /24, or a range of addresses like 10.0.0.5-40.";
-"Ony.Scan.NoFile.Title" = "No file is open";
-"Ony.Scan.NoFile.Body" = "The connections a scan finds go into the open connection file, and there is none open. Open or create one, then scan.";
-"Ony.Scan.NoneFound.Title" = "Nothing answered";
-"Ony.Scan.NoneFound.Body" = "No address in %@ answered on port %@. Nothing was added.";
 "Ony.Settings.KeepRemoteAwake" = "Keep remote desktops awake";
 "Ony.Settings.RdpUseConnectionColorDepth" = "Use RDP connections' 15- and 16-bit colour";
 "Ony.Settings.RdpUseConnectionColorDepthNote" = "Off: every RDP session has 32-bit colour, with the graphics pipeline that modern Windows draws fastest with. mRemoteNG's default is 16 bits, and most connections carry it without anyone having chosen it. On: a connection set to 15 or 16 bits gets that, which needs less bandwidth but looks coarser and draws the older way. 256 colours are always used as chosen.";
@@ -226,9 +249,7 @@
 "Ony.Settings.QuitAfterLastWindowNote" = "Off, Ony stays running with no window open; click its Dock icon for a window.";
 
 /* Quick Connect: how an SSH connection signs in */
-"Ony.QuickConnect.SSHAuth" = "SSH sign-in: %@";
 "Ony.QuickConnect.ChooseKey" = "Choose key file…";
-"Ony.QuickConnect.Key" = "Key: %@";
 
 /* Keeping passwords in the Keychain (Settings ▸ Saving): off by default on macOS. */
 "Ony.Settings.UseKeychain" = "Keep master passwords and key passphrases in the Keychain";
