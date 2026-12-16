@@ -523,6 +523,28 @@ impl ConfCons {
         self.resolved(n, "AutomaticResize", "InheritAutomaticResize").unwrap_or("true") != "false"
     }
 
+    /// mRemoteNG's `Colors` (Colors256, Colors15Bit, Colors16Bit, Colors24Bit, Colors32Bit);
+    /// its default is Colors16Bit.
+    pub fn rdp_colors(&self, n: NodeId) -> &str {
+        self.resolved(n, "Colors", "InheritColors").unwrap_or("Colors16Bit")
+    }
+
+    /// One of mRemoteNG's visual switches (`CacheBitmaps`, `DisplayWallpaper`,
+    /// `DisplayThemes`, `EnableFontSmoothing`, `EnableDesktopComposition`), through the folders
+    /// while it inherits it. Off unless it says "true", as mRemoteNG's defaults are.
+    pub fn rdp_switch(&self, n: NodeId, key: &str) -> bool {
+        let flag = format!("Inherit{key}");
+        self.resolved(n, key, &flag).is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+    }
+
+    /// `RedirectClipboard`: shared unless it says "false". Files from before the attribute
+    /// have none, and their sessions always shared the clipboard.
+    pub fn redirect_clipboard(&self, n: NodeId) -> bool {
+        !self
+            .resolved(n, "RedirectClipboard", "InheritRedirectClipboard")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
+    }
+
     pub fn gateway_usage_method(&self, n: NodeId) -> &str {
         self.resolved(n, "RDGatewayUsageMethod", "InheritRDGatewayUsageMethod").unwrap_or("Never")
     }

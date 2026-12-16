@@ -165,6 +165,41 @@ fn off_flags_are_dropped_from_27_on_and_kept_in_26() {
 
 /// Ony's icon colour: inherited like mRemoteNG's own attributes, read only when it is a
 /// colour, and saved and read back as it was.
+/// mRemoteNG's RDP display switches and RedirectClipboard: its defaults when a connection
+/// says nothing (16 bits, every extra off, the clipboard shared, as sessions always had it),
+/// and the folder's values while a connection inherits them.
+#[test]
+fn rdp_display_settings_default_as_mremoteng_and_inherit() {
+    let mut d = doc();
+    let mut f = make_container("Folder");
+    for (k, v) in [("Colors", "Colors32Bit"), ("DisplayWallpaper", "true"), ("RedirectClipboard", "false")] {
+        f.set_attr(k, v);
+    }
+    let folder = add(&mut d, f, None);
+    let bare = add(&mut d, ony_core::Node::new("b", "bare", false, Default::default()), Some(folder));
+    assert_eq!(d.rdp_colors(bare), "Colors16Bit");
+    for key in ["CacheBitmaps", "DisplayWallpaper", "DisplayThemes", "EnableFontSmoothing", "EnableDesktopComposition"]
+    {
+        assert!(!d.rdp_switch(bare, key), "{key}");
+    }
+    assert!(d.redirect_clipboard(bare), "no RedirectClipboard: shared");
+
+    let mut n = ony_core::Node::new("i", "inheriting", false, Default::default());
+    for (k, v) in [
+        ("InheritColors", "true"),
+        ("InheritDisplayWallpaper", "true"),
+        ("InheritRedirectClipboard", "true"),
+        ("EnableFontSmoothing", "True"),
+    ] {
+        n.set_attr(k, v);
+    }
+    let child = add(&mut d, n, Some(folder));
+    assert_eq!(d.rdp_colors(child), "Colors32Bit");
+    assert!(d.rdp_switch(child, "DisplayWallpaper"));
+    assert!(d.rdp_switch(child, "EnableFontSmoothing"), "True reads as true, as .NET writes it");
+    assert!(!d.redirect_clipboard(child));
+}
+
 #[test]
 fn the_icon_colour_inherits_and_survives_a_save() {
     assert_eq!(normalize_color("#1a2B3c").as_deref(), Some("#1A2B3C"));
