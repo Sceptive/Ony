@@ -3111,3 +3111,51 @@ async fn return_in_a_question_gives_the_answer_with_the_keyboard(cx: &mut TestAp
         assert_eq!(ran.get(), expected, "{keys:?} with {} answers", styles.len());
     }
 }
+
+/// Unlocking reads the file again, which numbers its nodes afresh. The rows selected together
+/// follow their connections: they kept their old numbers, which in the file read again were
+/// other connections, so that Move, Copy or Delete of the selection acted on those.
+#[gpui_kit::test]
+async fn the_selected_rows_follow_their_connections_through_a_lock(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _) = file_with_connection("selection-lock.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    // New connections placed before the first: their numbers come after it in memory, and
+    // before it in the file as read again.
+    let marked = ws.update(cx, |w, cx| {
+        let mut made = Vec::new();
+        w.change(
+            |c| {
+                for name in ["A", "B", "C"] {
+                    let n = c.insert(ony_core::model::make_connection(name, "SSH2", "example.test"));
+                    assert!(c.place(n, None, Some(0)));
+                    made.push(n);
+                }
+            },
+            cx,
+        );
+        w.marked = vec![made[0], made[2]];
+        w.anchor = Some(made[2]);
+        made
+    });
+    let names = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            let c = w.doc.as_ref().unwrap().cons();
+            let name = |n: ony_core::NodeId| c.get(n).map(|x| x.name().to_owned()).unwrap_or_default();
+            (w.marked.iter().map(|n| name(*n)).collect::<Vec<_>>(), w.anchor.map(name))
+        })
+    };
+    assert_eq!(names(cx), (vec!["A".to_owned(), "C".to_owned()], Some("C".to_owned())));
+    assert!(cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.lock_now(window, cx))).unwrap());
+    cx.run_until_parked();
+    assert!(cx
+        .update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.try_unlock(PASSWORD, false, window, cx)))
+        .unwrap());
+    cx.run_until_parked();
+    assert_ne!(cx.update(|cx| ws.read(cx).marked.clone()), [marked[0], marked[2]], "numbered afresh");
+    assert_eq!(names(cx), (vec!["A".to_owned(), "C".to_owned()], Some("C".to_owned())));
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}

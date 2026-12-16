@@ -1460,6 +1460,12 @@ impl Workspace {
                 view.update(cx, |v, _| v.follow(follow));
             }
         }
+        // The rows selected together, too: the file read again numbers its nodes afresh, so
+        // an old number is another connection now, and Move, Copy or Delete of the selection
+        // would have acted on it.
+        self.marked = self.marked.iter().filter_map(|n| now.get(n).copied()).collect();
+        self.anchor = self.anchor.and_then(|n| now.get(&n).copied());
+        self.saving_quick = self.saving_quick.and_then(|(tab, quick, n)| Some((tab, quick, *now.get(&n)?)));
     }
 
     /// Remembers the folders a file manager showed, in the preferences: the connection file is
