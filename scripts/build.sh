@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Builds Ony on this machine, for this machine: macOS, Linux, or Windows under Git Bash/MSYS2.
-# No containers or VMs; the target is the host Rust reports (`rustc -vV`).
+# Nothing is built in a container or VM; the target is the host Rust reports (`rustc -vV`).
 #
 #   scripts/build.sh [options]
 #
@@ -12,6 +12,9 @@
 #                        unless ONY_SKIP_DEPS_CHECK=1.
 #   --debug              debug build (default: release)
 #   --test               also run fmt check, clippy and the test suites
+#   --test-servers       --test, with the tests that need a server (databases, SFTP, VNC's TLS)
+#                        run against throwaway ones in Docker (scripts/test-servers.sh);
+#                        without it those tests skip themselves
 #   --clean              remove target/ and dist/ first
 #   --package            then package for this OS (scripts/package-<os>.sh; release only)
 #   -h, --help           this text
@@ -33,17 +36,19 @@ cd "$root"
 
 profile=release
 run_tests=0
+test_servers=0
 clean=0
 install_deps=0
 package=0
 
-usage() { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --install-deps) install_deps=1 ;;
         --debug) profile=debug ;;
         --test) run_tests=1 ;;
+        --test-servers) run_tests=1; test_servers=1 ;;
         --clean) clean=1 ;;
         --package) package=1 ;;
         -h|--help) usage; exit 0 ;;
@@ -95,6 +100,9 @@ else
     scripts/install-deps.sh --check \
         || die "missing prerequisites (above); run scripts/build.sh --install-deps, or set ONY_SKIP_DEPS_CHECK=1 to build anyway"
 fi
+
+# Asked now, rather than after the whole build.
+[ "$test_servers" = 0 ] || scripts/test-servers.sh check
 
 # --- Windows: the RDP engine's C libraries (vcpkg.json) --------------------------------------
 
@@ -164,8 +172,21 @@ if [ "$run_tests" = 1 ]; then
     cargo fmt --all --check
     step "Clippy"
     cargo clippy --locked --workspace --all-targets ${cargo_flags[@]+"${cargo_flags[@]}"} -- -D warnings
+    if [ "$test_servers" = 1 ]; then
+        step "Test servers"
+        # Whatever happens next, the servers started here go; ones already running stay.
+        trap 'scripts/test-servers.sh stop --started' EXIT
+        scripts/test-servers.sh start
+        # shellcheck source=/dev/null
+        . target/test-servers/env
+    fi
     step "Tests"
     cargo test --locked --workspace ${cargo_flags[@]+"${cargo_flags[@]}"}
+    if [ "$test_servers" = 1 ]; then
+        step "Removing the test servers"
+        trap - EXIT
+        scripts/test-servers.sh stop --started
+    fi
 fi
 
 # --- Output ----------------------------------------------------------------------------------

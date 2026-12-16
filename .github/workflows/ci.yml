@@ -29,5 +29,6 @@ jobs:
       - if: runner.os != 'Windows'
         run: scripts/install-deps.sh
         shell: bash
-      - run: scripts/build.sh --test
+      # Only the Linux runners have Docker, for the databases and the other test servers.
+      - run: scripts/build.sh ${{ runner.os == 'Linux' && '--test-servers' || '--test' }}
         shell: bash

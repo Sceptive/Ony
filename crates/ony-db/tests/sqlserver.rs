@@ -3,7 +3,7 @@
 
 //! SQL Server through the public API, against a real server: the one `ONY_TEST_SQLSERVER`
 //! names as `user:password@host:port/database`, which scripts/mssql-test-server.sh starts and
-//! prints. Without it each test says it was skipped and passes, as on CI. The user needs to be
+//! prints. Without it each test says it was skipped and passes. The user needs to be
 //! able to create a database (the tests make `ony_fixture` and a second, `ony_fixture2`), and
 //! the server's certificate is expected to be one no one trusts, as a fresh SQL Server's
 //! self-signed one is.

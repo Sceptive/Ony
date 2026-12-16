@@ -3,7 +3,7 @@
 
 //! PostgreSQL through the public API, against a real server: the one `ONY_TEST_POSTGRES`
 //! names as `user:password@host:port/database`, which scripts/pg-test-server.sh starts and
-//! prints. Without it each test says it was skipped and passes, as on CI.
+//! prints. Without it each test says it was skipped and passes.
 //!
 //! The server is expected to offer TLS with a certificate no one trusts (the script's is
 //! self-signed), to accept connections without TLS, and to have a second database named

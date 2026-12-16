@@ -2,8 +2,9 @@
 // Ony: OpenSSH's own SFTP server, as a program of this computer (Git for Windows has one too)
 // and behind a real sshd. Each is skipped, with a note, where there is none.
 //
-// The sshd test uses the machine in ONY_TEST_SFTP (`user@host:port`), which must accept the
-// key file in ONY_TEST_SFTP_KEY; it works in a new folder under that user's home, and needs
+// The sshd tests use the machine in ONY_TEST_SFTP (`user@host:port`), which
+// scripts/ssh-test-server.sh starts and prints, with the key file it accepts in
+// ONY_TEST_SFTP_KEY. They work in new folders under that user's home, and need
 // `cargo build -p ony-ssh` first, for the askpass program.
 
 mod common;
@@ -55,7 +56,7 @@ struct Login {
 
 fn login(name: &str) -> Option<Login> {
     let (Ok(machine), Ok(key)) = (std::env::var("ONY_TEST_SFTP"), std::env::var("ONY_TEST_SFTP_KEY")) else {
-        eprintln!("skipped: ONY_TEST_SFTP and ONY_TEST_SFTP_KEY are not set");
+        eprintln!("skipped: ONY_TEST_SFTP and ONY_TEST_SFTP_KEY are not set (see scripts/ssh-test-server.sh)");
         return None;
     };
     let (user, rest) = machine.split_once('@').unwrap();
