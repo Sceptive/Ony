@@ -3,9 +3,10 @@
 
 //! Update checks. On macOS, Sparkle 2 (`Contents/Frameworks/Sparkle.framework`), reading
 //! `SUFeedURL` and `SUPublicEDKey` from the app's Info.plist. On Windows, WinSparkle
-//! (`WinSparkle.dll` beside `ony.exe`), with the feed URL and the EdDSA public key that
-//! scripts/package-windows.ps1 writes into `update.ini` beside it. Linux packages are updated
-//! by Flatpak, the package manager or AppImageUpdate, so there is nothing to do there.
+//! (`WinSparkle.dll` beside `ony.exe`), with the feed URL, the EdDSA public key, the version and
+//! the build number that scripts/package-windows.ps1 writes into `update.ini` beside it. Linux
+//! packages are updated by Flatpak, the package manager or AppImageUpdate, so there is nothing
+//! to do there.
 //!
 //! Both libraries are loaded at runtime, so a build without them, such as a development
 //! build, has no update check and nothing fails: [`start`] returns false and
@@ -122,19 +123,36 @@ mod platform {
 
     static LOADED: OnceLock<WinSparkle> = OnceLock::new();
 
-    /// `update.ini` beside the executable: `feed=<appcast URL>` and `key=<EdDSA public key>`.
-    fn settings() -> Option<(String, String)> {
+    #[derive(Debug, PartialEq)]
+    pub(super) struct Settings {
+        feed: String,
+        key: String,
+        version: String,
+        build: String,
+    }
+
+    /// `update.ini` beside the executable.
+    fn settings() -> Option<Settings> {
         let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-        let text = std::fs::read_to_string(dir.join("update.ini")).ok()?;
+        parse(&std::fs::read_to_string(dir.join("update.ini")).ok()?)
+    }
+
+    /// `feed=<appcast URL>`, `key=<EdDSA public key>`, `version=<shown>` and `build=<number>`.
+    pub(super) fn parse(text: &str) -> Option<Settings> {
         let value = |name: &str| {
             text.lines()
                 .find_map(|l| l.trim().strip_prefix(name)?.trim_start().strip_prefix('=').map(|v| v.trim().to_owned()))
         };
-        Some((value("feed")?, value("key")?))
+        Some(Settings { feed: value("feed")?, key: value("key")?, version: value("version")?, build: value("build")? })
+    }
+
+    /// UTF-16 with the zero at the end, as WinSparkle takes a `wchar_t` string.
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
     }
 
     pub fn start() -> bool {
-        let Some((feed, key)) = settings() else { return false };
+        let Some(Settings { feed, key, version, build }) = settings() else { return false };
         let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else {
             return false;
         };
@@ -142,6 +160,14 @@ mod platform {
             let Ok(library) = libloading::Library::new(dir.join("WinSparkle.dll")) else { return false };
             type SetStr = unsafe extern "C" fn(*const c_char);
             type SetKey = unsafe extern "C" fn(*const c_char) -> c_int;
+            type SetDetails = unsafe extern "C" fn(*const u16, *const u16, *const u16);
+            type SetBuild = unsafe extern "C" fn(*const u16);
+            let (Ok(set_details), Ok(set_build)) = (
+                library.get::<SetDetails>(b"win_sparkle_set_app_details\0"),
+                library.get::<SetBuild>(b"win_sparkle_set_app_build_version\0"),
+            ) else {
+                return false;
+            };
             let (Ok(set_url), Ok(set_key), Ok(init), Ok(check), Ok(cleanup)) = (
                 library.get::<SetStr>(b"win_sparkle_set_appcast_url\0"),
                 library.get::<SetKey>(b"win_sparkle_set_eddsa_public_key\0"),
@@ -153,6 +179,10 @@ mod platform {
             };
             let (Ok(feed), Ok(key)) = (CString::new(feed), CString::new(key)) else { return false };
             set_url(feed.as_ptr());
+            // ony.exe has no version resource, which WinSparkle reads otherwise and fails without.
+            // The build number is what it compares with the feed's `sparkle:version`.
+            set_details(wide("Sceptive").as_ptr(), wide("Ony").as_ptr(), wide(&version).as_ptr());
+            set_build(wide(&build).as_ptr());
             // A key WinSparkle does not accept means no update would ever verify: no updater.
             if set_key(key.as_ptr()) == 0 {
                 return false;
@@ -194,5 +224,18 @@ mod tests {
         assert!(!super::available());
         super::check_now();
         super::stop();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn update_ini_needs_every_setting() {
+        // As scripts/package-windows.ps1 writes it; a base64 key ends in an equals sign.
+        let whole = "feed=https://example.com/a.xml\r\nkey=abc+/=\r\nversion=0.2.0-dev\r\nbuild=181\r\n";
+        let settings = format!("{:?}", super::platform::parse(whole).unwrap());
+        for value in ["\"https://example.com/a.xml\"", "\"abc+/=\"", "\"0.2.0-dev\"", "\"181\""] {
+            assert!(settings.contains(value), "{value} in {settings}");
+        }
+        // Without the build number every version in the feed would look like an update.
+        assert_eq!(super::platform::parse("feed=f\nkey=k\nversion=1\n"), None);
     }
 }

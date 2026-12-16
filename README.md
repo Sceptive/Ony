@@ -509,8 +509,10 @@ Packaging:
 
 They read their signing and update settings from the environment; the settings are listed at
 the top of each script. A macOS release is made with `scripts/release-macos.sh`, as described in
-[docs/MACOS_RELEASE.md](docs/MACOS_RELEASE.md), and a Linux one, unsigned, with
-`scripts/release-linux.sh`, as described in [docs/LINUX_RELEASE.md](docs/LINUX_RELEASE.md).
+[docs/MACOS_RELEASE.md](docs/MACOS_RELEASE.md), a Windows one with
+`scripts/release_windows.ps1`, as described in [docs/WINDOWS_RELEASE.md](docs/WINDOWS_RELEASE.md),
+and a Linux one, unsigned, with `scripts/release-linux.sh`, as described in
+[docs/LINUX_RELEASE.md](docs/LINUX_RELEASE.md).
 
 Each package script first checks that `dist/` holds a release build of the code as it is now,
 and builds one when it does not (`scripts/ensure-build.sh`). The app icons are made from
