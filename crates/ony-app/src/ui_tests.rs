@@ -2911,6 +2911,51 @@ mod vnc {
         assert!(heard.contains(&"clipboard copied here".to_owned()), "heard {heard:?}");
     }
 
+    /// Tab and Shift+Tab are the remote desktop's: gpui-base's Root steps through the window's
+    /// controls with them, and the toolbar's buttons took the keyboard, and with it every key
+    /// and the clipboard, which goes only to the tab with the keyboard.
+    #[gpui_kit::test]
+    async fn tab_stays_with_the_vnc_desktop(cx: &mut TestAppContext) {
+        setup(cx);
+        let server = Server::start();
+        // A button beside the desktop, as the toolbar is: somewhere for Tab to go.
+        use gpui_kit::{div, Context, IntoElement, ParentElement, Render, Styled, Window};
+        struct WithButton(Entity<VncView>);
+        impl Render for WithButton {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(gpui_kit::component::button::Button::new("beside").label("Beside"))
+                    .child(div().flex_1().child(self.0.clone()))
+            }
+        }
+        let mut view = None;
+        let target = target(server.port(), ony_core::vnc::Scaling::Aspect);
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let v = cx.new(|cx| VncView::new(target, window, cx));
+                view = Some(v.clone());
+                let outer = cx.new(|_| WithButton(v));
+                Root::new(outer, window, cx)
+            })
+            .into();
+        let view = view.unwrap();
+        assert!(wait_real(cx, window, 20, |cx| view.read(cx).shown().0), "no picture");
+        cx.update_window(window, |_, w, cx| {
+            let focus = view.read(cx).focus_handle().clone();
+            w.focus(&focus, cx);
+        })
+        .unwrap();
+        for keys in ["tab", "shift-tab", "tab tab"] {
+            cx.simulate_keystrokes(window, keys);
+            cx.run_until_parked();
+            let kept = cx.update_window(window, |_, w, cx| view.read(cx).focus_handle().is_focused(w)).unwrap();
+            assert!(kept, "{keys} took the keyboard from the desktop");
+        }
+    }
+
     /// Keys as GPUI names them (Windows, Linux): typing goes as the character typed, a
     /// shortcut as the key's own character, and the keys that type nothing by name. (On a
     /// Mac the keys come from the system's key monitor, which the tests do not have.)

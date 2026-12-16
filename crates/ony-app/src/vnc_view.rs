@@ -806,7 +806,12 @@ impl VncView {
         true
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A paste: what was copied here goes now, before the key, rather than at the next
+        // look at the clipboard, which could come after the server has pasted what it had.
+        if is_paste(&event.keystroke) {
+            self.send_clipboard(window, cx);
+        }
         if self.send_key(&event.keystroke, true, cx) {
             cx.stop_propagation();
         }
@@ -848,6 +853,16 @@ impl VncView {
                 s.pointer(self.last_point.0, self.last_point.1, 0);
             }
         }
+    }
+}
+
+/// Ctrl+V or Shift+Insert, or Command+V on a Mac, where Command stands in for Ctrl.
+fn is_paste(k: &Keystroke) -> bool {
+    let m = &k.modifiers;
+    match k.key.as_str() {
+        "v" => (m.control || m.platform) && !m.alt,
+        "insert" => m.shift && !m.control && !m.alt && !m.platform,
+        _ => false,
     }
 }
 
@@ -1023,6 +1038,18 @@ impl Render for VncView {
 
 #[cfg(test)]
 mod tests {
+
+    #[::core::prelude::v1::test]
+    fn the_paste_keys_are_known() {
+        let k = |s: &'static str| gpui_kit::Keystroke::parse(s).unwrap();
+        for paste in ["ctrl-v", "cmd-v", "shift-ctrl-v", "shift-insert"] {
+            assert!(super::is_paste(&k(paste)), "{paste}");
+        }
+        for other in ["v", "alt-v", "ctrl-alt-v", "insert", "ctrl-insert", "ctrl-c"] {
+            assert!(!super::is_paste(&k(other)), "{other}");
+        }
+    }
+
     use super::*;
 
     #[::core::prelude::v1::test]

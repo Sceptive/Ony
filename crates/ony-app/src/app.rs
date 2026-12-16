@@ -121,6 +121,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-c", NoAction, Some("Terminal")),
         KeyBinding::new("tab", NoAction, Some("Rdp")),
         KeyBinding::new("shift-tab", NoAction, Some("Rdp")),
+        KeyBinding::new("tab", NoAction, Some("Vnc")),
+        KeyBinding::new("shift-tab", NoAction, Some("Vnc")),
         KeyBinding::new("enter", EditSelected, Some("Sidebar")),
         KeyBinding::new("backspace", DeleteSelected, Some("Sidebar")),
         KeyBinding::new("delete", DeleteSelected, Some("Sidebar")),
