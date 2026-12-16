@@ -1,6 +1,7 @@
 # SFTP file manager: the plan
 
-Written and approved on 2026-12-15, with the changes under [Decided](#decided).
+Written and approved on 2026-12-15, with the changes under [Decided](#decided). All six steps are
+written. Still to do: the checks on Linux and macOS, and a run of the OculiX suite.
 
 ## What it is
 

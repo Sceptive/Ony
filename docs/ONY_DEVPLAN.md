@@ -43,7 +43,8 @@ Done in Phase 1, with tests:
 
 - **`ony-core`:** both file formats, the encryption, the tree and inheritance, and the master-password rules.
 - **`onyprobe`.**
-- **`ony-ssh`:** the ssh and sftp commands, key and agent login, jump hosts, and the askpass broker on Unix. Telnet was dropped on 2026-12-10: the protocol is cleartext, every OS has stopped shipping a client, and a connection that has it keeps its attribute and opens as `Unsupported`.
+- **`ony-sftp` and the file manager** (2026-12-15, [ONY_NFM_FEATURE_PLAN.md](ONY_NFM_FEATURE_PLAN.md)): "Transfer files (SFTP)" opens two panes, each this computer or any SSH connection of the file, in place of the `sftp` command line. Copying, moving and deleting, also from server to server through this computer, with resume and questions about what is in the way. Tested on Windows; Linux and macOS still to be built and tested. Its OculiX suite is written, not yet run.
+- **`ony-ssh`:** the ssh command, key and agent login, jump hosts, and the askpass broker on Unix. Telnet was dropped on 2026-12-10: the protocol is cleartext, every OS has stopped shipping a client, and a connection that has it keeps its attribute and opens as `Unsupported`.
 - **`ony-term`:** alacritty_terminal in a pseudo-terminal, xterm key encoding, bracketed paste and screen snapshots, with tests that run real programs.
 - **`ony-app`**, the window and its interface:
   - one window per file, with New, Open and Close, the window title, and a question before closing or quitting with unsaved changes;
@@ -322,7 +323,7 @@ Nothing compares Ony with mRemoteNXT any more: the script, the CI job and `--dum
   - `agent` adds `-o IdentityAgent=…`: `$SSH_AUTH_SOCK`, or a given socket or the Windows OpenSSH agent pipe.
   - Paths in option values are quoted, so paths with spaces work.
   - Every chain of jump hosts gets a generated `-F` configuration, because ssh passes only `-F`, not `-o`, to the jump hosts. It has a `Host` block per hop with its own login, then the app's known_hosts and `accept-new` for every machine, then includes the user's configuration.
-  - `ssh` and `sftp` are found in the system's usual places, then on PATH. On Windows that is `%SystemRoot%\System32\OpenSSH`.
+  - `ssh` is found in the system's usual places, then on PATH. On Windows that is `%SystemRoot%\System32\OpenSSH`.
 - **Prompts go through askpass.** ssh is started with `SSH_ASKPASS=<ony binary> SSH_ASKPASS_REQUIRE=force`. The binary then runs in askpass mode and asks the app over a per-session channel, with a token in the environment:
   - macOS and Linux: a Unix socket (0600) in a 0700 folder. **Done.**
   - Windows: a named pipe with an ACL, using the `interprocess` crate. Still to do.
@@ -348,7 +349,8 @@ ony/
   crates/ony-core           confCons model/parser/serializer, crypto, random master password   [done]
                             later: .rdp/rdp://, Royal TS, QuickConnect
   crates/onyprobe           reads a file and reports what Ony makes of it (ONY_PASSWORD env)    [done]
-  crates/ony-ssh            ssh/sftp commands, key/agent login, jump config, askpass            [done, Windows pipe to do]
+  crates/ony-sftp           the SFTP protocol over `ssh -s`, places, the transfer queue. No GPUI              [done, tested]
+  crates/ony-ssh            ssh command, key/agent login, jump config, askpass            [done, Windows pipe to do]
   crates/ony-platform       paths (Application Support / XDG / %APPDATA%), keyring, prefs JSON, test mode (ONY_TEST_PROFILE)
   crates/ony-scan           the address ranges Quick Connect takes, and the TCP connects that find what answers. std only   [done, tested]
   crates/ony-i18n           loads resources/<lang>.lproj/Localizable.strings; %@ %d %1$d formatter; t()

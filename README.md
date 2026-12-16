@@ -20,7 +20,9 @@ Phase 1 (foundation and SSH) has started. Done so far:
   ChaCha20-Poly1305 as an alternative for a `.ony`, Argon2id keys and a tamper signature for a
   `.ony`, and Ony's master-password rules.
 - **`onyprobe`**: reads a file in either format and says what Ony makes of it.
-- **`ony-ssh`**: the ssh and sftp commands for a connection, through its jump hosts;
+- **`ony-sftp`**: the SFTP protocol over the system's `ssh`, and copying, moving and deleting
+  between this computer and servers, also from one server to another.
+- **`ony-ssh`**: the ssh command for a connection, through its jump hosts;
   SSH key and agent login (`OnySSHAuth`, `OnySSHIdentityFile`, inheritable); and the askpass
   broker, which answers ssh's password and passphrase prompts from the app instead of reading
   the terminal (macOS and Linux; Windows still to come). Its tests run real `sshd` servers.
@@ -30,6 +32,7 @@ Phase 1 (foundation and SSH) has started. Done so far:
   - filled, one-colour icons for devices, protocols and folders (Material Design Icons) in the theme's text colour, or a colour of each connection's own (`OnyIconColor`, `#RRGGBB`, inheritable), picked from palettes, typed as hex or set with sliders;
   - the terminal runs on Alacritty's engine, with selection, mouse reporting, themes and IME;
   - the interface is in mRemoteNXT's seven languages.
+  - SFTP tabs: a file manager with two panes, each this computer or any SSH connection of the file, worked from the keyboard (F5 copies, F6 moves) or by dragging.
 
   - VNC tabs: LibVNCClient through mRemoteNXT's engine, with VNC, Apple and UltraVNC Windows sign-ins, VeNCrypt with TLS, scaling, view only and the clipboard's text.
 

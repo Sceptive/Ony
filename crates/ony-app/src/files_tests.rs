@@ -345,6 +345,21 @@ async fn each_pane_shows_what_is_chosen_for_it(cx: &mut TestAppContext) {
     wait_until(cx, s.window, 30, |cx| s.view.read(cx).folder(0) == home && s.view.read(cx).names(0).is_some());
     assert_eq!(cx.update(|cx| s.ws.read(cx).session_count(cx)), 0);
 
+    // Chosen with the mouse, the keyboard is the panes' again all the same.
+    s.click(cx, ("files-place", 0usize));
+    wait_until(cx, s.window, 10, |cx| s.view.read(cx).menu_open());
+    cx.update_window(s.window, |_, w, cx| {
+        w.render_frame(cx);
+        let first = w.find("popup-menu").bounds().origin + gpui_kit::point(gpui_kit::px(30.), gpui_kit::px(18.));
+        w.drag(first, first, cx);
+    })
+    .unwrap();
+    wait_until(cx, s.window, 10, |cx| !s.view.read(cx).menu_open());
+    wait_until(cx, s.window, 30, |cx| s.view.read(cx).folder(0) == home && s.view.read(cx).names(0).is_some());
+    assert_eq!(s.read(cx, |v| v.active_side()), 0);
+    s.press(cx, "ctrl-right");
+    assert_eq!(s.read(cx, |v| v.active_side()), 1);
+
     // A folder that is not there is said, and the pane stays where it was.
     let missing = right.join("missing").to_string_lossy().into_owned();
     s.update(cx, |v, window, cx| v.show_folder(1, &missing, window, cx));
