@@ -784,21 +784,34 @@ impl Workspace {
         }
         let Some(path) = self.path.clone() else { return };
         let ws = cx.entity().downgrade();
-        let form = cx.new(|cx| CreateForm::new(ws, path, window, cx));
+        let form = cx.new(|cx| CreateForm::new(ws.clone(), path, window, cx));
         let focus = form.read(cx).password.clone();
         window.open_dialog(cx, move |dialog, _, _| {
+            let ws = ws.clone();
             dialog
                 .w(px(520.))
                 .close_button(false)
                 .overlay_closable(false)
-                // Escape is Cancel: nothing was written, and the new file's window goes away.
-                .on_cancel(|_, window, _| {
-                    window.remove_window();
-                    false
-                })
+                // Escape is Cancel.
+                .on_cancel(move |_, window, cx| ws.update(cx, |w, cx| w.cancel_create(window, cx)).unwrap_or(false))
                 .child(form.clone())
         });
         focus.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Cancel in the new-file dialog: nothing was written. The window goes away, unless it is
+    /// the last one, as on first launch, when closing it would quit Ony (counted as the quit
+    /// rule in app.rs counts): it stays then, with no file, for File › Open or New File.
+    /// Whether the dialog is to be closed.
+    pub(crate) fn cancel_create(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if cx.windows().len() > 1 {
+            window.remove_window();
+            return false;
+        }
+        self.to_create = false;
+        self.path = None;
+        cx.notify();
+        true
     }
 
     /// For the screenshot tool: Create in the new-file dialog, with a new random password.
@@ -942,10 +955,14 @@ impl Render for CreateForm {
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(Button::new("create-cancel").label(t("Delete.Cancel")).on_click(|_, window, _| {
-                        // Nothing was written: the window for the file goes away.
-                        window.remove_window();
-                    }))
+                    .child(Button::new("create-cancel").label(t("Delete.Cancel")).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let close = this.ws.update(cx, |w, cx| w.cancel_create(window, cx)).unwrap_or(false);
+                            if close {
+                                window.close_dialog(cx);
+                            }
+                        },
+                    )))
                     .child(
                         Button::new("create-go")
                             .primary()
