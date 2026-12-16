@@ -278,19 +278,20 @@ async fn the_result_grid_copies_rows_and_exports_csv(cx: &mut TestAppContext) {
     wait_until(cx, window, 10, |cx| !view.read(cx).running() && !view.read(cx).result_rows().is_empty());
 
     let clipboard = |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
-    let cell = |cx: &mut TestAppContext, selector: &'static str| {
-        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
-        vcx.update(|window, cx| {
-            _ = window.draw(cx);
-        });
-        vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} on screen")).center()
+    // By element id, not `debug_selector`: GPUI records those only in debug builds.
+    let cell = |cx: &mut TestAppContext, row: usize, col: usize| {
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            w.find(("db-cell", row * 4096 + col)).bounds().center()
+        })
+        .unwrap()
     };
 
-    let at = cell(cx, "db-cell-0-1");
+    let at = cell(cx, 0, 1);
     pick_from_menu(cx, window, at, 1);
     assert_eq!(clipboard(cx).as_deref(), Some("a,b"), "Copy value: the cell under the pointer");
 
-    let at = cell(cx, "db-cell-1-0");
+    let at = cell(cx, 1, 0);
     pick_from_menu(cx, window, at, 2);
     assert_eq!(clipboard(cx).as_deref(), Some("2\t\"say \"\"hi\"\"\"\t3.5"), "Copy row");
 

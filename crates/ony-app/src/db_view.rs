@@ -286,7 +286,7 @@ impl TableDelegate for Grid {
         };
         div()
             .id(("db-cell", row_ix * 4096 + col_ix % 4096))
-            .debug_selector(|| format!("db-cell-{row_ix}-{col_ix}"))
+            .test_support()
             .w_full()
             .h_full()
             .flex()
