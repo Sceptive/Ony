@@ -43,6 +43,8 @@ bundles from Homebrew together with the libraries FreeRDP links and those they l
 OpenSSL (Apache-2.0); FFmpeg, which Homebrew builds with its GPL parts (x264, x265), so
 GPL-2.0-or-later as a whole; and the X11 libraries (MIT), among others. Each keeps the licence
 of the Homebrew package it comes from; the app's Contents/Frameworks lists them.
+The Linux packages bundle FreeRDP and what it links from the distribution they are built on;
+the licence texts are in share/doc/ony/licenses.
 
 The VNC engine in crates/ony-engines-sys/c (vnc/VNCCore.c, and the tests' test/FakeVNCServer.c)
 is mRemoteNXT's too, copied from the same commit, with Ony's changes marked "Ony:" as above.

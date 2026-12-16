@@ -34,7 +34,7 @@ Decisions taken with the user:
 - **1Password is dropped.** Its `ExternalCredentialProvider` and `UserViaAPI` attributes are only passed through unchanged.
 - **The built-in password `mR3m` is never used for files Ony writes.** Ony generates a random master password. When it opens an `mR3m` file, it asks whether to protect the file now. If the user says no, the file opens read-only.
 - **OculiX GUI suites are run locally** on all three operating systems before each phase is signed off. They do not run in CI.
-- **Builds are native:** `scripts/build.sh` builds on the machine it runs on, for that machine. No containers, VMs or cross-builds.
+- **Builds are native:** `scripts/build.sh` builds on the machine it runs on, for that machine. No containers, VMs or cross-builds, except in a Linux release: `scripts/release-linux.sh` builds the architecture its machine is not in a container under QEMU (2026-12-16).
 - **Naming:** `ony-*` crates, `onyprobe`, `ONY_*` environment variables and `Ony*` attributes, replacing `mrng`/`MRNG`/`NXT`. The one exception is the existing `NXTJumpConnectionId`, which is already in users' files: Ony still reads and writes it unchanged.
 
 ## Status (2026-12-14)
@@ -60,7 +60,7 @@ Done in Phase 1, with tests:
 - **Terminal:** mouse selection (word and line), copy-on-select, mouse reporting (SGR and the original encoding), IME marked text, the six themes, font size, external tools (`ONY_PASSWORD`), and remembered key passphrases.
 - **Packaging** (`scripts/build.sh --package`):
   - macOS: .app and DMG, signed with `ONY_SIGN_IDENTITY` and notarized with `ONY_NOTARY_PROFILE`, with Sparkle through `ony-update` when a feed is given. Done 2026-12-14: Developer ID (team GBWF586RFG), notarized and stapled, Gatekeeper accepts both the DMG and the app, bundle ID `com.sceptive.ony`. Releases go to `Sceptive/Ony` (public since 2026-12-16; before, to `Sceptive/Ony-releases`), and the Sparkle feed stays in `Sceptive/Ony-releases`, whose GitHub Pages serve it, through `scripts/release-macos.sh` ([MACOS_RELEASE.md](MACOS_RELEASE.md)).
-  - Windows: MSI (cargo-wix, signtool, WinSparkle) and Linux: .deb, AppImage, Flatpak. Written, not yet run.
+  - Windows: MSI (cargo-wix, signtool, WinSparkle) and Linux: AppImage, .deb, .rpm, Arch package, Flatpak (`scripts/release-linux.sh` publishes them, unsigned: [LINUX_RELEASE.md](LINUX_RELEASE.md)). Written, not yet run.
 - **`scripts/build.sh`** and **`scripts/install-deps.sh`**.
 - **Ony's own format, `.ony`** (2026-12-12, C8, [ONY_FORMAT.md](ONY_FORMAT.md)): the same key and value tree as `confCons.xml`, as YAML, which can be read, hand-edited and reviewed in a diff. Ony saves this and only this; opening a `confCons.xml` converts it to `<stem>.ony` beside it and never writes to the XML, so mRemoteNG keeps working on its own file. `connections.ony` is the default file, falling back to an existing `confCons.xml`. Save As is new. Read by a pure-Rust YAML event parser (`granit-parser`), with no type coercion: every value stays the string it was written as, so `Port: 22` reads back as `"22"` exactly as it does from XML. A duplicate mapping key, an anchor, an alias, a tag or an unknown key is refused rather than quietly losing data. Fuzzed in both directions.
 - **The compatibility suite against mRemoteNXT was removed** (2026-12-11): `scripts/compat-check.sh`, the CI job that built mRemoteNXT's `mrngprobe`, and `onyprobe --dump-resolved`. Reading mRemoteNXT files is tested by `ony-core`'s own tests on the 9 fixtures in `tests/fixtures`.
@@ -135,7 +135,8 @@ Checked against the code on 2026-12-14. The other plans keep their own lists:
   local network prompt on a Mac that has never run Ony.
 - **No CI** (2026-12-16): the GitHub workflows, `ci.yml` and `release.yml`, were removed.
   Everything is built and checked locally (`scripts/build.sh --test`) and released from a Mac
-  (`scripts/release-macos.sh`); Linux packages are built locally with `scripts/package-linux.sh`.
+  (`scripts/release-macos.sh`); Linux packages are built and released
+  from a Linux machine (`scripts/release-linux.sh`).
 
 **Never run:** the OculiX suites of every phase (`tests/gui`), on any system.
 

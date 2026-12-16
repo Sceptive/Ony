@@ -46,9 +46,12 @@ been built or installed (3.4).
 - **RDP sessions**, since 2026-12-10: see the fixed note under gap 2 below.
 - **Degrading, not crashing.** An HTTP/HTTPS tab says "Web pages cannot be shown in this
   version" (`Ony.Web.Unavailable`); nothing crashes where a feature is missing.
-- **Packaging is written:** `.deb` (cargo-deb metadata in `crates/ony-app/Cargo.toml`),
-  AppImage (linuxdeploy) and Flatpak (`packaging/linux/app.ony.Ony.yml`), all through
-  `scripts/package-linux.sh`. None of it has been run.
+- **Packaging is written:** AppImage (linuxdeploy), `.deb`, `.rpm` and Arch package (nfpm) and
+  Flatpak (`packaging/linux/app.ony.Ony.yml`), all through `scripts/package-linux.sh`, and
+  released, unsigned, with `scripts/release-linux.sh`. All but the Flatpak carry FreeRDP and
+  OpenSSL with them: in December 2026 Fedora 45 and Arch have OpenSSL 4 where Debian 13 and
+  Ubuntu have 3, so no one build fits every distribution's own. The Flatpak builds FreeRDP
+  itself. None of it has been run.
 - **No updater, on purpose:** updates come from the package manager, AppImageUpdate or
   Flatpak (`ony-update` is a stub off macOS and Windows).
 
@@ -132,8 +135,8 @@ been built or installed (3.4).
   as macOS (`ldd` beside `otool`); `build/deps.env` lists FreeRDP and OpenSSL for all four
   package managers; the desktop entry and the metainfo say RDP.
 - **Left for later, and why:** clipboard sharing and the remote pointer (2.3), the system's
-  trust store (2.4), and the Flatpak, whose runtime has no FreeRDP — its manifest now says
-  so, and the `.deb` and the AppImage take FreeRDP from the system.
+  trust store (2.4). The Flatpak's runtime has no FreeRDP, so its manifest builds one
+  (2026-12-16, not yet run).
 
 Note, so that nobody fixes more than this: the terminal, the editor and the tree use GPUI's
 own clipboard (`cx.write_to_clipboard`), so copy and paste work on Linux today. `clipboard.rs`
