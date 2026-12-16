@@ -26,6 +26,8 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out="dist/Ony-$version-$arch.flatpak"
 manifest=packaging/linux/app.ony.Ony.yml
 runtime=$(sed -n "s/^runtime-version: '\(.*\)'/\1/p" "$manifest")
+rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+[ "$(grep -c "/rust-$rust-" "$manifest")" = 2 ] || die "$manifest does not build with Rust $rust, which rust-toolchain.toml pins"
 flathub=https://flathub.org/repo/flathub.flatpakrepo
 work=target/flatpak
 

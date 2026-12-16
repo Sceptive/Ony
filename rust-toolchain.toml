@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The Rust Ony builds with; rustup installs it on first use. Keep in step with build/deps.env.
+# The Rust Ony builds with; rustup installs it on first use. Keep in step with build/deps.env
+# and packaging/linux/app.ony.Ony.yml.
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
