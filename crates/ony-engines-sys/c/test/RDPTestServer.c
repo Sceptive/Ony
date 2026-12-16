@@ -236,6 +236,13 @@ static BOOL on_activate(freerdp_peer *peer) {
         logon.width = (int)freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
         logon.height = (int)freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);
         logon.clientCapabilities = freerdp_settings_get_uint32(settings, FreeRDP_EarlyCapabilityFlags);
+        logon.colorDepth = freerdp_settings_get_uint32(settings, FreeRDP_ColorDepth);
+        logon.performanceFlags = freerdp_settings_get_uint32(settings, FreeRDP_PerformanceFlags);
+        const UINT32 channels = freerdp_settings_get_uint32(settings, FreeRDP_ChannelCount);
+        for (UINT32 i = 0; i < channels; i++) {
+            const CHANNEL_DEF *def = freerdp_settings_get_pointer_array(settings, FreeRDP_ChannelDefArray, i);
+            if (def && strncmp(def->name, "cliprdr", sizeof def->name) == 0) logon.clipboardChannel = true;
+        }
         session->activated = true;
     }
     pthread_mutex_lock(&server->lock);

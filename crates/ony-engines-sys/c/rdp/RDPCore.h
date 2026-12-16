@@ -120,6 +120,13 @@ enum {
     RDPCORE_SOUND_NONE = 2,     // DoNotPlay
 };
 void rdpcore_set_sound(RDPCore *core, int mode);
+// How the desktop looks, mRemoteNG's Colors and its visual switches, and whether the
+// clipboard is shared (RedirectClipboard). Must be called before rdpcore_start; without it
+// the session has 32-bit colour, FreeRDP's visual defaults and a shared clipboard.
+// colorDepth below 32 (8, 15, 16 or 24) also turns the graphics pipeline off: FreeRDP runs
+// it at 32 bits only, so the classic bitmap path draws the session at that depth.
+void rdpcore_set_display(RDPCore *core, int colorDepth, bool wallpaper, bool themes, bool fontSmoothing,
+                         bool desktopComposition, bool cacheBitmaps, bool clipboard);
 // Reach the host through an RD Gateway. Must be called before rdpcore_start. usage: 1 =
 // always, 2 = detect (TSC_PROXY_MODE_*). sameCredentials says the gateway takes the
 // session's own logon; the credentials passed here are used either way, so they must be the

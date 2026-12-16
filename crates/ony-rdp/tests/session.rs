@@ -124,6 +124,9 @@ impl Server {
             width: l.width,
             height: l.height,
             capabilities: l.client_capabilities,
+            color_depth: l.color_depth,
+            performance_flags: l.performance_flags,
+            clipboard: l.clipboard_channel,
         })
     }
     fn paint(&self, x: i32, y: i32, w: i32, h: i32, bgra: &[u8]) -> bool {
@@ -157,6 +160,9 @@ struct Logon {
     width: i32,
     height: i32,
     capabilities: u32,
+    color_depth: u32,
+    performance_flags: u32,
+    clipboard: bool,
 }
 
 /// "mouse 0x0800 100,200", "key 0x1C down ext", "unicode 0x0103 up".
@@ -300,6 +306,69 @@ fn the_session_comes_up_at_the_size_asked_for() {
     assert_eq!(s.error, None, "closed by the user: nothing to report");
     assert_eq!(s.reason, None);
     assert!(s.reconnecting.is_empty());
+}
+
+/// mRemoteNG's display settings and RedirectClipboard reach the server: by default what a
+/// session always asked for, and a lean connection's 16 bits, no extras and no clipboard,
+/// which still comes up (on the classic bitmap path).
+#[test]
+fn the_display_settings_and_the_clipboard_reach_the_server() {
+    const WALLPAPER_OFF: u32 = 0x01; // PERF_DISABLE_WALLPAPER
+    const THEMES_OFF: u32 = 0x08; // PERF_DISABLE_THEMING
+    const FONT_SMOOTHING: u32 = 0x80; // PERF_ENABLE_FONT_SMOOTHING
+    const COMPOSITION: u32 = 0x100; // PERF_ENABLE_DESKTOP_COMPOSITION
+    let _g = serial();
+    let server = Server::modern();
+    let mut t = Test::new();
+    t.connect(&config(server.port()));
+    assert!(t.wait_for_session(&server));
+    let logon = server.logon().unwrap();
+    assert_eq!(logon.color_depth, 32);
+    assert_eq!(
+        logon.performance_flags & (WALLPAPER_OFF | THEMES_OFF | COMPOSITION),
+        0,
+        "{:#x}",
+        logon.performance_flags
+    );
+    assert_ne!(logon.performance_flags & FONT_SMOOTHING, 0, "{:#x}", logon.performance_flags);
+    assert!(logon.clipboard, "the clipboard is shared unless the connection says not");
+    t.session().stop();
+    assert!(t.wait_for_end(10.));
+    drop(t);
+    drop(server);
+
+    let server = Server::modern();
+    let mut t = Test::new();
+    let lean = ony_rdp::Display {
+        color_depth: 16,
+        wallpaper: false,
+        themes: false,
+        font_smoothing: false,
+        desktop_composition: false,
+        cache_bitmaps: true,
+        clipboard: false,
+    };
+    t.connect(&Config { display: lean, ..config(server.port()) });
+    assert!(t.wait_for_session(&server), "a 16-bit session comes up on the classic path");
+    let logon = server.logon().unwrap();
+    assert_eq!(logon.color_depth, 16);
+    let flags = logon.performance_flags;
+    assert_eq!(flags & (WALLPAPER_OFF | THEMES_OFF), WALLPAPER_OFF | THEMES_OFF, "{flags:#x}");
+    assert_eq!(flags & (FONT_SMOOTHING | COMPOSITION), 0, "{flags:#x}");
+    assert!(!logon.clipboard, "no clipboard channel was asked for");
+    t.session().stop();
+    assert!(t.wait_for_end(10.));
+    drop(t);
+    drop(server);
+
+    // 256 colours: a palette session, which comes up as well.
+    let server = Server::modern();
+    let mut t = Test::new();
+    t.connect(&Config { display: ony_rdp::Display { color_depth: 8, ..lean }, ..config(server.port()) });
+    assert!(t.wait_for_session(&server), "a 256-colour session comes up");
+    assert_eq!(server.logon().unwrap().color_depth, 8);
+    t.session().stop();
+    assert!(t.wait_for_end(10.));
 }
 
 #[test]

@@ -64,6 +64,47 @@ pub struct Gateway {
     pub password: String,
 }
 
+/// How the desktop looks and what it shares: mRemoteNG's `Colors`, its visual switches and
+/// `RedirectClipboard`. The default is what a session had before Ony read them: 32-bit
+/// colour, FreeRDP's visual defaults and a shared clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Display {
+    /// 8, 15, 16, 24 or 32; below 32 the classic bitmap path draws the session.
+    pub color_depth: u32,
+    pub wallpaper: bool,
+    pub themes: bool,
+    pub font_smoothing: bool,
+    pub desktop_composition: bool,
+    pub cache_bitmaps: bool,
+    pub clipboard: bool,
+}
+
+impl Default for Display {
+    fn default() -> Display {
+        Display {
+            color_depth: 32,
+            wallpaper: true,
+            themes: true,
+            font_smoothing: true,
+            desktop_composition: false,
+            cache_bitmaps: false,
+            clipboard: true,
+        }
+    }
+}
+
+/// The colour depth an mRemoteNG `Colors` value names, in bits; None for anything else.
+pub fn color_depth(colors: &str) -> Option<u32> {
+    match colors {
+        "Colors256" => Some(8),
+        "Colors15Bit" => Some(15),
+        "Colors16Bit" => Some(16),
+        "Colors24Bit" => Some(24),
+        "Colors32Bit" => Some(32),
+        _ => None,
+    }
+}
+
 /// What a session connects to and how.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
@@ -86,6 +127,7 @@ pub struct Config {
     pub keyboard_layout: Option<u32>,
     pub sound: Sound,
     pub gateway: Option<Gateway>,
+    pub display: Display,
 }
 
 /// Splits "DOMAIN\user" the way mRemoteNXT does when the domain field is empty.
@@ -136,6 +178,18 @@ pub fn fixed_size(resolution: &str) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colors_name_their_depth() {
+        assert_eq!(color_depth("Colors256"), Some(8));
+        assert_eq!(color_depth("Colors15Bit"), Some(15));
+        assert_eq!(color_depth("Colors16Bit"), Some(16));
+        assert_eq!(color_depth("Colors24Bit"), Some(24));
+        assert_eq!(color_depth("Colors32Bit"), Some(32));
+        assert_eq!(color_depth("Colors64Bit"), None);
+        assert_eq!(Display::default().color_depth, 32);
+        assert!(Display::default().clipboard);
+    }
 
     #[test]
     fn accounts_split_at_the_backslash_only_without_a_domain() {
