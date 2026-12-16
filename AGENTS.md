@@ -10,7 +10,8 @@ Context for AI coding agents working on Ony. The plan is
 - Build with `scripts/build.sh`, on the machine the build is for: no containers or VMs.
   `scripts/build.sh --test` (format check, clippy, tests) passes before a change is proposed.
   New build
-  steps (the GPUI app, packaging) go into that script, and CI calls it too.
+  steps (the GPUI app, packaging) go into that script. There is no CI: builds, checks and
+  releases are made locally, and the results pushed.
 - Library versions are pinned exactly in the root `Cargo.toml` (`[workspace.dependencies]`) and
   `Cargo.lock`, Rust in `rust-toolchain.toml`, system prerequisites in `build/deps.env`. GPUI is
   before 1.0 and breaks its API between releases: a version change is a `deps/…` pull request.

@@ -37,7 +37,7 @@ that copies over SFTP in every direction, from one server to another included.
 > It **imports** existing mRemoteNG and mRemoteNXT files: open a `confCons.xml` and Ony
 > converts it to a `.ony` beside it, leaving the original untouched.
 
-**[Download Ony for macOS](https://github.com/Sceptive/Ony-releases/releases/latest)**
+**[Download Ony for macOS](https://github.com/Sceptive/Ony/releases/latest)**
 (Apple silicon, macOS 26 or newer). It is signed with Sceptive's Developer ID, notarized by
 Apple, and updates itself.
 

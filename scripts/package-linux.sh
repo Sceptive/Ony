@@ -5,8 +5,8 @@
 #   - dist/ony_<version>_<arch>.deb    with cargo-deb (cargo install cargo-deb)
 #   - dist/Ony-<version>-<arch>.AppImage  with linuxdeploy (on PATH, or LINUXDEPLOY=<path>)
 #   - the Flatpak with flatpak-builder, when ONY_FLATPAK=1 (packaging/linux/app.ony.Ony.yml)
-# A tool that is missing is reported and its package skipped, or, with ONY_REQUIRE_ALL=1 (as
-# the release workflow sets it), the script fails: a release must not quietly lack a package.
+# A tool that is missing is reported and its package skipped, or, with ONY_REQUIRE_ALL=1 (for
+# a release), the script fails: a release must not quietly lack a package.
 # Builds first when dist/ has no release build of the code as it is now
 # (scripts/ensure-build.sh).
 #

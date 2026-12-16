@@ -59,7 +59,7 @@ Done in Phase 1, with tests:
 - **Interface theme:** one fixed theme, Tokyo Night, with Tokyo Night Light when the system is light (`resources/theme/tokyo-night.json`, colours from enkia's Tokyo Night, MIT), set in IBM Plex Mono. Nothing to choose in Settings. The terminal's "Implicit" theme takes its background, text, cursor and ANSI colours from it. Escape in a dialog is its Discard or Cancel.
 - **Terminal:** mouse selection (word and line), copy-on-select, mouse reporting (SGR and the original encoding), IME marked text, the six themes, font size, external tools (`ONY_PASSWORD`), and remembered key passphrases.
 - **Packaging** (`scripts/build.sh --package`):
-  - macOS: .app and DMG, signed with `ONY_SIGN_IDENTITY` and notarized with `ONY_NOTARY_PROFILE`, with Sparkle through `ony-update` when a feed is given. Done 2026-12-14: Developer ID (team GBWF586RFG), notarized and stapled, Gatekeeper accepts both the DMG and the app, bundle ID `com.sceptive.ony`. Releases go to `Sceptive/Ony-releases`, whose GitHub Pages serves the Sparkle feed, through `scripts/release-macos.sh` ([MACOS_RELEASE.md](MACOS_RELEASE.md)).
+  - macOS: .app and DMG, signed with `ONY_SIGN_IDENTITY` and notarized with `ONY_NOTARY_PROFILE`, with Sparkle through `ony-update` when a feed is given. Done 2026-12-14: Developer ID (team GBWF586RFG), notarized and stapled, Gatekeeper accepts both the DMG and the app, bundle ID `com.sceptive.ony`. Releases go to `Sceptive/Ony` (public since 2026-12-16; before, to `Sceptive/Ony-releases`), and the Sparkle feed stays in `Sceptive/Ony-releases`, whose GitHub Pages serve it, through `scripts/release-macos.sh` ([MACOS_RELEASE.md](MACOS_RELEASE.md)).
   - Windows: MSI (cargo-wix, signtool, WinSparkle) and Linux: .deb, AppImage, Flatpak. Written, not yet run.
 - **`scripts/build.sh`** and **`scripts/install-deps.sh`**.
 - **Ony's own format, `.ony`** (2026-12-12, C8, [ONY_FORMAT.md](ONY_FORMAT.md)): the same key and value tree as `confCons.xml`, as YAML, which can be read, hand-edited and reviewed in a diff. Ony saves this and only this; opening a `confCons.xml` converts it to `<stem>.ony` beside it and never writes to the XML, so mRemoteNG keeps working on its own file. `connections.ony` is the default file, falling back to an existing `confCons.xml`. Save As is new. Read by a pure-Rust YAML event parser (`granit-parser`), with no type coercion: every value stays the string it was written as, so `Port: 22` reads back as `"22"` exactly as it does from XML. A duplicate mapping key, an anchor, an alias, a tag or an unknown key is refused rather than quietly losing data. Fuzzed in both directions.
@@ -133,7 +133,9 @@ Checked against the code on 2026-12-14. The other plans keep their own lists:
   been run yet. The README's download link waits for that release.
 - The hand checks in PHASE1_SIGNOFF.md, among them the notarized DMG on a second Mac and the
   local network prompt on a Mac that has never run Ony.
-- CI on `main`: the last run was cancelled; run it once by hand (it is `workflow_dispatch` only).
+- **No CI** (2026-12-16): the GitHub workflows, `ci.yml` and `release.yml`, were removed.
+  Everything is built and checked locally (`scripts/build.sh --test`) and released from a Mac
+  (`scripts/release-macos.sh`); Linux packages are built locally with `scripts/package-linux.sh`.
 
 **Never run:** the OculiX suites of every phase (`tests/gui`), on any system.
 
@@ -159,9 +161,9 @@ Checked against the code on 2026-12-14. The other plans keep their own lists:
 
 **Phase 4 (VNC):** the build on Linux.
 
-**Windows:** CI does not build it (`windows-latest` is commented out of `ci.yml`'s matrix). The
-web view and VNC were built and tested on Windows when they were written; nothing since, and no
-package has been built or installed. Bringing the CI job back comes first.
+**Windows:** nothing builds it now. The web view and VNC were built and tested on Windows when
+they were written; nothing since, and no package has been built or installed. A local build on
+Windows comes first.
 
 **Cutover:** marking mRemoteNXT as superseded, once Ony is released.
 
@@ -419,8 +421,8 @@ ony/
 
 ## Testing approach (set up in Phase 1, extended in every phase)
 
-1. **Unit tests**, run in CI on macOS, Ubuntu and Windows: `cargo test`, clippy and `cargo-deny`. GPUI's `test-support` feature (`TestAppContext`) tests views without a window: the tree, the editor, dialogs.
-2. **Integration tests** in CI, each against a real local server:
+1. **Unit tests**, run locally on macOS, Ubuntu and Windows (in CI until 2026-12-16): `cargo test`, clippy and `cargo-deny`. GPUI's `test-support` feature (`TestAppContext`) tests views without a window: the tree, the editor, dialogs.
+2. **Integration tests**, run locally, each against a real local server:
    - SSH: `sshd` processes started by the tests as the current user on 127.0.0.1 (done), and a Windows OpenSSH server on Windows.
    - RDP: the in-process `RDPTestServer.c`.
    - HTTP: a local HTTPS server with a self-signed certificate.
@@ -610,6 +612,7 @@ The first plan:
 ## Verification for every phase sign-off
 
 - `scripts/build.sh --test` passes on macOS, Ubuntu and Windows: unit tests, integration tests, clippy and the format check.
-- CI also runs `cargo-deny`, the translations check, `lychee`, `actionlint` and `zizmor`.
+- `cargo-deny`, the translations check and `lychee` pass locally (there is no CI since
+  2026-12-16).
 - The OculiX run report from all three operating systems is attached to the PR.
 - The phase's manual checklist has been done on real machines, and its release artifacts install and start on each OS.

@@ -1,10 +1,12 @@
 # Releasing Ony for macOS
 
 Releases are made on a Mac, signed with Sceptive's Developer ID (team `GBWF586RFG`), notarized
-by Apple, and offered to installed copies through [Sparkle](https://sparkle-project.org). The
-DMGs and the update feed live in the public repository
-[Sceptive/Ony-releases](https://github.com/Sceptive/Ony-releases), because this one is
-private and Sparkle downloads without logging in.
+by Apple, and offered to installed copies through [Sparkle](https://sparkle-project.org). Each
+release, with its DMG, is a GitHub release of this repository, which has to be public: Sparkle
+downloads without logging in. The update feed lives apart, in
+[Sceptive/Ony-releases](https://github.com/Sceptive/Ony-releases), whose GitHub Pages serve it;
+its address is in every copy shipped, so it stays there. Until 2026-12-16 the DMGs were
+published there too, while this repository was private.
 
 ## How an update reaches a Mac
 
@@ -16,7 +18,8 @@ private and Sparkle downloads without logging in.
    check automatically, then checks the feed once a day; *Check for Updates…* in the app menu
    checks at once.
 3. The feed lists each version: its build number (`sparkle:version`, compared with the app's
-   `CFBundleVersion`, the commit count), the DMG's address and its EdDSA signature.
+   `CFBundleVersion`, the commit count), the DMG's address (in this repository's releases) and
+   its EdDSA signature.
 4. Sparkle installs a newer version only if the DMG's signature matches the public key built into
    the running app **and** the new app is signed with the same Developer ID. Someone who could
    change the feed or the download still cannot ship an update.
@@ -43,13 +46,15 @@ private key means installed copies can never update again; keep its backup.
 
 ## Each release
 
-1. Set the version in `Cargo.toml`, commit, and leave the working tree clean.
+1. Set the version in `Cargo.toml`, commit, push, and leave the working tree clean.
 2. `scripts/release-macos.sh` builds, signs, notarizes and staples the DMG, signs it for
    Sparkle, and writes the feed with the new version into `target/ony-releases/appcast.xml`.
    Try the DMG from `dist/` on a Mac first.
 3. `scripts/release-macos.sh --publish` does the same, then creates the release `v<version>` in
-   Sceptive/Ony-releases with the DMG, and pushes the feed. Installed copies see it at their next
-   check.
+   Sceptive/Ony with the DMG, tagged on the commit it was built from, and pushes the feed to
+   Sceptive/Ony-releases. Installed copies see it at their next check. Before building, it
+   stops if Sceptive/Ony is not public, the commit is not pushed, or the version was released
+   already.
 
-Tag the commit in this repository too (`git tag v<version>`), so the release can be found from
-the source.
+`ONY_RELEASES_REPO` and `ONY_FEED_REPO` change the two repositories, for a trial run against
+others.
