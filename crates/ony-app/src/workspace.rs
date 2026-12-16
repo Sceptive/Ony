@@ -1103,7 +1103,7 @@ impl Workspace {
             return Some((name, panel, body, started));
         }
         if !sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Rdp {
-            let target = crate::rdp_view::target(doc, node, &Prefs::global(cx).shared_folder_path());
+            let target = crate::rdp_view::target(doc, node, &crate::rdp_view::Local::of(Prefs::global(cx)));
             let store = crate::rdp_view::trust_store(&self.paths.data);
             let view = cx.new(|cx| crate::rdp_view::RdpView::new(target, store, window, cx));
             return Some((name, panel, Body::Rdp(view), None));
@@ -1159,7 +1159,7 @@ impl Workspace {
         let c = doc.cons();
         // What to open once the tunnel is up, with everything read from the file now.
         let pending = if ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Rdp {
-            Tunnelled::Rdp(Box::new(crate::rdp_view::target(doc, node, &Prefs::global(cx).shared_folder_path())))
+            Tunnelled::Rdp(Box::new(crate::rdp_view::target(doc, node, &crate::rdp_view::Local::of(Prefs::global(cx)))))
         } else if ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Vnc {
             Tunnelled::Vnc(Box::new(crate::vnc_view::target(doc, node, &self.paths.data)))
         } else {
@@ -2000,7 +2000,7 @@ impl Workspace {
     /// from what it started with says so and offers to connect again.
     pub(crate) fn refresh_tabs(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = &self.doc else { return };
-        let shared = Prefs::global(cx).shared_folder_path();
+        let local = crate::rdp_view::Local::of(Prefs::global(cx));
         let file = self.path.clone();
         let data = self.paths.data.clone();
         let c = doc.cons();
@@ -2014,7 +2014,7 @@ impl Workspace {
                 let name = if sftp { format!("{} (SFTP)", node.name()) } else { node.name().to_owned() };
                 renames.push((tab.id, name));
                 if let Body::Rdp(view) = &tab.body {
-                    let target = crate::rdp_view::target(doc, n, &shared);
+                    let target = crate::rdp_view::target(doc, n, &local);
                     view.update(cx, |v, _| v.set_target(target));
                 }
                 if let Body::Vnc(view) = &tab.body {

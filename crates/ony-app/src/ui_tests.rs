@@ -1947,6 +1947,63 @@ async fn a_connection_can_say_whether_its_desktop_is_kept_awake(cx: &mut TestApp
     assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
 }
 
+/// The RDP rows of the editor: on the Connection page of an RDP connection, each written as
+/// mRemoteNG writes it, its own (not inherited), and read back as the session reads it; a
+/// folder of its own makes RedirectDiskDrives "Custom" in a file of schema 2.8 or later.
+#[gpui_kit::test]
+async fn the_editor_sets_an_rdp_connections_display_and_resources(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("rdp-display.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap()
+    });
+    ws.update(cx, |w, cx| w.change(|c| c.get_mut(node).unwrap().set_attr("Protocol", "RDP"), cx));
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+    ws.update(cx, |w, cx| w.editor_page(1, cx));
+    cx.run_until_parked();
+    let editor = cx.update(|cx| ws.read(cx).editor.as_ref().and_then(|e| e.upgrade()).expect("the editor"));
+    let attr = |cx: &mut TestAppContext, k: &str| {
+        cx.update(|cx| ws.read(cx).doc.as_ref().unwrap().cons().get(node).unwrap().attr(k).map(str::to_owned))
+    };
+
+    for (key, value) in [
+        ("Colors", "Colors15Bit"),
+        ("EnableFontSmoothing", "true"),
+        ("DisplayWallpaper", "true"),
+        ("RedirectClipboard", "false"),
+        ("Resolution", "Res1920x1080"),
+    ] {
+        editor.update(cx, |e, cx| e.choose_rdp(key, value, cx));
+        assert_eq!(attr(cx, key).as_deref(), Some(value), "{key}");
+        assert_eq!(attr(cx, &format!("Inherit{key}")).as_deref(), Some("false"), "{key} is its own");
+    }
+    let display = cx.update(|cx| {
+        let d = ws.read(cx).doc.as_ref().unwrap();
+        crate::rdp_view::display(d.cons(), node, true)
+    });
+    assert_eq!(display.color_depth, 15);
+    assert!(display.font_smoothing && display.wallpaper && !display.themes && !display.clipboard);
+
+    // Drives: on, then a folder of its own.
+    let enum_form =
+        cx.update(|cx| !matches!(ws.read(cx).doc.as_ref().unwrap().cons().conf_version.as_str(), "2.6" | "2.7"));
+    editor.update(cx, |e, cx| e.choose_rdp("RedirectDiskDrives", if enum_form { "Local" } else { "true" }, cx));
+    editor.update(cx, |e, cx| e.set_shared_folder("/tmp/ony-share".into(), cx));
+    assert_eq!(attr(cx, "RedirectDiskDrivesCustom").as_deref(), Some("/tmp/ony-share"));
+    assert_eq!(attr(cx, "RedirectDiskDrives").as_deref(), Some(if enum_form { "Custom" } else { "true" }));
+    let share = cx.update(|cx| {
+        let d = ws.read(cx).doc.as_ref().unwrap();
+        crate::rdp_view::target(d, node, &crate::rdp_view::Local::default()).config.share
+    });
+    assert_eq!(share, Some(std::path::PathBuf::from("/tmp/ony-share")));
+    editor.update(cx, |e, cx| e.set_shared_folder(String::new(), cx));
+    assert_eq!(attr(cx, "RedirectDiskDrives").as_deref(), Some(if enum_form { "Local" } else { "true" }));
+    assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
+}
+
 /// A network typed into Quick Connect is scanned, and what answers on the protocol's port
 /// becomes a connection in a folder of the open file. The listener here is on the loopback,
 /// so nothing leaves the machine.

@@ -469,6 +469,13 @@ impl Prefs {
     pub fn rdp_scancode_typing(&self) -> bool {
         self.bool("rdpScancodeTyping", true)
     }
+    /// Whether an RDP connection's 15- or 16-bit colour is used as it says. Off: those
+    /// connect at 32 bits, with the graphics pipeline (mRemoteNG's default is 16 bits, which
+    /// most connections carry without anyone having chosen it).
+    pub fn rdp_use_connection_color_depth(&self) -> bool {
+        self.bool("rdpUseConnectionColorDepth", false)
+    }
+
     /// Moving the pointer in an RDP session while nobody is using it, so the remote desktop
     /// does not lock itself. Off unless asked for: it defeats a lock someone may have set.
     pub fn rdp_keep_awake(&self) -> bool {
