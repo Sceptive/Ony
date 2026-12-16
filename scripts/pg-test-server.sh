@@ -16,6 +16,11 @@ DIR="$PWD/target/pg-test"
 NAME=ony-pg-test
 PORT=55432
 
+# Git Bash on Windows rewrites arguments that look like Unix paths (/CN=..., the container's side
+# of -v) before openssl and docker see them: leave them alone, and give DIR as C:/...
+export MSYS2_ARG_CONV_EXCL='*'
+if command -v cygpath >/dev/null; then DIR="$(cygpath -m "$DIR")"; fi
+
 if [[ "${1:-}" == "stop" ]]; then
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     rm -rf "${DIR:?}"

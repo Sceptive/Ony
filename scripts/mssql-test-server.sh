@@ -16,6 +16,10 @@ DIR="$PWD/target/mssql-test"
 NAME=ony-mssql-test
 PORT=51433
 
+# Git Bash on Windows rewrites arguments that look like Unix paths, and sqlcmd's is the
+# container's: leave them alone.
+export MSYS2_ARG_CONV_EXCL='*'
+
 if [[ "${1:-}" == "stop" ]]; then
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     rm -rf "$DIR"
