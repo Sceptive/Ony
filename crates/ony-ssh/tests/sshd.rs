@@ -48,7 +48,9 @@ struct Sshd {
 }
 
 impl Sshd {
-    /// An sshd that accepts only `authorized` keys, as the current user.
+    /// An sshd that accepts only `authorized` keys, as the current user. It listens on ::1 as
+    /// well: a jump host asked for "localhost" tries that first, and Windows' sshd does not go
+    /// on to 127.0.0.1 when it is refused. Where there is no IPv6, sshd goes on without it.
     fn start(dir: &Path, name: &str, authorized: &[&str]) -> Sshd {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let host_key = dir.join(format!("{name}-hostkey"));
@@ -59,7 +61,7 @@ impl Sshd {
         std::fs::write(
             &cfg,
             format!(
-                "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nUsePAM no\nStrictModes no\n\
+                "Port {port}\nListenAddress 127.0.0.1\nListenAddress ::1\nHostKey {}\nPidFile {}\nUsePAM no\nStrictModes no\n\
                  AuthorizedKeysFile {}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
                  AllowTcpForwarding yes\n",
                 host_key.display(),
@@ -259,6 +261,9 @@ fn two_jump_hosts_each_with_its_own_key() {
     assert_eq!(others, 1, "only the target's key has a passphrase");
 }
 
+/// Not on Windows: its ssh-agent is a service behind a named pipe, and cannot be started by
+/// the test on a socket of its own.
+#[cfg(not(windows))]
 #[test]
 fn agent_login() {
     if !available() || tool("ssh-agent").is_none() || tool("ssh-add").is_none() {
