@@ -1,18 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Flatpak manifest. Built from a checkout with network access for cargo:
-#   flatpak-builder --user --install --force-clean build-flatpak packaging/linux/app.ony.Ony.yml
+# Flatpak manifest. Built from a checkout with network access for cargo, by
+# ONY_FLATPAK=1 scripts/package-linux.sh.
 # For Flathub, cargo's sources are vendored with flatpak-cargo-generator instead.
 app-id: app.ony.Ony
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.rust-stable
 command: ony
-# Ony runs ssh from inside the sandbox, so it must be in it: check that the runtime has it
-# (`flatpak run --command=sh org.freedesktop.Platform//24.08 -c 'command -v ssh'`) and add an
-# OpenSSH module if it lacks it. Not yet tried.
+# Ony runs ssh from inside the sandbox: package-linux.sh checks that the runtime has it.
 # To decide: the file manager's "This computer" shows only what the sandbox may see, which is
 # ~/.ssh below. Copying to and from the person's folders needs --filesystem=home, or less
 # (xdg-download, xdg-documents).
@@ -22,24 +18,51 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  # The sound of RDP sessions.
+  - --socket=pulseaudio
   # ssh keys, ~/.ssh/config and known_hosts, and the agent.
   - --filesystem=~/.ssh
   - --socket=ssh-auth
   # The secret store (master passwords, remembered key passphrases).
   - --talk-name=org.freedesktop.secrets
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
   build-args:
     - --share=network
-# The RDP engine links FreeRDP 3, which the freedesktop runtime does not carry: a FreeRDP
-# module (and its OpenSSL) has to be built here before the ony module, or the build fails
-# with "freerdp3 not found with pkg-config". Not written yet, so this manifest builds only
-# where that module is added; the .deb and the AppImage take FreeRDP from the system.
 modules:
+  # The RDP engine's, which the runtime does not carry: the libraries only, no client program.
+  - name: freerdp
+    buildsystem: cmake-ninja
+    # FreeRDP refuses to be built in its source folder.
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      # Where the loader and pkg-config look in /app; its own choice is lib64.
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DWITH_SERVER=OFF
+      - -DWITH_SAMPLE=OFF
+      - -DWITH_X11=OFF
+      - -DWITH_WAYLAND=OFF
+      - -DWITH_CLIENT_SDL=OFF
+      - -DWITH_FUSE=OFF
+      - -DWITH_CUPS=OFF
+      - -DWITH_PCSC=OFF
+      - -DWITH_KRB5=OFF
+      - -DWITH_MANPAGES=OFF
+      - -DCHANNEL_URBDRC=OFF
+      - -DWITH_PULSE=ON
+      - -DWITH_FFMPEG=ON
+      - -DWITH_SWSCALE=ON
+    cleanup: [/include, /lib/cmake, /lib/pkgconfig]
+    sources:
+      - type: archive
+        url: https://github.com/FreeRDP/FreeRDP/releases/download/3.33.1/freerdp-3.33.1.tar.gz
+        sha256: 4431bbf04d370545cfe2924b9d9f116b95c90c64ff156b2550bbaf82d34e7124
   - name: ony
     buildsystem: simple
     build-commands:
-      - cargo build --locked --release -p ony-app
+      # For the build only: it stays in the build folder.
+      - ./rust-toolchain/install.sh --prefix="$PWD/rust" --components=cargo,rustc,rust-std-$FLATPAK_ARCH-unknown-linux-gnu --disable-ldconfig
+      - PATH="$PWD/rust/bin:$PATH" CARGO_HOME="$PWD/cargo" cargo build --locked --release -p ony-app
       - install -Dm755 target/release/ony /app/bin/ony
       - install -Dm644 packaging/linux/app.ony.Ony.desktop /app/share/applications/app.ony.Ony.desktop
       - install -Dm644 packaging/linux/app.ony.Ony.metainfo.xml /app/share/metainfo/app.ony.Ony.metainfo.xml
@@ -48,3 +71,16 @@ modules:
     sources:
       - type: dir
         path: ../..
+        # Build output: many GB, and none of it goes in.
+        skip: [target, dist, .git, vcpkg_installed]
+      # Rust as rust-toolchain.toml pins it; the SDK's own is often older than Ony needs.
+      - type: archive
+        only-arches: [x86_64]
+        dest: rust-toolchain
+        url: https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+      - type: archive
+        only-arches: [aarch64]
+        dest: rust-toolchain
+        url: https://static.rust-lang.org/dist/rust-1.100.1-aarch64-unknown-linux-gnu.tar.xz
+        sha256: 480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153

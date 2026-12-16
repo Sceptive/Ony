@@ -25,8 +25,8 @@ folded into it, or into the phase sign-offs, as the work is scheduled.
 **What is still unchecked.** Everything a person would do with the running app — opening a
 file, SSH with a password and with a key, SFTP, the terminal, the editor, settings,
 Quick Connect — because the OculiX suite does not run on Linux (3.3) and this was one machine,
-one distribution, one card, and XWayland rather than a real X11 session. Nor has any package
-been built or installed (3.4).
+one distribution, one card, and XWayland rather than a real X11 session. The x86_64
+packages have since been built and started (3.4).
 
 ## What already works
 
@@ -46,9 +46,15 @@ been built or installed (3.4).
 - **RDP sessions**, since 2026-12-10: see the fixed note under gap 2 below.
 - **Degrading, not crashing.** An HTTP/HTTPS tab says "Web pages cannot be shown in this
   version" (`Ony.Web.Unavailable`); nothing crashes where a feature is missing.
-- **Packaging is written:** `.deb` (cargo-deb metadata in `crates/ony-app/Cargo.toml`),
-  AppImage (linuxdeploy) and Flatpak (`packaging/linux/app.ony.Ony.yml`), all through
-  `scripts/package-linux.sh`. None of it has been run.
+- **Packaging is written:** AppImage (linuxdeploy), `.deb`, `.rpm` and Arch package (nfpm) and
+  Flatpak (`packaging/linux/app.ony.Ony.yml`), all through `scripts/package-linux.sh`, and
+  released, unsigned, with `scripts/release-linux.sh`. All but the Flatpak carry FreeRDP and
+  OpenSSL with them: in December 2026 Fedora 45 and Arch have OpenSSL 4 where Debian 13 and
+  Ubuntu have 3, so no one build fits every distribution's own. The Flatpak builds FreeRDP
+  itself. Since 2026-12-16 the x86_64 ones are built, and each installs and starts: the first
+  four in clean containers of Debian 13, Ubuntu 24.04 and 26.04, Fedora, openSUSE Tumbleweed
+  and Arch (`scripts/try-linux-packages.sh`), the Flatpak on Ubuntu 24.04. Not yet tried: a real
+  desktop and card, connections from an installed package, and aarch64.
 - **No updater, on purpose:** updates come from the package manager, AppImageUpdate or
   Flatpak (`ony-update` is a stub off macOS and Windows).
 
@@ -132,8 +138,8 @@ been built or installed (3.4).
   as macOS (`ldd` beside `otool`); `build/deps.env` lists FreeRDP and OpenSSL for all four
   package managers; the desktop entry and the metainfo say RDP.
 - **Left for later, and why:** clipboard sharing and the remote pointer (2.3), the system's
-  trust store (2.4), and the Flatpak, whose runtime has no FreeRDP — its manifest now says
-  so, and the `.deb` and the AppImage take FreeRDP from the system.
+  trust store (2.4). The Flatpak's runtime has no FreeRDP, so its manifest builds one
+  (2026-12-16).
 
 Note, so that nobody fixes more than this: the terminal, the editor and the tree use GPUI's
 own clipboard (`cx.write_to_clipboard`), so copy and paste work on Linux today. `clipboard.rs`
@@ -147,7 +153,7 @@ something that says the desktop's clipboard has changed without reading it on ev
 | 3.1 | **The secret store is on by default off macOS** (`DEFAULT_ENABLED`), and the first read happens while the file is opened at start-up (`startup::open`). On a desktop with no Secret Service — a minimal Wayland session without gnome-keyring, say — that call fails, or waits on a D-Bus timeout before the window appears. The error is printed to stderr, or shown only when "Remember" is ticked. The machine this was checked on runs gnome-keyring, so the start-up path without a store was not exercised. | `crates/ony-platform/src/secrets.rs`, `crates/ony-app/src/startup.rs` |
 | 3.2 | **No screenshots on Linux.** `Window::render_to_image` has no Linux implementation in `gpui-pre` (the platform default bails with "not implemented for this platform"), so the `screenshot` feature, which the documentation images and the GUI suite's reference pictures come from, works on macOS only. | `gpui-pre-linux` 0.3.16 |
 | 3.3 | **The GUI suite is macOS-only**, although AGENTS.md says it runs on macOS, Linux X11 and Windows: `gui-tests.sh` exits on anything but Darwin, `OnyLibrary.py` reads its pictures from `tests/gui/images/macos` and defaults its shortcuts to Cmd. | `scripts/gui-tests.sh`, `tests/gui/OnyLibrary.py` |
-| 3.4 | **The packages have never been built or installed.** The Flatpak manifest says itself that whether `ssh` is in the freedesktop 24.08 runtime has not been tried, and that the SFTP file manager sees none of the person's folders there until the sandbox is opened to them; the AppImage must carry or declare libxkbcommon, the xcb libraries and Wayland; the `.deb` depends only on `$auto, openssh-client`. ~~The desktop file claims `MimeType=application/xml`, which is every XML file on the machine.~~ **Fixed 2026-12-12:** `packaging/linux/app.ony.Ony.mime.xml` declares `application/vnd.ony.connections+yaml` for `*.ony`, and the desktop file claims that instead. Installed by the packaging script, the Flatpak manifest and the `.deb`. The packages themselves are still unbuilt. | `scripts/package-linux.sh`, `packaging/linux/*` |
+| 3.4 | ~~**The packages have never been built or installed.**~~ **Built and started for x86_64, 2026-12-16** ([LINUX_RELEASE.md](LINUX_RELEASE.md)); aarch64 has not been. Runtime 26.08 has `ssh`. Still open: in the Flatpak, the SFTP file manager sees none of the person's folders there until the sandbox is opened to them. ~~The desktop file claims `MimeType=application/xml`, which is every XML file on the machine.~~ **Fixed 2026-12-12:** `packaging/linux/app.ony.Ony.mime.xml` declares `application/vnd.ony.connections+yaml` for `*.ony`, and the desktop file claims that instead. Installed by the packaging script, the Flatpak manifest and the `.deb`. | `scripts/package-linux.sh`, `packaging/linux/*` |
 | 3.5 | The app's own 110 `Ony.*` strings exist in English only, and every non-macOS label is in that set ("Ctrl+Shift+W closes the tab", "the system's secret store"), so a Romanian or Turkish interface on Linux falls back to English exactly where the platform differs. | `resources/*.lproj` |
 
 ## The plan

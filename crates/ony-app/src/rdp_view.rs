@@ -67,16 +67,22 @@ const KEEP_AWAKE_POLL: Duration = Duration::from_millis(20);
 pub fn init(cx: &mut App) {
     ony_platform::key_events::install();
     // In the app bundle the legacy provider sits in Contents/Frameworks; a build run from
-    // target/ finds Homebrew's through OpenSSL's own path. On Linux the system's OpenSSL
-    // knows where its own modules are, and on Windows the provider is inside the static
-    // libcrypto (vcpkg.json), so there is nothing to point it at.
-    #[cfg(target_os = "macos")]
-    let bundled = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.join("Frameworks")))
-        .filter(|d| d.join("legacy.dylib").exists());
-    #[cfg(not(target_os = "macos"))]
-    let bundled: Option<std::path::PathBuf> = None;
+    // target/ finds Homebrew's through OpenSSL's own path. The Linux packages carry their
+    // OpenSSL too, with its modules in lib/ossl-modules (scripts/package-linux.sh); a build
+    // run from target/, and the Flatpak, use the system's, which knows where its own are. On
+    // Windows the provider is inside the static libcrypto (vcpkg.json), so there is nothing to
+    // point it at.
+    let bundled = if cfg!(target_os = "macos") {
+        Some(("Frameworks", "legacy.dylib"))
+    } else if cfg!(target_os = "linux") {
+        Some(("lib/ossl-modules", "legacy.so"))
+    } else {
+        None
+    }
+    .and_then(|(folder, module)| {
+        let dir = std::env::current_exe().ok()?.parent()?.parent()?.join(folder);
+        dir.join(module).exists().then_some(dir)
+    });
     ony_rdp::init_crypto(bundled.as_deref());
     let logs = log_folder();
     let on = Prefs::global(cx).diagnostic_logging();
