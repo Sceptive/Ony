@@ -540,10 +540,7 @@ or light as the system is, with colours from enkia's Tokyo Night (MIT).
 ## About Sceptive
 
 <a href="https://www.sceptive.com/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/sceptive/logo-white.png">
-    <img src="docs/sceptive/logo.png" alt="Sceptive" height="41">
-  </picture>
+  <img src="docs/sceptive/logo-on-white.png" alt="Sceptive" height="61">
 </a>
 
 Ony is developed by [**Sceptive LLC**](https://www.sceptive.com/). Sceptive helps organizations
