@@ -212,7 +212,9 @@ mod tests {
         let password = r#"a" & echo INJECTED & "b!c^d%e;$(x)'"#;
         let text = run("echo [%Name%] [%Password%]", &macros(), password);
         assert!(text.contains(password), "the password as it is: {text}");
-        assert!(text.contains("[x; rm -rf ~ & del %Password%]"), "the name as it is: {text}");
+        // cmd's echo prints the quotes around the reference too; sh takes them off.
+        let name = if cfg!(windows) { r#"["x; rm -rf ~ & del %Password%"]"# } else { "[x; rm -rf ~ & del %Password%]" };
+        assert!(text.contains(name), "the name as it is: {text}");
         assert!(!text.lines().any(|l| l.trim() == "INJECTED"), "nothing in the password ran: {text}");
         // The line reached the shell as written: quoting it for the C runtime, which cmd does
         // not read, would have put a backslash before each quote.
