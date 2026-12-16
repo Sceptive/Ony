@@ -535,6 +535,58 @@ async fn quick_connect_has_the_keyboard_after_the_password(cx: &mut TestAppConte
     cx.run_until_parked();
 }
 
+/// Cancel in the new-file dialog writes nothing. With other windows open, the new file's window
+/// goes away; as the only window, as on first launch, it stays, empty, so Ony does not quit.
+#[gpui_kit::test]
+async fn cancelling_the_new_file_keeps_the_only_window(cx: &mut TestAppContext) {
+    setup(cx);
+    async fn new_file(cx: &mut TestAppContext, name: &str) -> (std::path::PathBuf, AnyWindowHandle, Entity<Workspace>) {
+        let path = profile().join(name);
+        let _ = std::fs::remove_file(&path);
+        let started = crate::startup::create(&path);
+        let mut view = None;
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let ws = cx.new(|cx| Workspace::new(started, window, cx));
+                view = Some(ws.clone());
+                Root::new(ws, window, cx)
+            })
+            .into();
+        cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+        (path, window, view.expect("the window's workspace"))
+    }
+    let cancel = |cx: &mut TestAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>| {
+        cx.update_window(window, |_, window, cx| {
+            if ws.update(cx, |w, cx| w.cancel_create(window, cx)) {
+                window.close_dialog(cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+
+    // Another window is open: the new file's goes away.
+    let (first, _) = open(cx, &locked_file("cancel-create-other.ony"));
+    let (path, window, ws) = new_file(cx, "cancel-create-second.ony").await;
+    cancel(cx, window, &ws);
+    assert!(!path.exists(), "nothing written");
+    assert!(cx.update_window(window, |_, _, _| ()).is_err(), "the new file's window is closed");
+    cx.update_window(first, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+
+    // The only window: it stays, with no file and no dialog.
+    let (path, window, ws) = new_file(cx, "cancel-create-only.ony").await;
+    cancel(cx, window, &ws);
+    assert!(!path.exists(), "nothing written");
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1, "the window stays");
+    assert!(!cx.update_window(window, |_, w, cx| w.has_active_dialog(cx)).unwrap(), "the dialog closed");
+    assert!(cx.update(|cx| ws.read(cx).is_empty_window()), "an empty window, which a file opened next replaces");
+    assert!(cx.update(|cx| !ws.read(cx).to_create), "not asked again");
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// Quick Connect's tooltip names the ways in, and the Tabs that open the switcher as
 /// Settings have them: twice, three times, or off.
 #[::core::prelude::v1::test]
