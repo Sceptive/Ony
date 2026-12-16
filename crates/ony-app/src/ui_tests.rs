@@ -993,12 +993,11 @@ async fn ctrl_r_offers_to_reconnect_a_terminal_that_does_not_answer(cx: &mut Tes
     let (path, _) = file_with_connection("unanswered.ony");
     let (window, ws) = open(cx, &path);
     cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
-    // A program that prints once and then answers nothing, as a hung connection does.
-    let tool = crate::prefs::ExternalTool {
-        id: "T".into(),
-        name: "Quiet".into(),
-        command_line: "stty -echo; echo ready; sleep 60".into(),
-    };
+    // A program that prints once and then answers nothing, as a hung connection does. On
+    // Windows ping is what waits: cmd has no sleep, and timeout needs a console to read.
+    let quiet =
+        if cfg!(windows) { "echo ready& ping -n 60 127.0.0.1 >nul" } else { "stty -echo; echo ready; sleep 60" };
+    let tool = crate::prefs::ExternalTool { id: "T".into(), name: "Quiet".into(), command_line: quiet.into() };
     cx.update_window(window, |_, window, cx| {
         ws.update(cx, |w, cx| {
             let node = w.doc.as_ref().unwrap().cons().roots()[0];
