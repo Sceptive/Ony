@@ -8,7 +8,7 @@ checks, packages and test runs come later. Each line says how it was checked and
 | Check | Command | State |
 |---|---|---|
 | Format, clippy (`-D warnings`), every test: unit, sshd integration, GPUI view tests | `scripts/build.sh --debug --test` | passes here, 2026-12-09 (120 tests) |
-| CI on macOS | GitHub Actions, run by hand (`workflow_dispatch`) | passed on 2026-12-13 (macOS and Ubuntu); the last run on `main`, 2026-12-14, was cancelled: run it again |
+| CI on macOS | GitHub Actions, run by hand (`workflow_dispatch`) | passed on 2026-12-13 (macOS and Ubuntu). The workflows were removed on 2026-12-16: builds and checks are local since |
 
 ## GUI suite (OculiX)
 

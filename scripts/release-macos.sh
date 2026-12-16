@@ -4,8 +4,9 @@
 #
 # Makes a macOS release on this Mac: Ony.app signed with the Developer ID of ONY_TEAM_ID and
 # Sparkle inside, the DMG notarized and stapled, the DMG signed for Sparkle, and appcast.xml
-# with the new version added. With --publish it then uploads the DMG to a GitHub release of
-# the public releases repository and pushes the feed there (served by GitHub Pages).
+# with the new version added. With --publish it then makes a GitHub release of this repository
+# with the DMG, tagged on the commit it was built from, and pushes the feed to the feed
+# repository, whose GitHub Pages serve it.
 #
 #   scripts/release-macos.sh             build, sign, notarize; the feed is left in target/
 #   scripts/release-macos.sh --publish   the same, then upload and push
@@ -19,7 +20,9 @@
 # Settings, from the environment:
 #   ONY_TEAM_ID         default GBWF586RFG
 #   ONY_NOTARY_PROFILE  default ony-notary
-#   ONY_RELEASES_REPO   default Sceptive/Ony-releases
+#   ONY_RELEASES_REPO   where the release and its DMG go; default Sceptive/Ony (public)
+#   ONY_FEED_REPO       where the feed goes; default Sceptive/Ony-releases. Its address is
+#                       in every copy shipped (SUFeedURL), so it does not move.
 
 set -euo pipefail
 
@@ -38,9 +41,10 @@ esac
 
 team=${ONY_TEAM_ID:-GBWF586RFG}
 profile=${ONY_NOTARY_PROFILE:-ony-notary}
-repo=${ONY_RELEASES_REPO:-Sceptive/Ony-releases}
-owner=${repo%%/*}
-name=${repo#*/}
+repo=${ONY_RELEASES_REPO:-Sceptive/Ony}
+feed_repo=${ONY_FEED_REPO:-Sceptive/Ony-releases}
+owner=${feed_repo%%/*}
+name=${feed_repo#*/}
 pages="https://$(echo "$owner" | tr '[:upper:]' '[:lower:]').github.io/$name"
 appcast_url="$pages/appcast.xml"
 
@@ -66,6 +70,20 @@ arch=$(uname -m)
 tag="v$version"
 dmg="dist/Ony-$version-macos-$arch.dmg"
 dmg_url="https://github.com/$repo/releases/download/$tag/$(basename "$dmg")"
+commit=$(git rev-parse HEAD)
+
+if $publish; then
+    # Before the build and Apple's notarization, which take a while: what would stop the end.
+    step "Checking where $tag goes"
+    [ "$(gh repo view "$repo" --json visibility --jq .visibility)" = PUBLIC ] \
+        || die "$repo is not public: its downloads would need a GitHub login, which Sparkle has not"
+    git fetch --quiet origin
+    [ -n "$(git branch -r --contains "$commit")" ] || die "$commit is not pushed: push it first"
+    ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1 || die "$repo already has a release $tag"
+    ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1 \
+        || die "the tag $tag is already there: set a new version in Cargo.toml"
+    echo "release $tag in $repo on $(git rev-parse --short "$commit"), feed in $feed_repo"
+fi
 
 step "Packaging, signing and notarizing"
 ONY_SIGN_IDENTITY="$identity" ONY_NOTARY_PROFILE="$profile" \
@@ -86,7 +104,7 @@ work=target/ony-releases
 if $publish; then
     rm -rf "$work"
     # Over SSH, as this repository is pushed: the gh login may not be the one that can push.
-    git clone --quiet --depth 1 "git@github.com:$repo.git" "$work"
+    git clone --quiet --depth 1 "git@github.com:$feed_repo.git" "$work"
 else
     mkdir -p "$work"
 fi
@@ -129,9 +147,11 @@ if ! $publish; then
 fi
 
 step "Publishing $tag to $repo"
-gh release view "$tag" --repo "$repo" >/dev/null 2>&1 && die "$repo already has a release $tag"
-gh release create "$tag" "$dmg" --repo "$repo" --title "Ony $version" \
-    --notes "Ony $version for macOS on Apple silicon (build $build, $(git rev-parse --short HEAD))."
+# The tag is made by the release, on the commit the DMG was built from.
+gh release create "$tag" "$dmg" --repo "$repo" --target "$commit" --title "Ony $version" \
+    --notes "Ony $version for macOS on Apple silicon (build $build, $(git rev-parse --short "$commit"))."
+git fetch --quiet --tags origin
+step "Pushing the feed to $feed_repo"
 git -C "$work" add appcast.xml
 git -C "$work" commit -q -m "Ony $version (build $build)"
 git -C "$work" push -q
