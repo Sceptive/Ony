@@ -63,11 +63,12 @@ fn a_chosen_password_has_to_be_a_real_one() {
     assert_eq!(master_password::validate_chosen(" mR3m "), Err(PolicyError::BuiltInPassword));
     // Only the entropy counts: no length rule, no rule on the kinds of character.
     assert_eq!(master_password::validate_chosen("short1"), Err(PolicyError::TooWeak(31)));
-    assert_eq!(master_password::validate_chosen("short-1"), Ok(()));
+    assert_eq!(master_password::validate_chosen("short-1"), Err(PolicyError::TooWeak(42)));
     assert_eq!(master_password::validate_chosen("onlyletterspassword"), Ok(()));
-    assert_eq!(master_password::validate_chosen("Ab1$xY9!"), Ok(()));
-    assert_eq!(master_password::validate_chosen("123456789012"), Err(PolicyError::TooWeak(39)));
-    assert_eq!(master_password::validate_chosen("1234567890123"), Ok(()));
+    assert_eq!(master_password::validate_chosen("Ab1$xY9!"), Err(PolicyError::TooWeak(52)));
+    // The 64-bit line: 19 digits are 10^19, 63.1 bits; 20 are 66.4.
+    assert_eq!(master_password::validate_chosen("1234567890123456789"), Err(PolicyError::TooWeak(63)));
+    assert_eq!(master_password::validate_chosen("12345678901234567890"), Ok(()));
     assert_eq!(master_password::validate_chosen("correct horse 42"), Ok(()));
 }
 

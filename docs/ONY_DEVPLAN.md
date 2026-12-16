@@ -351,7 +351,7 @@ Nothing compares Ony with mRemoteNXT any more: the script, the CI job and `--dum
   - A dialog shows it **once**, with Copy and "Save to file…", so it can be typed into mRemoteNG.
   - `Protected` is always `ThisIsProtected`.
 - **There is no "use default password" option**, and `mR3m` is rejected if a user types it as a new password.
-- **Changing the password** offers "Generate new random password" as the main action. A password the user types is allowed only with at least 40 bits of entropy, computed as Forgiva Integrator's `Entropy.java` does (`floor(log2(pool^length))`); there is no length or character-mix rule.
+- **Changing the password** offers "Generate new random password" as the main action. A password the user types is allowed only with at least 64 bits of entropy (40 until 2026-12-16), computed as Forgiva Integrator's `Entropy.java` does (`floor(log2(pool^length))`); there is no length or character-mix rule.
 - **Opening a file sealed with `mR3m`**, or a legacy file:
   - Ony reads it to stay compatible, then asks right away: **"Protect this file with a new random password?"**
   - **Yes:** generate a password, store and show it, re-seal with the ported `resealSecrets` / `upgradeLegacyEncryption`, and save.
