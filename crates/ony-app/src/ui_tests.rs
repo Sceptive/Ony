@@ -3060,3 +3060,54 @@ mod vnc {
         });
     }
 }
+
+/// Return in a question gives the answer whose button has the keyboard, which starts on the
+/// one that changes nothing, or on the primary one: never on Delete or Stop as the first
+/// button. It used to go to the dialog, which closed with no answer, so that Return on "Stop
+/// the work under way?" neither stopped the work nor closed the tab.
+#[gpui_kit::test]
+async fn return_in_a_question_gives_the_answer_with_the_keyboard(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = locked_file("return.xml");
+    let (window, _ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+    cx.update_window(window, |_, w, cx| w.close_dialog(cx)).unwrap();
+    // Each round: the answers' styles, the keys pressed, and the answer they give.
+    let rounds: [(&[Style], &[&str], usize); 3] = [
+        (&[Style::Danger, Style::Plain], &["enter"], 2),
+        (&[Style::Danger, Style::Plain], &["shift-tab", "enter"], 1),
+        (&[Style::Plain, Style::Primary, Style::Plain], &["enter"], 2),
+    ];
+    for (styles, keys, expected) in rounds {
+        let ran = Rc::new(Cell::new(0));
+        cx.update_window(window, |_, w, cx| {
+            let choices = styles
+                .iter()
+                .enumerate()
+                .map(|(i, style)| {
+                    let r = ran.clone();
+                    let c = Choice::new(format!("Answer {i}"), *style, move |_, _| r.set(i + 1));
+                    if *style == Style::Plain && styles.len() == 2 {
+                        c.on_escape()
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            dialogs::ask(w, cx, "Question", "body", choices);
+        })
+        .unwrap();
+        cx.wait_for(window, Duration::from_secs(2), |w, cx| w.has_active_dialog(cx)).await;
+        cx.run_until_parked();
+        for key in keys {
+            cx.update_window(window, |_, w, cx| {
+                w.render_frame(cx);
+                w.press(key, cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        cx.wait_for(window, Duration::from_secs(2), |w, cx| !w.has_active_dialog(cx)).await;
+        assert_eq!(ran.get(), expected, "{keys:?} with {} answers", styles.len());
+    }
+}

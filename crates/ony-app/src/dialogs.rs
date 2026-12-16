@@ -7,6 +7,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::*;
 use gpui_kit::*;
@@ -59,11 +60,57 @@ pub fn ask(
     // there is (OK). A dialog with neither just closes on Escape.
     let on_escape =
         choices.iter().find(|c| c.escape).or(if choices.len() == 1 { choices.first() } else { None }).cloned();
-    window.open_dialog(cx, move |dialog, _, _| {
-        let on_escape = on_escape.clone();
+    // Return gives the answer whose button has the keyboard, and the keyboard starts on the
+    // default answer, as in a Mac's alerts: the primary one, or else the one that changes
+    // nothing. Never the first button as such, which is often Delete or Trust. (Without
+    // this, Return went to the dialog, which closed with no answer at all.)
+    let handles: Rc<Vec<FocusHandle>> = Rc::new(choices.iter().map(|_| cx.focus_handle()).collect());
+    let default = default_answer(&choices);
+    let choices: Rc<Vec<Choice>> = Rc::new(choices);
+    {
+        let (handles, choices) = (handles.clone(), choices.clone());
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (focus, answers) = (handles.clone(), choices.clone());
+            let on_ok = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let at = focus.iter().position(|h| h.is_focused(window)).or(default);
+                window.close_dialog(cx);
+                if let Some(c) = at.and_then(|i| answers.get(i)) {
+                    (c.run)(window, cx);
+                }
+                // Closed above, before the answer, which may open another dialog.
+                false
+            };
+            question(dialog, title.clone(), body.clone(), &choices, &handles, on_escape.clone()).on_ok(on_ok)
+        });
+    }
+    if let Some(h) = default.and_then(|i| handles.get(i)).cloned() {
+        // After the dialog has put the keyboard where it puts it on opening.
+        window.defer(cx, move |window, cx| window.focus(&h, cx));
+    }
+}
+
+/// The answer Return gives while the keyboard is on no button: the primary one, else the one
+/// Escape gives, else the only one.
+fn default_answer(choices: &[Choice]) -> Option<usize> {
+    choices
+        .iter()
+        .position(|c| c.style == Style::Primary)
+        .or_else(|| choices.iter().position(|c| c.escape))
+        .or(if choices.len() == 1 { Some(0) } else { None })
+}
+
+fn question(
+    dialog: Dialog,
+    title: SharedString,
+    body: SharedString,
+    choices: &[Choice],
+    handles: &[FocusHandle],
+    on_escape: Option<Choice>,
+) -> Dialog {
+    {
         let buttons = choices.iter().enumerate().map(|(i, c)| {
             let c = c.clone();
-            let b = Button::new(("choice", i)).label(c.label.clone());
+            let b = Button::new(("choice", i)).label(c.label.clone()).track_focus(&handles[i]);
             let b = match c.style {
                 Style::Primary => b.primary(),
                 Style::Danger => b.danger(),
@@ -95,5 +142,5 @@ pub fn ask(
                     // the dialog's edge.
                     .child(div().flex().flex_wrap().justify_end().gap_2().pt_2().children(buttons)),
             )
-    });
+    }
 }
