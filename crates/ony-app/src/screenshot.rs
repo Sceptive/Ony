@@ -24,7 +24,8 @@
 //! - ONY_SCREENSHOT_UNLOCK: typed into the unlock dialog, then Unlock; ONY_SCREENSHOT_REMEMBER=0
 //!   unticks "Remember" first.
 //! - ONY_SCREENSHOT_CHANGE: `Name:Attribute=Value`, set on that connection after the tabs
-//!   open, as an edit in the editor would.
+//!   open, as an edit in the editor would; several separated by `;`. A `Password` is sealed
+//!   with the file's key, as the editor seals it.
 //! - ONY_SCREENSHOT_APPEARANCE: "light" or "dark", over the system's, for Tokyo Night Light or
 //!   Tokyo Night.
 //! - ONY_SCREENSHOT_DB_PASSWORD: put in the active database tab's sign-in form, then Connect;
@@ -235,17 +236,37 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                         .update(cx, |_, window, cx| view.update(cx, |w, cx| w.open_named(name.trim(), window, cx)))?;
                 }
             }
-            if let Some((name, change)) = std::env::var("ONY_SCREENSHOT_CHANGE").ok().and_then(|c| {
-                let (name, rest) = c.split_once(':')?;
-                let (k, v) = rest.split_once('=')?;
-                Some((name.to_owned(), (k.to_owned(), v.to_owned())))
-            }) {
+            let changes: Vec<(String, String, String)> = std::env::var("ONY_SCREENSHOT_CHANGE")
+                .unwrap_or_default()
+                .split(';')
+                .filter_map(|c| {
+                    let (name, rest) = c.split_once(':')?;
+                    let (k, v) = rest.split_once('=')?;
+                    Some((name.trim().to_owned(), k.trim().to_owned(), v.to_owned()))
+                })
+                .collect();
+            for (name, k, v) in changes {
                 window.update(cx, |_, _, cx| {
                     view.update(cx, |w, cx| {
-                        if let Some(n) = w.find_named(&name) {
-                            let (k, v) = change.clone();
-                            w.change(move |c| c.get_mut(n).unwrap().set_attr(k, v), cx);
-                        }
+                        let Some(n) = w.find_named(&name) else { return };
+                        let v = if k == "Password" {
+                            match w.doc.as_ref().map(|d| d.encrypt_secret(&v)) {
+                                Some(Ok(sealed)) => sealed,
+                                _ => return,
+                            }
+                        } else {
+                            v
+                        };
+                        w.change(
+                            move |c| {
+                                let node = c.get_mut(n).unwrap();
+                                if k == "Password" {
+                                    node.set_attr("InheritPassword", "false");
+                                }
+                                node.set_attr(k, v);
+                            },
+                            cx,
+                        );
                     })
                 })?;
             }
