@@ -40,7 +40,7 @@
 //!   are written there (frame-NNNN.png and frames.ffconcat, which ffmpeg reads with the time
 //!   each frame stays) while the script runs, after everything above and before the final
 //!   picture. The script is steps separated by `|`: `wait:<ms>`, `key:<keystroke>`,
-//!   `type:<text>` (one character at a time, \n as Enter), `open:<name>`, `quick:<text>`, `ask:<text>` (typed into Quick Connect, then Return: its questions), `hover:<x>,<y>` (the pointer there, in window points),
+//!   `type:<text>` (one character at a time, \n as Enter), `open:<name>`, `quick:<text>`, `ask:<text>` (typed into Quick Connect, then Return: its questions), `hover:<x>,<y>` (the pointer there, in window points), `click:<x>,<y>` (a left click there),
 //!   `protocol:<name>` (Quick Connect's protocol), `expand` (every folder), `switcher`, `sql:<text>` (put in the database tab
 //!   and run).
 
@@ -106,6 +106,27 @@ async fn record(
                     gpui_kit::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() };
                 window.update(cx, |_, window, cx| {
                     window.dispatch_event(gpui_kit::PlatformInput::MouseMove(event), cx);
+                })?;
+            }
+            "click" => {
+                // A left click at x,y (window points): a button, or a menu and then its item.
+                let (x, y) = arg.trim().split_once(',').unwrap_or(("0", "0"));
+                let at = point(px(x.trim().parse().unwrap_or(0.)), px(y.trim().parse().unwrap_or(0.)));
+                let modifiers = gpui_kit::Modifiers::default();
+                let button = gpui_kit::MouseButton::Left;
+                window.update(cx, |_, window, cx| {
+                    let moved = gpui_kit::MouseMoveEvent { position: at, pressed_button: None, modifiers };
+                    window.dispatch_event(gpui_kit::PlatformInput::MouseMove(moved), cx);
+                    let down = gpui_kit::MouseDownEvent {
+                        button,
+                        position: at,
+                        modifiers,
+                        click_count: 1,
+                        first_mouse: false,
+                    };
+                    window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
+                    let up = gpui_kit::MouseUpEvent { button, position: at, modifiers, click_count: 1 };
+                    window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
                 })?;
             }
             "type" => {
