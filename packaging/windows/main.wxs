@@ -93,13 +93,13 @@
             <?endif ?>
         </Feature>
         <!-- Starts Ony once it is installed, a new version over an old one included, and so after
-             an update too. Through Explorer, so that Ony runs as the person and not with the
-             installer's rights. Only for someone who opened the MSI (UILevel 5), not for a silent
+             an update too. As the person who opened the MSI (Impersonate), not with the rights
+             the installer was given. Only for someone who opened the MSI (UILevel 5), not for a silent
              install (/quiet, /passive), a repair or an uninstall. Ony not starting does not undo
-             the installation. -->
-        <SetProperty Id="WixUnelevatedShellExecTarget" Value="[#OnyExeFile]" Sequence="execute"
+             the installation, and light does not check that WixCA has the entry named here. -->
+        <SetProperty Id="WixShellExecTarget" Value="[#OnyExeFile]" Sequence="execute"
                      After="CostFinalize">NOT Installed</SetProperty>
-        <CustomAction Id="StartOny" BinaryKey="WixCA" DllEntry="WixUnelevatedShellExec"
+        <CustomAction Id="StartOny" BinaryKey="WixCA" DllEntry="WixShellExec"
                       Execute="immediate" Impersonate="yes" Return="ignore" />
         <InstallExecuteSequence>
             <Custom Action="StartOny" After="InstallFinalize">NOT Installed AND UILevel = 5</Custom>
