@@ -20,6 +20,8 @@ it; its address is in every copy shipped, so it stays there. The macOS side is i
    `update.ini`), the MSI's address (in this repository's releases) and its EdDSA signature.
 4. WinSparkle installs a newer version only if the MSI's signature matches the public key of the
    running copy. Someone who could change the feed or the download still cannot ship an update.
+   Ony quits for the installer, which could not replace a running `ony.exe`. With connections open
+   or changes unsaved the installer is not started, and WinSparkle says to try again.
 
 The Authenticode signature is separate: it is what Windows shows as the publisher when the MSI
 is opened, and what SmartScreen goes by. WinSparkle does not need it, but `--publish` does.

@@ -284,9 +284,9 @@ if ($certificate) {
 
 if ($updates) {
     Write-Step 'Signing the MSI for WinSparkle'
-    # Prints: sparkle:edSignature="..." length="..."
+    # Prints the signature in base64, alone.
     $ed = (Invoke-Checked 'winsparkle-tool' { & "$winSparkle\winsparkle-tool.exe" sign --private-key-file $keyFile $msi }) -join ' '
-    if ($ed -notmatch 'sparkle:edSignature="([A-Za-z0-9+/=]+)"') { Stop-Release "winsparkle-tool said: $ed" }
+    if ($ed -notmatch '^\s*([A-Za-z0-9+/]{86}==)\s*$') { Stop-Release "winsparkle-tool said: $ed" }
     $edSignature = $Matches[1]
     if (-not (Test-EdSignature $msi $edSignature $publicKey)) {
         Stop-Release "$keyFile is not the private half of ${publicKeyFile}: installed copies would refuse this update"

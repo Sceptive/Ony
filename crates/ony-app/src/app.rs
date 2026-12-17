@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use futures::StreamExt as _;
 use gpui_kit::*;
 
 use crate::dialogs::{self, Choice, Style};
@@ -138,7 +139,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &About, cx| about(cx));
     cx.on_action(|_: &CheckForUpdates, _| ony_update::check_now());
     // Only in a package made with an update feed; see ony-update.
-    ony_update::start();
+    start_updates(cx);
     // The last window closed: Ony quits, unless the settings keep it running. Checked a moment
     // later, as a window replaced by another closes after the new one opens.
     cx.on_window_closed(|cx, _| {
@@ -159,6 +160,41 @@ pub fn init(cx: &mut App) {
     })
     .detach();
     set_menus(cx);
+}
+
+/// What the updater asks from its own thread.
+enum UpdaterAsks {
+    CanQuit(std::sync::mpsc::Sender<bool>),
+    Quit,
+}
+
+/// Starts the updater, and answers it on the main thread when it installs an update.
+fn start_updates(cx: &mut App) {
+    let (tell, mut asked) = futures::channel::mpsc::unbounded();
+    let tell_quit = tell.clone();
+    ony_update::start(ony_update::Host {
+        can_quit: Box::new(move || {
+            let (reply, answer) = std::sync::mpsc::channel();
+            // Not for ever: quitting stops the updater, and would wait for this thread.
+            tell.unbounded_send(UpdaterAsks::CanQuit(reply)).is_ok()
+                && answer.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
+        }),
+        quit: Box::new(move || {
+            let _ = tell_quit.unbounded_send(UpdaterAsks::Quit);
+        }),
+    });
+    cx.spawn(async move |cx| {
+        while let Some(asks) = asked.next().await {
+            cx.update(|cx| match asks {
+                // With work open the update waits: the installer is not to run beside a question.
+                UpdaterAsks::CanQuit(reply) => {
+                    let _ = reply.send(open_work(cx) == (0, false));
+                }
+                UpdaterAsks::Quit => quit(cx),
+            });
+        }
+    })
+    .detach();
 }
 
 /// The menu bar, in the current language. Called again when the language changes.
@@ -435,12 +471,17 @@ pub fn open_file(cx: &mut App) {
     .detach();
 }
 
+/// How many connections are open, and whether a file has unsaved changes.
+fn open_work(cx: &App) -> (usize, bool) {
+    let all = workspaces(cx);
+    (all.iter().map(|(_, ws)| ws.read(cx).session_count(cx)).sum(), all.iter().any(|(_, ws)| ws.read(cx).is_dirty()))
+}
+
 /// Quit: asks first when connections are open or a file has unsaved changes, as
 /// mRemoteNXT does.
 pub fn quit(cx: &mut App) {
     let all = workspaces(cx);
-    let sessions: usize = all.iter().map(|(_, ws)| ws.read(cx).session_count(cx)).sum();
-    let unsaved = all.iter().any(|(_, ws)| ws.read(cx).is_dirty());
+    let (sessions, unsaved) = open_work(cx);
     for (_, ws) in &all {
         ws.update(cx, |w, cx| w.persist_sessions(cx));
     }
