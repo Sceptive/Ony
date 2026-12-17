@@ -37,9 +37,14 @@ that copies over SFTP in every direction, from one server to another included.
 > It **imports** existing mRemoteNG and mRemoteNXT files: open a `confCons.xml` and Ony
 > converts it to a `.ony` beside it, leaving the original untouched.
 
-**[Download Ony for macOS](https://github.com/Sceptive/Ony/releases/latest)**
-(Apple silicon, macOS 26 or newer). It is signed with Sceptive's Developer ID, notarized by
-Apple, and updates itself.
+**[Download Ony](https://github.com/Sceptive/Ony/releases/latest)**: every installer is under
+**Assets** on the release page, with a `.sha256` file of checksums for each system.
+
+| System | File | Notes |
+|---|---|---|
+| macOS | `Ony-<version>-macos-arm64.dmg` | Apple silicon, macOS 26 or newer. Signed with Sceptive's Developer ID, notarized by Apple, and updates itself. |
+| Windows | `Ony-<version>-windows-x64.msi` | x64. Updates itself. Not yet code-signed, so Windows asks before it runs the installer. |
+| Linux | `.AppImage`, `.flatpak`, `.deb`, `.rpm` or `.pkg.tar.zst` | x86_64, unsigned. Updates come from the package manager, AppImageUpdate or Flatpak. Which distributions each was tried on is in [docs/LINUX_SUPPORT.md](docs/LINUX_SUPPORT.md). |
 
 Ony follows the system's appearance, in Tokyo Night dark or light:
 
