@@ -32,7 +32,9 @@ pub(crate) const PASSWORD: &str = "ui-Test-Password-4r7q";
 pub(crate) fn profile() -> &'static PathBuf {
     static PROFILE: OnceLock<PathBuf> = OnceLock::new();
     PROFILE.get_or_init(|| {
-        raise_open_file_limit();
+        // The tests run side by side, and each RDP session and test server holds sockets and
+        // WinPR's event pipes: under macOS's default of 256 sessions could not be made.
+        ony_platform::limits::raise_open_file_limit();
         let dir = std::env::temp_dir().join(format!("ony-ui-tests-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a profile folder");
         std::env::set_var("ONY_TEST_PROFILE", &dir);
@@ -45,45 +47,6 @@ pub(crate) fn profile() -> &'static PathBuf {
         dir
     })
 }
-
-/// How many files the test process may have open, at least: the tests run side by side, and
-/// each RDP session and test server holds sockets and WinPR's event pipes. Under macOS's
-/// default of 256 for a shell, sessions could not be made ("CreateEvent failed!", "Couldn't
-/// get socket ip address") and an RDP test failed now and then, whichever ran when the
-/// process was full.
-#[cfg(unix)]
-const OPEN_FILES: u64 = 4096;
-
-/// Raises the process's soft limit on open files to [`OPEN_FILES`], or to the hard limit when
-/// that is lower; never lowers it.
-#[cfg(unix)]
-fn raise_open_file_limit() {
-    #[repr(C)]
-    struct Rlimit {
-        cur: u64,
-        max: u64,
-    }
-    extern "C" {
-        fn getrlimit(resource: std::ffi::c_int, rlim: *mut Rlimit) -> std::ffi::c_int;
-        fn setrlimit(resource: std::ffi::c_int, rlim: *const Rlimit) -> std::ffi::c_int;
-    }
-    #[cfg(target_os = "linux")]
-    const RLIMIT_NOFILE: std::ffi::c_int = 7;
-    #[cfg(not(target_os = "linux"))]
-    const RLIMIT_NOFILE: std::ffi::c_int = 8;
-    let mut limit = Rlimit { cur: 0, max: 0 };
-    // SAFETY: both take a pointer to an rlimit, which is two rlim_t (64-bit on these systems).
-    unsafe {
-        if getrlimit(RLIMIT_NOFILE, &mut limit) == 0 && limit.cur < OPEN_FILES {
-            limit.cur = OPEN_FILES.min(limit.max);
-            setrlimit(RLIMIT_NOFILE, &limit);
-        }
-    }
-}
-
-/// Windows has no such limit on sockets and pipes.
-#[cfg(not(unix))]
-fn raise_open_file_limit() {}
 
 pub(crate) fn setup(cx: &mut TestAppContext) {
     profile();
