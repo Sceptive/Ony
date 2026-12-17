@@ -5774,6 +5774,7 @@ version = "0.1.0-dev.2"
 dependencies = [
  "anyhow",
  "chrono",
+ "embed-resource",
  "futures",
  "gpui-kit",
  "image",

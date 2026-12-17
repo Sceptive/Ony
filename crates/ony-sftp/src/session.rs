@@ -97,7 +97,8 @@ impl Starting {
 
     /// Any program that speaks SFTP on its standard input and output.
     pub fn from_command(mut command: Command) -> Result<Starting> {
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = ony_ssh::exec::without_window(&mut command).spawn()?;
         let said = Said::default();
         if let Some(e) = child.stderr.take() {
             said.collect(e);
