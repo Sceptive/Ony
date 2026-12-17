@@ -48,6 +48,8 @@ mod ui_tests;
 /// `ony [file.xml]`: without a file, the files open when Ony last quit, or the default one
 /// in Ony's configuration folder, created on first start.
 fn main() {
+    // Before anything opens a file; the shells in terminal tabs inherit it.
+    ony_platform::limits::raise_open_file_limit();
     let args: Vec<String> = std::env::args().collect();
     // ssh runs this executable as its askpass program, with only the prompt as argument.
     if std::env::var_os(connect::ASKPASS_MODE).is_some() || args.get(1).map(String::as_str) == Some("--askpass") {

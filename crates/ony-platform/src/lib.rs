@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod cursor;
 pub mod files;
 pub mod key_events;
+pub mod limits;
 pub mod owner;
 pub mod paths;
 pub mod secrets;
