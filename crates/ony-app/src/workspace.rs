@@ -2556,6 +2556,7 @@ impl Workspace {
             let can_change = self.doc.is_some() && editable;
             let can_protect = self.read_only_because() == Some(ReadOnlyReason::BuiltInPassword);
             let can_lock = self.doc.is_some() && !can_protect;
+            let tab_savable = self.active.is_some_and(|id| self.can_save_tab(id));
             // The tab on screen's own commands, which the menu bar has under View.
             let session = match self.active_tab().map(|t| &t.body) {
                 Some(Body::Rdp(v)) => Some((Some(v.clone()), None)),
@@ -2564,6 +2565,7 @@ impl Workspace {
             };
             move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
                 let (a, b, c, d, e) = (this.clone(), this.clone(), this.clone(), this.clone(), this.clone());
+                let (save, save_as, save_tab) = (this.clone(), this.clone(), this.clone());
                 let menu = match session.clone() {
                     None => menu,
                     Some((rdp, vnc)) => {
@@ -2605,6 +2607,22 @@ impl Workspace {
                         },
                     ))
                     .separator()
+                    // As the Mac's File menu has them.
+                    .item(PopupMenuItem::new(t("Menu.Save")).disabled(!can_change).on_click(move |_, _, cx| {
+                        let _ = save.update(cx, |w, cx| w.save_now(cx));
+                    }))
+                    .item(PopupMenuItem::new(t("Ony.Menu.SaveAs")).disabled(!can_change).on_click(move |_, _, cx| {
+                        let _ = save_as.update(cx, |w, cx| w.save_as_now(cx));
+                    }))
+                    .item(PopupMenuItem::new(t("Ony.Menu.SaveTabAsConnection")).disabled(!tab_savable).on_click(
+                        move |_, window, cx| {
+                            let _ = save_tab.update(cx, |w, cx| {
+                                if let Some(id) = w.active {
+                                    w.save_tab_as_connection(id, window, cx);
+                                }
+                            });
+                        },
+                    ))
                     .item(PopupMenuItem::new(t("Ony.Menu.ChangeMasterPassword")).disabled(!can_change).on_click(
                         move |_, window, cx| {
                             let _ = a.update(cx, |w, cx| w.ask_change_password(window, cx));
