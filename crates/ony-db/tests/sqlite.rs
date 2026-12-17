@@ -4,10 +4,11 @@
 //! SQLite through the public API, as the window will use it: a [`Connection`] on its own
 //! thread, awaited. Each test makes its own file.
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_executor::block_on;
 use ony_db::{Column, Connection, Engine, Event, Object, ObjectKind, Run, Target, Value, DEFAULT_LIMIT};
@@ -17,8 +18,22 @@ struct TempFile(PathBuf);
 
 impl Drop for TempFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let _ = std::fs::remove_file(self.0.with_extension("db-journal"));
+        // A dropped connection closes the file on its own thread, a moment later, and Windows
+        // does not remove a file that is open.
+        let end = Instant::now() + Duration::from_secs(10);
+        for path in [self.0.clone(), self.0.with_extension("db-journal")] {
+            while let Err(e) = std::fs::remove_file(&path) {
+                if e.kind() == ErrorKind::NotFound {
+                    break;
+                }
+                if Instant::now() > end {
+                    // Not a second panic while a failed test unwinds: that would abort the rest.
+                    assert!(thread::panicking(), "{} was left behind: {e}", path.display());
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 
@@ -30,6 +45,8 @@ fn database(setup: &str) -> TempFile {
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
+    // Left by a run that was killed, when this process has the number that one had.
+    let _ = std::fs::remove_file(&path);
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(setup).unwrap();
     TempFile(path)
