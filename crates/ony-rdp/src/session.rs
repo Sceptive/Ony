@@ -4,7 +4,9 @@
 //! A running RDP session: `RDPCore` behind a safe handle.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Once};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use ony_engines_sys as sys;
 
@@ -309,15 +311,81 @@ impl Drop for Session {
                 drop(Box::from_raw(shared.0.cast::<Shared>()));
             }
         };
-        if std::thread::Builder::new().name("rdp-free".into()).spawn(free).is_err() {
-            // No thread to be had (the closure went with the failed spawn): wait here
-            // rather than leak a running engine.
-            // SAFETY: as above.
-            unsafe {
-                sys::rdpcore_free(self.core.0);
-                drop(Box::from_raw(self.shared));
+        match std::thread::Builder::new().name("rdp-free".into()).spawn(free) {
+            Ok(thread) => {
+                let mut freeing = lock_freeing();
+                // Those that are done need no wait: dropping their handle lets them go.
+                freeing.retain(|t| !t.is_finished());
+                freeing.push(thread);
+                drop(freeing);
+                wait_at_exit_once();
+            }
+            Err(_) => {
+                // No thread to be had (the closure went with the failed spawn): wait here
+                // rather than leak a running engine.
+                // SAFETY: as above.
+                unsafe {
+                    sys::rdpcore_free(self.core.0);
+                    drop(Box::from_raw(self.shared));
+                }
             }
         }
+    }
+}
+
+// MARK: - Freeing before the process exits
+
+/// The threads freeing closed sessions.
+static FREEING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// How long the process waits, as it exits, for closed sessions to be freed.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+
+fn lock_freeing() -> std::sync::MutexGuard<'static, Vec<JoinHandle<()>>> {
+    FREEING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+extern "C" {
+    fn atexit(callback: extern "C" fn()) -> c_int;
+}
+
+/// A session freed on its own thread could still be in FreeRDP when the process exits, and
+/// exit runs WinPR's cleanup, which frees the loggers FreeRDP writes to as it frees a session:
+/// the process crashed in `WLog_Get`. Handlers registered with `atexit` run in the reverse of
+/// the order they were registered in. This one is registered when the first session is
+/// dropped, after what FreeRDP set up for it registered its own (WinPR's loggers, OpenSSL), so
+/// it runs first, and waits for the sessions to be freed.
+fn wait_at_exit_once() {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| {
+        // SAFETY: registers a function without arguments, which never unwinds.
+        unsafe { atexit(wait_for_closed_sessions_at_exit) };
+    });
+}
+
+extern "C" fn wait_for_closed_sessions_at_exit() {
+    // Unwinding out of an exit handler would abort; a panic here only cuts the wait short.
+    let _ = std::panic::catch_unwind(|| wait_for_closed_sessions(EXIT_WAIT));
+}
+
+/// Waits up to `limit` for the sessions closed so far to be freed: whether they all were.
+fn wait_for_closed_sessions(limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        let (done, running): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *lock_freeing()).into_iter().partition(|t| t.is_finished());
+        for thread in done {
+            let _ = thread.join();
+        }
+        let all_freed = running.is_empty();
+        lock_freeing().extend(running);
+        if all_freed {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
