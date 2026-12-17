@@ -23,6 +23,7 @@ if [ "$(cat "$dest/VERSION" 2>/dev/null)" = "$VERSION" ] && [ -d "$dest/Sparkle.
 fi
 
 # Unpacked in a folder of its own: it is a download until its checksum has been compared.
+mkdir -p "$root/target"
 work=$(mktemp -d "$root/target/sparkle-download.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 archive="$work/Sparkle-$VERSION.tar.xz"
