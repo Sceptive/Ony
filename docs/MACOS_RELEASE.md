@@ -46,6 +46,9 @@ private key means installed copies can never update again; keep its backup.
 
 ## Each release
 
+For a release on macOS, Linux and Windows together, follow [RELEASE_GUIDE.md](RELEASE_GUIDE.md)
+instead. The steps below release this platform on its own.
+
 1. Set the version in `Cargo.toml`, commit, push, and leave the working tree clean.
 2. `scripts/release-macos.sh` builds, signs, notarizes and staples the DMG, signs it for
    Sparkle, and writes the feed with the new version into `target/ony-releases/appcast.xml`.

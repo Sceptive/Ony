@@ -98,6 +98,9 @@ a real machine, its graphics above all. `scripts/try-linux-packages.sh aarch64` 
 
 ## Each release
 
+For a release on macOS, Linux and Windows together, follow [RELEASE_GUIDE.md](RELEASE_GUIDE.md)
+instead. The steps below release this platform on its own.
+
 1. Set the version in `Cargo.toml`, commit, push, and leave the working tree clean.
 2. Run the tests: `scripts/build.sh --test`, or `--test-servers` to include the databases, SFTP
    and VNC servers in Docker. The release script does not run them.
