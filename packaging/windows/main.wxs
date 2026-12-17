@@ -54,7 +54,7 @@
         <DirectoryRef Id="APPLICATIONFOLDER">
             <!-- Ony's own file type. .xml is deliberately left unassociated: it belongs to no
                  one program, and Ony only reads that format anyway. -->
-            <!-- A file type's icon is an installed file (ony.exe has none of its own), not the
+            <!-- A file type's icon is an installed file (the file's own picture), not the
                  Icon element, which is for shortcuts and Apps & features. -->
             <Component Id="OnyIco" Guid="*">
                 <File Id="OnyIcoFile" Source="packaging\windows\Ony.ico" KeyPath="yes" />
@@ -92,5 +92,17 @@
             <ComponentRef Id="Updater" />
             <?endif ?>
         </Feature>
+        <!-- Starts Ony once it is installed, a new version over an old one included, and so after
+             an update too. Through Explorer, so that Ony runs as the person and not with the
+             installer's rights. Only for someone who opened the MSI (UILevel 5), not for a silent
+             install (/quiet, /passive), a repair or an uninstall. Ony not starting does not undo
+             the installation. -->
+        <SetProperty Id="WixUnelevatedShellExecTarget" Value="[#OnyExeFile]" Sequence="execute"
+                     After="CostFinalize">NOT Installed</SetProperty>
+        <CustomAction Id="StartOny" BinaryKey="WixCA" DllEntry="WixUnelevatedShellExec"
+                      Execute="immediate" Impersonate="yes" Return="ignore" />
+        <InstallExecuteSequence>
+            <Custom Action="StartOny" After="InstallFinalize">NOT Installed AND UILevel = 5</Custom>
+        </InstallExecuteSequence>
     </Product>
 </Wix>

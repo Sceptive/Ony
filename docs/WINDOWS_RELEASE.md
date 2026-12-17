@@ -67,6 +67,9 @@ The MSI also installs Microsoft's C runtime (`vcruntime140.dll` and `vcruntime14
 `ony.exe`, which does not start without it and which a new Windows does not have.
 `scripts\package-windows.ps1` takes it from the Visual Studio Build Tools.
 
+The MSI starts Ony when it is done, also after an update, unless it was installed silently
+(`/quiet` or `/passive`).
+
 The script downloads WinSparkle itself, at the version and checksum pinned in it, into
 `target\winsparkle`.
 
