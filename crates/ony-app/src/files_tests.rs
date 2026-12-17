@@ -13,6 +13,7 @@ use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
 use ony_sftp::test_server::{connect, Faults};
 
 use crate::files_view::FilesView;
+use crate::prefs::{Prefs, LAST_FOLDERS};
 use crate::ui_tests::{file_with_connection, open, profile, setup, wait_until};
 use crate::workspace::{Body, Workspace};
 
@@ -45,6 +46,10 @@ impl Shown {
     /// right one on this computer's `right`.
     async fn new(cx: &mut TestAppContext, file: &str, left: &Path, faults: Faults, right: &Path) -> Shown {
         setup(cx);
+        // The tests share a preferences file, and the connection's id is the same in all of them:
+        // without this a pane begins in the folder another test was in last. Only in this test's
+        // copy, which was read by `setup`.
+        cx.update(|cx| cx.global_mut::<Prefs>().remove(LAST_FOLDERS));
         let (path, id) = file_with_connection(file);
         let (window, ws) = open(cx, &path);
         cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;

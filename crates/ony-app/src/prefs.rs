@@ -76,7 +76,7 @@ pub struct SavedFrame {
 pub const DEFAULT_THEME: &str = "Implicit";
 
 /// Folders by connection id, and this computer's under "".
-const LAST_FOLDERS: &str = "filesLastFolders";
+pub(crate) const LAST_FOLDERS: &str = "filesLastFolders";
 
 impl Prefs {
     pub fn load() -> Prefs {
