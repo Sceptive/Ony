@@ -113,9 +113,14 @@ this_platform() {
     esac
 }
 
+# "<hash>  <file>" lines. sha256sum in Git Bash writes "<hash> *<file>" (binary mode), which
+# sha256sum -c also reads; the usual form is written here, the same on every platform.
 sha256() {
-    if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+    if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi | sed 's/ \*/  /'
 }
+
+# The file name of a "<hash>  <file>" or "<hash> *<file>" line, read with `read -r _ name`.
+sums_file() { local f=${1%$'\r'}; echo "${f#\*}"; }
 
 # The draft's state: "draft <commit>", "published <commit>" or nothing. The commit is the tag's,
 # which start pushes: a release made on a tag that is there may record the default branch as its
@@ -362,7 +367,7 @@ build() {
             $skip_build || scripts/release-linux.sh --arch "$a"
             sums="dist/Ony-$version-linux-$a.sha256"
             [ -s "$sums" ] || die "$sums was not made"
-            while read -r _ name; do files+=("dist/$name"); done < "$sums"
+            while read -r _ name; do files+=("dist/$(sums_file "$name")"); done < "$sums"
             [ "$a" = "$(uname -m)" ] && target=$a-unknown-linux-gnu || target=
             ;;
         windows)
@@ -438,6 +443,7 @@ check_assets() {
         for name in $sums; do
             local missing=()
             while read -r _ file; do
+                file=$(sums_file "$file")
                 grep -qxF "$file" <<<"$list" || missing+=("$file")
             done < <(gh release download "$tag" --repo "$repo" --pattern "$name" --output - 2>/dev/null)
             if needs_feed "$p" && ! grep -qxF "$(item_name "$p")" <<<"$list" && [ ! -s "$work/$(item_name "$p")" ]; then
