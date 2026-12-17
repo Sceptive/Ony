@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-2.0-or-later
      WiX 3 source for cargo-wix (cargo wix -p ony-app), used by scripts/package-windows.ps1.
-     Installs per machine into Program Files\Ony: ony.exe, WinSparkle.dll and update.ini when
-     the package script was given an update feed, and the licence notices. -->
+     Installs per machine into Program Files\Ony: ony.exe, the C runtime's DLLs it needs,
+     WinSparkle.dll and update.ini when the package script was given an update feed, and the
+     licence notices. -->
 <?if $(sys.BUILDARCH) = x64 or $(sys.BUILDARCH) = arm64 ?>
     <?define PlatformProgramFilesFolder = "ProgramFiles64Folder" ?>
 <?else ?>
@@ -28,6 +29,13 @@
         <DirectoryRef Id="APPLICATIONFOLDER">
             <Component Id="OnyExe" Guid="*">
                 <File Id="OnyExeFile" Source="$(var.CargoTargetBinDir)\ony.exe" KeyPath="yes" />
+            </Component>
+            <!-- Microsoft's C runtime (the package script finds it): a new Windows has none. -->
+            <Component Id="VcRuntime" Guid="*">
+                <File Id="VcRuntimeDll" Source="$(var.Runtime)\vcruntime140.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="VcRuntime1" Guid="*">
+                <File Id="VcRuntime1Dll" Source="$(var.Runtime)\vcruntime140_1.dll" KeyPath="yes" />
             </Component>
             <!-- One file each: an automatic GUID needs one unversioned file per component. -->
             <Component Id="Licence" Guid="*">
@@ -73,6 +81,8 @@
         </DirectoryRef>
         <Feature Id="Main" Title="Ony" Level="1">
             <ComponentRef Id="OnyExe" />
+            <ComponentRef Id="VcRuntime" />
+            <ComponentRef Id="VcRuntime1" />
             <ComponentRef Id="Licence" />
             <ComponentRef Id="Notice" />
             <ComponentRef Id="StartMenuShortcut" />

@@ -61,6 +61,10 @@ private key means installed copies can never update again; keep its backup.
    (`winget install GitHub.cli`, then `gh auth login`), and an **SSH key** that can push to
    Sceptive/Ony-releases.
 
+The MSI also installs Microsoft's C runtime (`vcruntime140.dll` and `vcruntime140_1.dll`) beside
+`ony.exe`, which does not start without it and which a new Windows does not have.
+`scripts\package-windows.ps1` takes it from the Visual Studio Build Tools.
+
 The script downloads WinSparkle itself, at the version and checksum pinned in it, into
 `target\winsparkle`.
 

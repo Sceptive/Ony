@@ -55,6 +55,20 @@ Sign "$dist\ony.exe"
 # Version is not among them: cargo wix defines it from --install-version, and candle refuses
 # a variable declared twice.
 $wixArgs = @()
+
+# Microsoft's C runtime, which ony.exe links and Windows does not have by itself: its two DLLs
+# are installed beside ony.exe, from the Visual Studio that has the compiler.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio or its Build Tools were not found' }
+$component = if ($arch -eq 'arm64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
+$vs = & $vswhere -latest -products '*' -requires $component -property installationPath
+$runtime = @(Get-ChildItem "$vs\VC\Redist\MSVC\*\$arch\Microsoft.VC*.CRT\vcruntime140.dll" -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName 'vcruntime140_1.dll') } |
+    Sort-Object { [version]$_.VersionInfo.FileVersionRaw } | Select-Object -Last 1)
+if (-not $runtime) { throw "the C runtime's DLLs (vcruntime140.dll, vcruntime140_1.dll) were not found in $vs\VC\Redist" }
+Write-Host "C runtime $($runtime[0].VersionInfo.FileVersionRaw) from $($runtime[0].DirectoryName)"
+$wixArgs += "-dRuntime=$($runtime[0].DirectoryName)"
+
 if ($env:ONY_WINSPARKLE_DLL) {
     if (-not ($env:ONY_APPCAST_URL -and $env:ONY_SPARKLE_PUBLIC_KEY)) {
         throw 'ONY_WINSPARKLE_DLL needs ONY_APPCAST_URL and ONY_SPARKLE_PUBLIC_KEY'
@@ -72,8 +86,8 @@ if ($env:ONY_WINSPARKLE_DLL) {
 }
 
 $msi = "dist\Ony-$version-windows-$arch.msi"
-$compilerArg = @()
-if ($wixArgs) { $compilerArg = @('--compiler-arg', ($wixArgs -join ' ')) }
+# One each: a path may have spaces in it.
+$compilerArg = @($wixArgs | ForEach-Object { "--compiler-arg=$_" })
 cargo wix -p ony-app --no-build --nocapture --install-version $msiVersion `
     --include packaging\windows\main.wxs --output $msi `
     @compilerArg --target-bin-dir $dist
