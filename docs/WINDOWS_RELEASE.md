@@ -75,6 +75,9 @@ The script downloads WinSparkle itself, at the version and checksum pinned in it
 
 ## Each release
 
+For a release on macOS, Linux and Windows together, follow [RELEASE_GUIDE.md](RELEASE_GUIDE.md)
+instead. The steps below release this platform on its own.
+
 1. Set the version in `Cargo.toml`, commit, push, and leave the working tree clean. **Raise the
    number itself, not only what follows the dash**: Windows Installer compares three numbers, so
    `0.1.0-dev.3` does not replace an installed `0.1.0-dev.2`, but `0.1.1-dev` does. The script

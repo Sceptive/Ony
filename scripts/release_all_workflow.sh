@@ -117,10 +117,16 @@ sha256() {
     if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
-# The draft's state: "draft <commit>", "published <commit>" or nothing.
+# The draft's state: "draft <commit>", "published <commit>" or nothing. The commit is the tag's,
+# which start pushes: a release made on a tag that is there may record the default branch as its
+# target. A draft made before its tag existed has the commit as its target.
 release_state() {
-    gh release view "$tag" --repo "$repo" --json isDraft,targetCommitish \
-        --jq '(if .isDraft then "draft" else "published" end) + " " + .targetCommitish' 2>/dev/null || true
+    local state commit
+    state=$(gh release view "$tag" --repo "$repo" --json isDraft,targetCommitish \
+        --jq '(if .isDraft then "draft" else "published" end) + " " + .targetCommitish' 2>/dev/null) || true
+    [ -n "$state" ] || return 0
+    commit=$(gh api "repos/$repo/commits/$tag" --jq .sha 2>/dev/null) || commit=
+    echo "${state%% *} ${commit:-${state#* }}"
 }
 
 assets() {
