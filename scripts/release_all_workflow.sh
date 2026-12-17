@@ -7,9 +7,12 @@
 # draft release; nobody sees anything until `finish`, which publishes the draft and only then
 # pushes the update feeds, so an installed copy is never offered a download that is not there.
 #
-#   1. Anywhere, once:      scripts/release_all_workflow.sh start
-#        checks the version and the commit, and makes the draft release v<version> on it.
-#   2. On each machine, on that commit (any order, at the same time if you like):
+#   1. Once, on the branch the release is made from, with a clean working tree:
+#                           scripts/release_all_workflow.sh start
+#        asks for the version (Return takes the one it suggests), writes it into Cargo.toml and
+#        Cargo.lock and commits that, tags the commit v<version>, pushes the branch and the tag
+#        to ONY_RELEASES_REPO, and makes the draft release v<version> on it.
+#   2. On each machine, on that tag (any order, at the same time if you like):
 #        Mac (Apple silicon):  scripts/release_all_workflow.sh build
 #        Linux:                scripts/release_all_workflow.sh build [--arch aarch64]
 #        Windows, Git Bash:    scripts/release_all_workflow.sh build
@@ -23,13 +26,15 @@
 #   5. One machine, with SSH access to the feed repository:
 #                           scripts/release_all_workflow.sh finish
 #        checks that every platform is there and that each feed entry's EdDSA signature matches
-#        the uploaded file and the public key shipped in the app, publishes the draft (the tag
-#        appears then), and pushes appcast.xml, and appcast-windows.xml when there is a Windows
-#        entry.
+#        the uploaded file and the public key shipped in the app, publishes the draft, and pushes
+#        appcast.xml, and appcast-windows.xml when there is a Windows entry.
 #
-#   scripts/release_all_workflow.sh abort      deletes the draft, before it is published
+#   scripts/release_all_workflow.sh abort      deletes the draft, before it is published; the
+#                                              tag stays, so the next start takes a new version
 #
 # Options:
+#   --version <version>               for start: the version, instead of asking for it. Without
+#                                     a terminal it is needed, and start goes on without asking
 #   --platforms macos,linux,windows   for start, status and finish: what the release has;
 #                                     default all three. A release without one platform is
 #                                     a decision, so it is said here and not guessed.
@@ -62,11 +67,13 @@ command=${1:-}
 shift
 platforms=macos,linux,windows
 arch=
+new_version=
 clobber=false
 skip_build=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --platforms) platforms=${2:-}; shift ;;
+        --version) new_version=${2:-}; shift ;;
         --arch) arch=${2:-}; shift ;;
         --clobber) clobber=true ;;
         --skip-build) skip_build=true ;;
@@ -81,11 +88,18 @@ done
 
 repo=${ONY_RELEASES_REPO:-Sceptive/Ony}
 feed_repo=${ONY_FEED_REPO:-Sceptive/Ony-releases}
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[ -z "$new_version" ] || [ "$command" = start ] || die "--version is for start"
+
+# The release's version, from Cargo.toml; start may change it.
+use_version() {
+    version=$1
+    tag="v$version"
+    # Where finish keeps what it downloaded, so that a finish that stopped can be run again.
+    work="$root/target/release-all/$tag"
+}
+cargo_version() { sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1; }
+use_version "$(cargo_version)"
 [ -n "$version" ] || die "no version in Cargo.toml"
-tag="v$version"
-# Where finish keeps what it downloaded, so that a finish that stopped can be run again.
-work="$root/target/release-all/$tag"
 
 command -v gh >/dev/null || die "gh is needed (https://cli.github.com)"
 
@@ -145,23 +159,83 @@ msi_numbers() { echo "${1%%-*}"; }
 
 # --- start ----------------------------------------------------------------------------------------
 
+# The git remote that is ONY_RELEASES_REPO, or its SSH address when no remote is.
+releases_remote() {
+    local r url want
+    want=$(echo "$repo" | tr '[:upper:]' '[:lower:]')
+    for r in $(git remote); do
+        url=$(git remote get-url "$r" | tr '[:upper:]' '[:lower:]')
+        url=${url%/}
+        url=${url%.git}
+        case "$url" in *github.com[:/]"$want") echo "$r"; return ;; esac
+    done
+    echo "git@github.com:$repo.git"
+}
+
+# Whether the version $1 is taken: a tag here or in the releases repository, or a release there.
+taken() {
+    git rev-parse --quiet --verify "refs/tags/v$1" >/dev/null && return 0
+    git ls-remote --exit-code --tags "$remote" "refs/tags/v$1" >/dev/null 2>&1 && return 0
+    gh release view "v$1" --repo "$repo" >/dev/null 2>&1
+}
+
+# The version after $1: the last of the three numbers raised, so that Windows Installer takes it,
+# and the word after the dash kept without its number (0.1.0-dev.2 -> 0.1.1-dev).
+next_version() {
+    local numbers=${1%%-*} label='' major minor patch
+    [ "$numbers" = "$1" ] || label=${1#*-}
+    label=${label%%.*}
+    IFS=. read -r major minor patch <<<"$numbers"
+    echo "$major.$minor.$((patch + 1))${label:+-$label}"
+}
+
 start() {
-    step "Checking $tag"
     [ -z "$(git status --porcelain)" ] || die "the working tree has changes: a release is made from a commit"
-    local commit build short
-    commit=$(git rev-parse HEAD)
-    build=$(git rev-list --count HEAD)
-    short=$(git rev-parse --short HEAD)
+    local branch current suggested answer build commit short ok
+    branch=$(git symbolic-ref --quiet --short HEAD) \
+        || die "HEAD is detached: check out the branch the release is made from"
     [ "$(gh repo view "$repo" --json visibility --jq .visibility)" = PUBLIC ] \
         || die "$repo is not public: its downloads would need a GitHub login, which the updaters have not"
-    git fetch --quiet origin
-    [ -n "$(git branch -r --contains "$commit")" ] || die "$commit is not pushed: push it first"
-    [ -z "$(release_state)" ] || die "$repo already has a release $tag (draft or published): set a new version in Cargo.toml"
-    ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1 \
-        || die "the tag $tag is already there: set a new version in Cargo.toml"
+    remote=$(releases_remote)
+
+    step "Checking $branch against $repo"
+    local rc=0
+    git ls-remote --exit-code "$remote" "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
+    case $rc in
+        0) git fetch --quiet "$remote" "refs/heads/$branch"
+           git merge-base --is-ancestor FETCH_HEAD HEAD \
+               || die "$repo has commits on $branch that are not here: pull them first" ;;
+        2) echo "note: $repo has no branch $branch yet; it is pushed there" ;;
+        *) die "cannot read $repo with git ($remote)" ;;
+    esac
+
+    step "Choosing the version"
+    current=$version
+    suggested=$current
+    if taken "$current"; then
+        echo "Cargo.toml has $current, which is tagged or released already."
+        suggested=$(next_version "$current")
+        while taken "$suggested"; do suggested=$(next_version "$suggested"); done
+    fi
+    if [ -n "$new_version" ]; then
+        answer=$new_version
+    elif [ -t 0 ]; then
+        read -r -p "Version to release [$suggested]: " answer
+        answer=${answer:-$suggested}
+    else
+        die "there is no terminal to ask on: give --version <version>"
+    fi
+    [[ $answer =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] \
+        || die "$answer is not a version such as 0.2.0 or 0.2.0-beta.1"
+    ! taken "$answer" || die "v$answer is taken already: a tag here or in $repo, or a release there"
+    [ "$(printf '%s\n%s\n' "$(msi_numbers "$current")" "$(msi_numbers "$answer")" | sort -V | tail -1)" \
+        = "$(msi_numbers "$answer")" ] || die "$answer is lower than $current"
+    use_version "$answer"
     case "$version" in
         *-*) echo "note: $version has a suffix; it is published as an ordinary release, so that releases/latest finds it" ;;
     esac
+    build=$(git rev-list --count HEAD)
+    [ "$version" = "$current" ] || build=$((build + 1))
 
     # Read from GitHub Pages, as the installed copies read them: what would stop finish.
     local owner name pages p url feed
@@ -182,13 +256,50 @@ start() {
         fi
     done
 
+    step "Releasing $tag (build $build)"
+    [ "$version" = "$current" ] || echo "  Cargo.toml and Cargo.lock: $current -> $version, committed on $branch"
+    echo "  the tag $tag on that commit"
+    echo "  $branch and $tag pushed to $repo ($remote)"
+    echo "  the draft release $tag in $repo"
+    if [ -t 0 ]; then
+        read -r -p "Go on? [y/N] " ok
+        [[ $ok =~ ^[Yy] ]] || die "stopped; nothing was changed"
+    fi
+
+    if [ "$version" != "$current" ]; then
+        command -v cargo >/dev/null || die "cargo is needed, to write the version into Cargo.lock"
+        sed "/^\[workspace\.package\]/,/^\[/ s/^version = \"$current\"/version = \"$version\"/" Cargo.toml >Cargo.toml.new
+        mv Cargo.toml.new Cargo.toml
+        cargo update --workspace --offline --quiet
+        # Only the version lines may change.
+        if [ "$(cargo_version)" != "$version" ] \
+            || [ "$(git status --porcelain | awk '{ print $2 }' | sort | tr '\n' ' ')" != "Cargo.lock Cargo.toml " ] \
+            || grep -qvx -e "-version = \"$current\"" -e "+version = \"$version\"" \
+                <<<"$(git diff -U0 Cargo.toml Cargo.lock | grep '^[-+][^-+]')"; then
+            git diff --stat
+            git checkout -- Cargo.toml Cargo.lock
+            die "writing the version changed more than the version lines: put back"
+        fi
+        git commit --quiet -m "Version $version" -- Cargo.toml Cargo.lock
+    fi
+    commit=$(git rev-parse HEAD)
+    short=$(git rev-parse --short HEAD)
+    git tag -a "$tag" -m "Ony $version" "$commit"
+    if ! git push --atomic --quiet "$remote" "$commit:refs/heads/$branch" "refs/tags/$tag"; then
+        echo "error: the push failed: the tag $tag$([ "$version" = "$current" ] || echo " and the commit $short") are only here." >&2
+        echo "  push again:  git push --atomic $remote $branch $tag" >&2
+        echo "  or undo:     git tag -d $tag$([ "$version" = "$current" ] || echo " && git reset --hard HEAD~1")" >&2
+        exit 1
+    fi
+    echo "Pushed $branch ($short) and $tag to $repo"
+
     step "Making the draft release $tag in $repo"
-    # The tag is made when the draft is published, on this commit.
-    gh release create "$tag" --repo "$repo" --draft --target "$commit" --title "Ony $version" \
-        --notes "Ony $version (build $build, $short): macOS on Apple silicon, Linux, Windows on x86_64."
+    gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Ony $version" \
+        --notes "Ony $version (build $build, $short): macOS on Apple silicon, Linux, Windows on x86_64." \
+        || die "the tag $tag is pushed, but the draft was not made: gh release create $tag --repo $repo --draft --verify-tag --title \"Ony $version\""
     echo
-    echo "The draft is on $commit. On each machine, at that commit:"
-    echo "    git fetch origin && git checkout --detach $commit"
+    echo "The draft is on $tag ($commit). On each machine:"
+    echo "    git fetch --tags && git checkout --detach $tag"
     echo "    scripts/release_all_workflow.sh build"
     echo "Then: scripts/release_all_workflow.sh status, and finish."
 }
