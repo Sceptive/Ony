@@ -435,11 +435,11 @@ in the selected folder and opens the editor to name it.
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
-| Status | Primary: signed, notarized DMG | Builds and runs | Builds; not yet tested |
-| SSH, SFTP, terminal, databases | ✓ | ✓ | Untested |
-| RDP | ✓ | ✓, no clipboard yet | Untested |
-| VNC | ✓ | Untested | Untested |
-| HTTP/HTTPS | ✓ WKWebView | Not yet | WebView2, untested |
+| Status | Primary: signed, notarized DMG | Builds and runs | Builds and runs, tested; MSI not yet code-signed |
+| SSH, SFTP, terminal, databases | ✓ | ✓ | ✓ |
+| RDP | ✓ | ✓, no clipboard yet | ✓ |
+| VNC | ✓ | Untested | ✓ |
+| HTTP/HTTPS | ✓ WKWebView | Not yet | ✓ WebView2 |
 | Touch ID, screen-lock detection | ✓ | — | — |
 | Updates | Sparkle | Package manager | WinSparkle |
 
