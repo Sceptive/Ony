@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Ony
+#
+# What bash reads keeps Unix line endings in every checkout, Windows' too: Git for Windows
+# converts to CRLF by default (core.autocrlf=true), and bash stops at the first \r. The rest is
+# left as committed; some files have CRLF on purpose (tests/fixtures).
+*.sh    text eol=lf
+*.env   text eol=lf
