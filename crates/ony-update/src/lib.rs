@@ -16,13 +16,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
+/// What WinSparkle asks of the app to install an update: it only starts the installer, and an
+/// app that stayed open would keep its own files from being replaced. Both are called from
+/// WinSparkle's thread, never the main one. Sparkle on macOS quits the app by itself.
+pub struct Host {
+    /// Whether the app can quit now. When not, the installer is not started and WinSparkle
+    /// tells the user so.
+    pub can_quit: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Quit: the installer has been started. Must not wait for the app to have quit.
+    pub quit: Box<dyn Fn() + Send + Sync>,
+}
+
 /// Starts the updater: it checks on its own schedule, as the user set it. Call once, from
 /// the main thread, after the app has finished launching. True when an updater runs.
-pub fn start() -> bool {
+pub fn start(host: Host) -> bool {
     if STARTED.load(Ordering::SeqCst) {
         return true;
     }
-    let ok = platform::start();
+    let ok = platform::start(host);
     STARTED.store(ok, Ordering::SeqCst);
     ok
 }
@@ -59,7 +70,7 @@ mod platform {
         static CONTROLLER: RefCell<Option<(Retained<AnyObject>, libloading::Library)>> = const { RefCell::new(None) };
     }
 
-    pub fn start() -> bool {
+    pub fn start(_: crate::Host) -> bool {
         let bundle = NSBundle::mainBundle();
         // No feed in Info.plist (a development build or a package made without one): no check.
         let key = NSString::from_str("SUFeedURL");
@@ -122,6 +133,17 @@ mod platform {
     unsafe impl Sync for WinSparkle {}
 
     static LOADED: OnceLock<WinSparkle> = OnceLock::new();
+    static HOST: OnceLock<crate::Host> = OnceLock::new();
+
+    extern "C" fn can_shut_down() -> c_int {
+        HOST.get().is_some_and(|h| (h.can_quit)()).into()
+    }
+
+    extern "C" fn shut_down() {
+        if let Some(h) = HOST.get() {
+            (h.quit)()
+        }
+    }
 
     #[derive(Debug, PartialEq)]
     pub(super) struct Settings {
@@ -151,7 +173,7 @@ mod platform {
         text.encode_utf16().chain([0]).collect()
     }
 
-    pub fn start() -> bool {
+    pub fn start(host: crate::Host) -> bool {
         let Some(Settings { feed, key, version, build }) = settings() else { return false };
         let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else {
             return false;
@@ -177,6 +199,14 @@ mod platform {
             ) else {
                 return false;
             };
+            type SetCanShutDown = unsafe extern "C" fn(extern "C" fn() -> c_int);
+            type SetShutDown = unsafe extern "C" fn(extern "C" fn());
+            let (Ok(set_can_shut_down), Ok(set_shut_down)) = (
+                library.get::<SetCanShutDown>(b"win_sparkle_set_can_shutdown_callback\0"),
+                library.get::<SetShutDown>(b"win_sparkle_set_shutdown_request_callback\0"),
+            ) else {
+                return false;
+            };
             let (Ok(feed), Ok(key)) = (CString::new(feed), CString::new(key)) else { return false };
             set_url(feed.as_ptr());
             // ony.exe has no version resource, which WinSparkle reads otherwise and fails without.
@@ -187,6 +217,10 @@ mod platform {
             if set_key(key.as_ptr()) == 0 {
                 return false;
             }
+            // `start` runs once, so nothing is there yet.
+            let _ = HOST.set(host);
+            set_can_shut_down(can_shut_down);
+            set_shut_down(shut_down);
             init();
             let loaded = WinSparkle { check: *check, cleanup: *cleanup, _library: library };
             LOADED.set(loaded).is_ok()
@@ -208,7 +242,7 @@ mod platform {
 
 #[cfg(not(any(target_os = "macos", windows)))]
 mod platform {
-    pub fn start() -> bool {
+    pub fn start(_: crate::Host) -> bool {
         false
     }
     pub fn check_now() {}
@@ -220,7 +254,7 @@ mod tests {
     #[test]
     fn without_a_packaged_updater_nothing_runs() {
         // The test binary is not an app bundle with SUFeedURL, nor has update.ini beside it.
-        assert!(!super::start());
+        assert!(!super::start(super::Host { can_quit: Box::new(|| true), quit: Box::new(|| {}) }));
         assert!(!super::available());
         super::check_now();
         super::stop();
