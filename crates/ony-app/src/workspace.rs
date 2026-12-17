@@ -2643,6 +2643,13 @@ impl Workspace {
                     ))
                     .separator()
                     .item(PopupMenuItem::new(t("Ony.Menu.Settings")).on_click(|_, _, cx| crate::settings::show(cx)))
+                    // Only in a package made with an update feed; see ony-update.
+                    .when(ony_update::available(), |menu| {
+                        menu.item(
+                            PopupMenuItem::new(t("Ony.Menu.CheckForUpdates"))
+                                .on_click(|_, _, _| ony_update::check_now()),
+                        )
+                    })
                     .item(PopupMenuItem::new(t("Ony.Menu.About")).on_click(|_, _, cx| cx.dispatch_action(&About)))
                     .separator()
                     .item(PopupMenuItem::new(t("Ony.Menu.Quit")).on_click(|_, _, cx| app::quit(cx)))
