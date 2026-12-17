@@ -6,6 +6,7 @@
 //! PATH that leaves out Homebrew, which is where some of them come from.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The places looked in before PATH.
 pub fn usual_places() -> Vec<PathBuf> {
@@ -17,6 +18,17 @@ pub fn usual_places() -> Vec<PathBuf> {
     } else {
         ["/usr/bin", "/bin", "/usr/local/bin"].iter().map(PathBuf::from).collect()
     }
+}
+
+/// Runs `command` without a console window of its own, which Windows would open for each ssh
+/// that Ony, having no console, starts in the background. Elsewhere it changes nothing.
+pub fn without_window(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    }
+    command
 }
 
 /// The first executable called `name` in the usual places, then on PATH.

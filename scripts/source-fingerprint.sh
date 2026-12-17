@@ -10,15 +10,15 @@
 #   scripts/source-fingerprint.sh
 #
 # The inputs are what Cargo builds from. build.rs files read resources/ (the strings and the
-# icons); nothing else outside crates/ goes into a binary. A file added to that list later
-# belongs in `inputs` too.
+# icons) and, on Windows, Ony.ico; nothing else outside crates/ goes into a binary. A file added
+# to that list later belongs in `inputs` too.
 
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-inputs=(crates resources Cargo.toml Cargo.lock rust-toolchain.toml)
+inputs=(crates resources Cargo.toml Cargo.lock rust-toolchain.toml packaging/windows/Ony.ico)
 
 list_files() {
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then

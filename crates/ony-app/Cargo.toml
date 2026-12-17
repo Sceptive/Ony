@@ -41,6 +41,10 @@ zeroize = "1"
 # The local time of a file's date, as ony-platform has it.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
+# Ony's icon in ony.exe; gpui-kit builds with it already.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 # The UI tests (src/ui_tests.rs): headless windows, clicks and key presses.
 gpui-kit = { workspace = true, features = ["test-support"] }

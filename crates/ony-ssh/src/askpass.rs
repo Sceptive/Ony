@@ -101,7 +101,9 @@ pub fn labels_server_prompts(version: &str) -> bool {
 
 /// [`labels_server_prompts`] for the ssh at `ssh`, from what `ssh -V` prints (on stderr).
 pub fn ssh_labels_server_prompts(ssh: &Path) -> bool {
-    std::process::Command::new(ssh).arg("-V").stdin(std::process::Stdio::null()).output().is_ok_and(|o| {
+    let mut command = std::process::Command::new(ssh);
+    command.arg("-V").stdin(std::process::Stdio::null());
+    crate::exec::without_window(&mut command).output().is_ok_and(|o| {
         labels_server_prompts(&format!("{}{}", String::from_utf8_lossy(&o.stderr), String::from_utf8_lossy(&o.stdout)))
     })
 }

@@ -3,7 +3,7 @@
 
 //! Builds the tables of built-in pictures: the connection icons (`resources/icons/*.svg`,
 //! named by the `Icon` attribute's value) and the interface's own (`resources/ui-icons`:
-//! protocols, folders).
+//! protocols, folders). On Windows also puts Ony's icon into `ony.exe`.
 
 use std::path::PathBuf;
 use std::{env, fs};
@@ -27,9 +27,23 @@ fn table(name: &str, folder: &str, out: &mut String) {
     out.push_str("];\n");
 }
 
+/// The icon of `ony.exe`, for Explorer, the taskbar and the title bars: GPUI gives its windows
+/// the icon that has the number 1.
+#[cfg(windows)]
+fn windows_icon(out_dir: &std::path::Path) {
+    let icon = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../packaging/windows/Ony.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
+    let script = out_dir.join("ony.rc");
+    fs::write(&script, format!("1 ICON \"{}\"\n", icon.display().to_string().replace('\\', "/"))).unwrap();
+    embed_resource::compile(&script, embed_resource::NONE).manifest_required().unwrap();
+}
+
 fn main() {
     let mut out = String::new();
     table("CONNECTION_ICONS", "icons", &mut out);
     table("UI_ICONS", "ui-icons", &mut out);
-    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("connection_icons.rs"), out).unwrap();
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    fs::write(out_dir.join("connection_icons.rs"), out).unwrap();
+    #[cfg(windows)]
+    windows_icon(&out_dir);
 }

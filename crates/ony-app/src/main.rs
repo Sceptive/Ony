@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
+// Windows opens a console for a program that is not built for its own windows. A debug build
+// keeps it, for what it prints.
+#![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
+
 mod app;
 mod assets;
 mod connect;

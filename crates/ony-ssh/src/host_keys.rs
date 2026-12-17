@@ -79,14 +79,9 @@ pub fn forget(known_hosts: &Path, host: &str) -> Result<(), String> {
         return Err(format!("not a host name: {host}"));
     }
     let keygen = crate::exec::find("ssh-keygen").ok_or("ssh-keygen was not found")?;
-    let out = Command::new(keygen)
-        .arg("-R")
-        .arg(host)
-        .arg("-f")
-        .arg(known_hosts)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut command = Command::new(keygen);
+    command.arg("-R").arg(host).arg("-f").arg(known_hosts).stdin(Stdio::null());
+    let out = crate::exec::without_window(&mut command).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         // ssh-keygen keeps the old list as known_hosts.old; that is the key being forgotten.
         let _ = std::fs::remove_file(known_hosts.with_extension("old"));

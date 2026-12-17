@@ -83,7 +83,7 @@ impl Tunnel {
         for (k, v) in launch.env.iter().chain(env) {
             command.env(k, v);
         }
-        let mut child = command.spawn()?;
+        let mut child = crate::exec::without_window(&mut command).spawn()?;
         let stderr = Arc::new(Mutex::new(String::new()));
         if let Some(mut pipe) = child.stderr.take() {
             let out = stderr.clone();
