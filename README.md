@@ -1,19 +1,20 @@
 <p align="center">
-  <img src="docs/media/hero-ssh.png" alt="Ony with SSH sessions in tabs and htop running on a server" width="100%">
+  <img src="docs/media/hero-remote.gif" alt="Ony switching with Tab Tab from an RDP tab showing a Windows desktop to a VNC tab showing a macOS desktop, then to a SQL tab where a query is typed and run, and back" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/media/rdp-windows.png" alt="An RDP tab showing a Windows 11 desktop (illustration)" width="49%">
-  <img src="docs/media/vnc-ubuntu.png" alt="A VNC tab showing an Ubuntu 24.04 desktop (illustration)" width="49%">
+  <img src="docs/media/rdp-windows.png" alt="An RDP tab showing a Windows 11 desktop (illustration)" width="32%">
+  <img src="docs/media/vnc-ubuntu.png" alt="A VNC tab showing an Ubuntu 24.04 desktop (illustration)" width="32%">
+  <img src="docs/media/vnc-macos.png" alt="A VNC tab showing a macOS desktop (illustration)" width="32%">
 </p>
 
-<p align="center"><sub>RDP to Windows and VNC to Ubuntu. The remote screens are published
-screenshots of Windows 11 and Ubuntu 24.04 placed in Ony's tabs (credits in
+<p align="center"><sub>RDP to Windows, VNC to Ubuntu and to macOS. The remote screens are
+screenshots of Windows 11, Ubuntu 24.04 and macOS placed in Ony's tabs (credits in
 <a href="NOTICE">NOTICE</a>).</sub></p>
 
 <p align="center">
+  <img src="docs/media/hero-ssh.png" alt="Ony with SSH sessions in tabs and htop running on a server" width="49%">
   <img src="docs/media/hero-sql.png" alt="A SQL query and its result in Ony's database tab" width="49%">
-  <img src="docs/media/switcher.gif" alt="Tab Tab opens the connection switcher" width="49%">
 </p>
 
 # Ony
