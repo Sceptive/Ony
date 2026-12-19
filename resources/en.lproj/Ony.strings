@@ -337,6 +337,7 @@
 "Ony.Db.CopyRow" = "Copy row";
 "Ony.Db.CopyAll" = "Copy all rows with column names";
 "Ony.Db.ExportCsv" = "Export to CSV…";
+"Ony.Db.BrowsedPort" = "port %@ from SQL Server Browser";
 "Ony.Db.ExportFailed" = "The CSV file could not be written";
 "Ony.Db.ExportedPart" = "Only part of the result was exported";
 "Ony.Db.ExportedPartBody" = "The file has the first %@ rows, which is as many as the result kept. Add a WHERE or a LIMIT to the query to export the rest in parts.";

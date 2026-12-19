@@ -566,11 +566,13 @@ impl DbView {
     /// For the status bar: the engine and the database a run goes to.
     pub fn status_text(&self) -> String {
         let name = self.engine.protocol();
-        if self.current.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{name} · {}", self.current)
+        let mut text = if self.current.is_empty() { name.to_owned() } else { format!("{name} · {}", self.current) };
+        // A named instance: the port SQL Server Browser gave, so it shows what was reached.
+        if let Some(port) = self.conn.as_ref().and_then(|c| c.browsed_port()) {
+            text.push_str(" · ");
+            text.push_str(&tf("Ony.Db.BrowsedPort", &[&port.to_string()]));
         }
+        text
     }
 
     /// Puts SQL in the query tab shown, as typing it would.

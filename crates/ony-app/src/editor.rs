@@ -124,6 +124,9 @@ pub struct Editor {
     dirty_at_open: bool,
     saves_at_open: u64,
     inputs: Vec<(Field, Entity<InputState>)>,
+    /// SQL Server's named instance, kept in `Hostname` after a `\` (`server\INSTANCE`, as SSMS
+    /// writes it): the Host field shows the server, this one the instance.
+    instance: Entity<InputState>,
     password: Entity<InputState>,
     filter: Entity<InputState>,
     /// The icon's colour: palettes, a hex field and sliders.
@@ -162,6 +165,24 @@ impl Editor {
             .detach();
             inputs.push((field, input));
         }
+        for (field, input) in &inputs {
+            if field.key == "Hostname" {
+                cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::Change = event {
+                        this.show_instance(window, cx);
+                    }
+                })
+                .detach();
+            }
+        }
+        let instance = cx.new(|cx| InputState::new(window, cx).placeholder(t("Editor.InstancePlaceholder")));
+        cx.subscribe_in(&instance, window, |this, input, event: &InputEvent, window, cx| {
+            if let InputEvent::Change = event {
+                let typed = input.read(cx).value().to_string();
+                this.typed_instance(typed, window, cx);
+            }
+        })
+        .detach();
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         cx.subscribe_in(&password, window, |this, input, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
@@ -196,6 +217,7 @@ impl Editor {
             dirty_at_open,
             saves_at_open,
             inputs,
+            instance,
             password,
             filter,
             icon_color,
@@ -208,13 +230,81 @@ impl Editor {
         }
         let pw = Self::shown_password(doc, node);
         editor.password.update(cx, |s, cx| s.set_value(pw, window, cx));
+        let instance = Self::stored_instance(doc.cons(), node);
+        editor.instance.update(cx, |s, cx| s.set_value(instance, window, cx));
         editor
+    }
+
+    /// The instance a SQL Server connection's host names after its `\`; empty for another
+    /// protocol, or without one.
+    fn stored_instance(cons: &ConfCons, node: NodeId) -> String {
+        if cons.protocol_type(node) != "SQLServer" {
+            return String::new();
+        }
+        let host = cons.get(node).and_then(|n| n.attr("Hostname")).unwrap_or("");
+        ony_db::sql_browser::split_instance(host).1.unwrap_or("").to_owned()
+    }
+
+    /// The Instance field after the host changed: what the host names now. A `\` typed in
+    /// the Host field moves there, so the two never disagree.
+    fn show_instance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.node;
+        let Some(stored) = self.with_doc(cx, |d| Self::stored_instance(d.cons(), node)) else { return };
+        if self.instance.read(cx).value().trim() != stored {
+            self.instance.update(cx, |s, cx| s.set_value(stored, window, cx));
+        }
+    }
+
+    /// Typing an instance writes `server\INSTANCE`, or the server alone when it is emptied.
+    fn typed_instance(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.node;
+        let Some((sql, host)) = self.with_doc(cx, |d| {
+            let c = d.cons();
+            (
+                c.protocol_type(node) == "SQLServer",
+                c.get(node).and_then(|n| n.attr("Hostname")).unwrap_or("").to_owned(),
+            )
+        }) else {
+            return;
+        };
+        let (server, instance) = ony_db::sql_browser::split_instance(&host);
+        let typed: String = typed.lines().collect();
+        if !sql || instance.unwrap_or("") == typed.trim() {
+            return;
+        }
+        let joined = ony_db::sql_browser::join_instance(server, &typed);
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                node.set_attr("Hostname", joined);
+            }
+        });
+        // A Host field still showing `server\OLD` shows the server alone again.
+        self.reload("Hostname", window, cx);
     }
 
     /// The icon colour's picker, for tests.
     #[cfg(test)]
     pub(crate) fn icon_color_picker(&self) -> Entity<ColorPickerState> {
         self.icon_color.clone()
+    }
+
+    /// The Host and Instance fields, for tests.
+    #[cfg(test)]
+    pub(crate) fn host_and_instance_inputs(&self) -> (Entity<InputState>, Entity<InputState>) {
+        (self.input("Hostname"), self.instance.clone())
+    }
+
+    /// Whether the Connection page shows the Instance row now, for tests.
+    #[cfg(test)]
+    pub(crate) fn shows_instance_row(&self, cx: &App) -> bool {
+        let node = self.node;
+        self.with_doc(cx, |d| snap(d, node).is_some_and(|s| shows_instance(&s))).unwrap_or(false)
+    }
+
+    /// Picking a protocol, as its menu does, for tests.
+    #[cfg(test)]
+    pub(crate) fn choose_protocol(&mut self, protocol: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_protocol(protocol.to_owned(), window, cx);
     }
 
     /// Picking in the "Keep the desktop awake" menu, for tests.
@@ -258,6 +348,10 @@ impl Editor {
 
     /// What a field shows: the folder's value while the node inherits it, its own otherwise.
     fn shown(cons: &ConfCons, node: NodeId, field: Field) -> String {
+        if field.key == "Hostname" && cons.protocol_type(node) == "SQLServer" {
+            let host = cons.get(node).and_then(|n| n.attr("Hostname")).unwrap_or("");
+            return ony_db::sql_browser::split_instance(host).0.to_owned();
+        }
         match field.inherit {
             Some(flag) if cons.inherits(node, flag) => cons.resolved(node, field.key, flag).unwrap_or("").to_owned(),
             _ => cons.get(node).and_then(|n| n.attr(field.key)).unwrap_or("").to_owned(),
@@ -300,7 +394,14 @@ impl Editor {
         }
         // A single-line field: a pasted line break has no meaning here, and for the host it
         // made a connection that silently went nowhere.
-        let value: String = typed.lines().collect();
+        let mut value: String = typed.lines().collect();
+        // SQL Server: the Host field holds the server, and the instance stays after it, unless
+        // a `\` typed here names one (which the Instance field then shows).
+        if field.key == "Hostname" && !value.contains('\\') {
+            if let Some(instance) = self.with_doc(cx, |d| Self::stored_instance(d.cons(), node)) {
+                value = ony_db::sql_browser::join_instance(&value, &instance);
+            }
+        }
         self.change(cx, |cons, n| {
             if let Some(node) = cons.get_mut(n) {
                 node.set_attr(field.key, value);
@@ -366,17 +467,35 @@ impl Editor {
         if follows {
             self.port_note = Some(tf("Editor.PortFollows", &[&port, &new_default, &old]));
         }
+        // Only SQL Server has instances: another protocol keeps the server alone; coming back,
+        // the instance still in its field is added again.
+        let instance = self.instance.read(cx).value().trim().to_owned();
+        let host = self
+            .with_doc(cx, |d| d.cons().get(node).and_then(|n| n.attr("Hostname")).unwrap_or("").to_owned())
+            .unwrap_or_default();
+        let (server, own) = ony_db::sql_browser::split_instance(&host);
+        let host = match (old == "SQLServer", picked == "SQLServer") {
+            (true, false) => Some(server.to_owned()),
+            (false, true) if own.is_none() && !instance.is_empty() => {
+                Some(ony_db::sql_browser::join_instance(server, &instance))
+            }
+            _ => None,
+        };
         self.change(cx, |cons, n| {
             if let Some(node) = cons.get_mut(n) {
                 if follows {
                     node.set_attr("Port", new_default);
                     node.set_attr("InheritPort", "false");
                 }
+                if let Some(host) = host {
+                    node.set_attr("Hostname", host);
+                }
                 node.set_attr("Protocol", picked);
                 node.set_attr("InheritProtocol", "false");
             }
         });
         self.reload("Port", window, cx);
+        self.reload("Hostname", window, cx);
     }
 
     /// An attribute with a fixed set of values (the SSH sign-in), stored as the picker says.
@@ -573,6 +692,11 @@ const FIXED_RESOLUTIONS: [&str; 17] = [
     "2560x2048",
     "3840x2160",
 ];
+
+/// Whether the Connection page has the Instance row: for a SQL Server connection only.
+fn shows_instance(s: &Snap) -> bool {
+    s.protocol == "SQLServer" && !s.container
+}
 
 fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
     let cons = doc.cons();
@@ -956,7 +1080,21 @@ impl Editor {
                 cx,
             ));
         }
+        let sql_server = shows_instance(s);
+        if sql_server {
+            rows.push(self.row(
+                s,
+                t("Editor.Field.Instance"),
+                None,
+                Input::new(&self.instance).into_any_element(),
+                vec![t("Editor.InstanceHint").to_owned()],
+                cx,
+            ));
+        }
         let mut port = vec![self.port_note.clone().unwrap_or_default()];
+        if sql_server && !self.instance.read(cx).value().trim().is_empty() {
+            port.push(t("Editor.InstancePortNote").to_owned());
+        }
         if s.container {
             port.push(t("Editor.FolderConnectionNote").to_owned());
         }
