@@ -29,6 +29,7 @@ pub struct Connection {
     lookup: Lookup,
     cancel: CancelHandle,
     certificate: Option<String>,
+    browsed_port: Option<u16>,
 }
 
 impl Connection {
@@ -50,6 +51,7 @@ impl Connection {
                 lookup: Lookup { requests },
                 cancel: session.cancel_handle(),
                 certificate: session.certificate(),
+                browsed_port: session.browsed_port(),
             };
             if answer.send(Ok(connection)).is_err() {
                 return;
@@ -65,6 +67,11 @@ impl Connection {
     /// The SHA-256 of the server's certificate, in lower-case hex (see [`Session::certificate`]).
     pub fn certificate(&self) -> Option<&str> {
         self.certificate.as_deref()
+    }
+
+    /// SQL Server, a named instance: the port SQL Server Browser gave for it.
+    pub fn browsed_port(&self) -> Option<u16> {
+        self.browsed_port
     }
 
     /// What asks the session for names from elsewhere (see [`Lookup`]).
