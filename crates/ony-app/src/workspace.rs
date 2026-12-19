@@ -55,6 +55,11 @@ pub(crate) const NEW_CONNECTION_TYPES: [&str; 12] =
 
 /// A protocol as menus name it: Oracle marked beta while its driver is one
 /// (docs/ONY_DB_PLAN.md); the others as they are written.
+/// The version and the commit this build is from, as the status bar's corner shows them.
+pub(crate) fn version_label() -> String {
+    format!("{} · {}", env!("CARGO_PKG_VERSION"), env!("ONY_COMMIT"))
+}
+
 pub(crate) fn protocol_label(protocol: &str) -> String {
     match protocol {
         "Oracle" => t("Ony.Protocol.OracleBeta").to_owned(),
@@ -2915,6 +2920,8 @@ impl Workspace {
             .when(self.tabs.len() > 1, |d| {
                 d.child(div().flex_none().child(tf("Ony.Status.Tabs", &[&self.tabs.len().to_string()])))
             })
+            // Which build this is, for a report: the version and the commit it was built from.
+            .child(div().flex_none().text_color(theme.muted_foreground.opacity(0.7)).child(version_label()))
     }
 
     fn render_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

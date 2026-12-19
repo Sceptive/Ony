@@ -218,6 +218,8 @@ prepare() {
 # Not run in $(...), where bash leaves set -e off: a step that fails ends the build there.
 make_packages() {
     local files=() name
+    # The build shows the branch's commit (Ony's status bar), not the one added for the version.
+    export ONY_COMMIT=$commit_built
     rm -rf "$src/dist"
     case "$platform" in
         macos)
@@ -308,6 +310,7 @@ publish() {
 # Builds `commit` and uploads it; the log has everything the build said.
 build_commit() {
     local commit=$1 short=${1:0:7} log="$logs/${1:0:12}.log"
+    commit_built=$short
     say "$branch is on $short: building $version for $label (log: ${log#"$root"/})"
     {
         prepare "$commit"

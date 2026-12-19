@@ -3,9 +3,11 @@
 
 //! Builds the tables of built-in pictures: the connection icons (`resources/icons/*.svg`,
 //! named by the `Icon` attribute's value) and the interface's own (`resources/ui-icons`:
-//! protocols, folders). On Windows also puts Ony's icon into `ony.exe`.
+//! protocols, folders). On Windows also puts Ony's icon into `ony.exe`. Also gives the code the
+//! commit it is built from, as `ONY_COMMIT`.
 
 use std::path::PathBuf;
+use std::process::Command;
 use std::{env, fs};
 
 fn table(name: &str, folder: &str, out: &mut String) {
@@ -38,7 +40,52 @@ fn windows_icon(out_dir: &std::path::Path) {
     embed_resource::compile(&script, embed_resource::NONE).manifest_required().unwrap();
 }
 
+/// The commit being built, as its short id: `ONY_COMMIT` when set (an upstream build gives
+/// the branch's commit, not the one it adds for the version), otherwise the checkout's HEAD;
+/// "unknown" outside a git checkout, such as a build from a source archive.
+fn commit() -> String {
+    println!("cargo:rerun-if-env-changed=ONY_COMMIT");
+    if let Ok(given) = env::var("ONY_COMMIT") {
+        let given = given.trim();
+        if !given.is_empty() {
+            return given.chars().take(7).collect();
+        }
+    }
+    let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    // Built again when HEAD moves: a checkout, a commit, a pull. Only files that are there, as
+    // cargo runs this every time for one that is not.
+    let watch = |path: &str| {
+        let path = dir.join(path);
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    };
+    if let Some(head) = git(&["rev-parse", "--git-path", "HEAD"]) {
+        watch(&head);
+    }
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(path) = git(&["rev-parse", "--git-path", &branch]) {
+            watch(&path);
+        }
+        if let Some(path) = git(&["rev-parse", "--git-path", "packed-refs"]) {
+            watch(&path);
+        }
+    }
+    git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "unknown".to_owned())
+}
+
 fn main() {
+    println!("cargo:rustc-env=ONY_COMMIT={}", commit());
     let mut out = String::new();
     table("CONNECTION_ICONS", "icons", &mut out);
     table("UI_ICONS", "ui-icons", &mut out);
