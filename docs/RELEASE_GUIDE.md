@@ -191,3 +191,42 @@ makes stays out of `main` and never reaches Sceptive/Ony.
        gh release delete vX --repo esurharun/ony-release-test --cleanup-tag --yes
 
    A feed entry left in esurharun/ony-feed-test is harmless: no copy but a test one reads it.
+
+## Upstream builds of every push
+
+`scripts/upstream_build.sh` builds what is pushed to `main` and uploads it to a rolling
+**prerelease**, for trying out each push before a release. Each machine runs one copy and builds
+its own platform: the Mac macOS, the Linux machine Linux, the Windows computer Windows (in Git
+Bash). Start it in a terminal (or tmux, or a Git Bash window) and leave it there:
+
+```bash
+scripts/upstream_build.sh v0.1.2-upstream
+```
+
+- **The tag** names the release and the version the builds carry: `v0.1.2-upstream` builds
+  `0.1.2-upstream`. It must have something after the dash, so that it is never a release's tag.
+- **Every 60 seconds** (`--interval`) it asks GitHub for `main`'s commit (`--branch` for another
+  branch). When this machine has not built that commit for the tag, it checks it out in a clone
+  of its own, `target/upstream/<tag>/src`, commits the tag's version there (never pushed), and
+  builds with the same release script as a release: `release-macos.sh` (signed and notarized),
+  `release-linux.sh` (`--arch` as for it) or `release_windows.ps1`, without `--publish`.
+- **The upload** replaces this platform's files in the release, deletes those the build no longer
+  makes, and writes the platform's line in the notes: which commit it was built from, and when.
+  The release is made as a prerelease the first time, so the latest release stays the latest,
+  and the tag follows the newest commit built. No update feed is changed: installed copies are
+  never offered these builds.
+- **A failed build** is logged and not tried again until `main` moves on, or the script is
+  started again. Every build's output is in `target/upstream/<tag>/logs/<commit>.log`.
+- `--once` looks once, builds if there is something new, and stops: for a single build, or for
+  trying it out. One copy runs for a tag on a machine at a time; Ctrl-C stops it.
+- A machine that is asleep or off builds nothing; when it is back, it builds the newest commit
+  only.
+
+Each machine needs what its release script needs ([Once per machine](#once-per-machine)), and
+`gh` logged in with the right to upload to the repository: a fine-grained token with
+**Contents: read and write** on [Sceptive/Ony](https://github.com/Sceptive/Ony) only is enough.
+`--repo` (or `ONY_RELEASES_REPO`) uploads elsewhere, such as the test repository.
+
+The clone builds from scratch the first time, and its `target` takes as much room as a release
+build. On the Mac, the build signs with your login keychain, so it works while you are logged
+in; the first time, macOS may ask to let `codesign` use the key ("Always Allow").
