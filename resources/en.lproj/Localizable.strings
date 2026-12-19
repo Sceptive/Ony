@@ -176,6 +176,10 @@
 "Editor.Field.Protocol" = "Protocol";
 "Editor.Field.Port" = "Port";
 "Editor.Field.Host" = "Host";
+"Editor.Field.Instance" = "Instance";
+"Editor.InstancePlaceholder" = "Default instance";
+"Editor.InstanceHint" = "A named instance, such as SQLEXPRESS. Ony keeps it in the host as server\\INSTANCE.";
+"Editor.InstancePortNote" = "With an instance, 1433 or no port asks SQL Server Browser (UDP 1434) for the instance's port; any other port is used as it is.";
 "Editor.Field.JumpHost" = "Jump host";
 "Editor.JumpHost.Direct" = "Direct connection";
 "Editor.JumpHostNone" = "Connects straight to the host above.";

@@ -2033,6 +2033,89 @@ async fn the_editors_colour_picker_sets_the_icons_colour(cx: &mut TestAppContext
     assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
 }
 
+/// SQL Server's Instance field: shown for SQL Server only, filled from `server\\INSTANCE` in
+/// the host, and written back into it, with no attribute of its own; a `\\` typed in the Host
+/// field moves to it, and another protocol keeps the server alone.
+#[gpui_kit::test]
+async fn the_editors_instance_field_keeps_the_instance_in_the_host(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, id) = file_with_connection("instance.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let host = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+            (c.get(n).unwrap().attr("Hostname").unwrap_or("").to_owned(), c.get(n).unwrap().attributes.len())
+        })
+    };
+    ws.update(cx, |w, cx| {
+        let c = w.doc.as_ref().unwrap().cons();
+        let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+        w.change(
+            |c| {
+                let x = c.get_mut(n).unwrap();
+                x.set_attr("Protocol", "SQLServer");
+                x.set_attr("Hostname", "sql01\\SQLEXPRESS");
+            },
+            cx,
+        );
+    });
+    let attributes = host(cx).1;
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+    let editor = cx.update(|cx| ws.read(cx).editor.as_ref().and_then(|e| e.upgrade()).expect("the editor"));
+    editor.update(cx, |e, cx| e.set_page(1, cx));
+    let (host_input, instance_input) = cx.update(|cx| editor.read(cx).host_and_instance_inputs());
+    let fields = |cx: &mut TestAppContext| {
+        cx.update(|cx| (host_input.read(cx).value().to_string(), instance_input.read(cx).value().to_string()))
+    };
+    let shown = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update(|cx| editor.read(cx).shows_instance_row(cx))
+    };
+    // As a person does: into the field, everything in it selected and deleted, then the text.
+    let type_in = |cx: &mut TestAppContext, input: &Entity<gpui_kit::component::input::InputState>, text: &str| {
+        cx.update_window(window, |_, window, cx| {
+            let focus = gpui_kit::Focusable::focus_handle(input.read(cx), cx);
+            window.focus(&focus, cx);
+        })
+        .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace" } else { "ctrl-a backspace" });
+        if !text.is_empty() {
+            vcx.simulate_input(text);
+        }
+        cx.run_until_parked();
+    };
+
+    assert!(shown(cx), "the Instance row, for SQL Server");
+    assert_eq!(fields(cx), ("sql01".to_owned(), "SQLEXPRESS".to_owned()), "split at the backslash");
+
+    type_in(cx, &host_input, "sql02");
+    assert_eq!(host(cx).0, "sql02\\SQLEXPRESS", "the instance stays after a new server");
+    type_in(cx, &instance_input, "DEV");
+    assert_eq!(host(cx).0, "sql02\\DEV");
+    type_in(cx, &instance_input, "");
+    assert_eq!(host(cx).0, "sql02", "no instance: the server alone");
+    type_in(cx, &host_input, "sql03\\PROD");
+    assert_eq!(host(cx).0, "sql03\\PROD", "a backslash typed in the Host field names the instance");
+    assert_eq!(fields(cx).1, "PROD", "which the Instance field then shows");
+    type_in(cx, &instance_input, "TEST");
+    assert_eq!(host(cx).0, "sql03\\TEST");
+    assert_eq!(fields(cx).0, "sql03", "the Host field shows the server alone again");
+    assert_eq!(host(cx).1, attributes, "no attribute of its own");
+
+    cx.update_window(window, |_, window, cx| editor.update(cx, |e, cx| e.choose_protocol("SSH2", window, cx))).unwrap();
+    assert!(!shown(cx), "no Instance row for another protocol");
+    assert_eq!(host(cx).0, "sql03", "another protocol keeps the server alone");
+    assert_eq!(fields(cx).0, "sql03");
+    cx.update_window(window, |_, window, cx| editor.update(cx, |e, cx| e.choose_protocol("SQLServer", window, cx)))
+        .unwrap();
+    assert!(shown(cx));
+    assert_eq!(host(cx).0, "sql03\\TEST", "back to SQL Server, the instance in its field comes back");
+    assert_eq!(fields(cx), ("sql03".to_owned(), "TEST".to_owned()));
+}
+
 /// A window that moved or changed size is kept in the settings, once it stops, with its
 /// display; the next window opens there.
 /// The connection's own answer about keeping its desktop awake: written when it is given,

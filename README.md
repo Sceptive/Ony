@@ -209,6 +209,11 @@ A database connection opens as a tab of its own, with no other client to install
   - MySQL and MariaDB (the `mysql` crate).
   - Oracle (the pure-Rust thin driver, no Oracle client needed; beta).
   - SQLite (built in).
+- **SQL Server named instances.** Fill in the editor's *Instance* field (or type
+  `server\INSTANCE` in quick connect), and Ony asks the server's SQL Server Browser (UDP 1434) for
+  the instance's port. With the port left at 1433 or empty the Browser is asked; any other port
+  is used as it is. Through a jump host, give the instance's port, since an SSH tunnel cannot
+  carry the Browser's UDP.
 - **TLS.** Require, prefer or off, with "trust the server's certificate" when you must, and the
   certificate pinned as above.
 - **Through jump hosts.** A connection with a jump host reaches its server through an SSH tunnel

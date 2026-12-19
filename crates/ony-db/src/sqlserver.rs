@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
-use tiberius::{AuthMethod, Client, ColumnData, ColumnType, Config, EncryptionLevel, QueryItem, SqlBrowser, ToSql};
+use tiberius::{AuthMethod, Client, ColumnData, ColumnType, Config, EncryptionLevel, QueryItem, ToSql};
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
@@ -52,13 +52,29 @@ pub(crate) struct MssqlSession {
 struct Dial {
     config: Config,
     local_port: Option<u16>,
+    /// A named instance whose port SQL Server Browser gives: the server and the instance, and
+    /// the port once it has been given, which a connection made again uses.
+    browse: Option<Browse>,
+    /// `server\INSTANCE`: the instance, for what the server says about it.
+    instance: Option<String>,
+}
+
+struct Browse {
+    server: String,
+    instance: String,
+    port: Option<u16>,
 }
 
 impl MssqlSession {
     pub(crate) fn open(target: &Target) -> Result<MssqlSession, String> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-        let config = Dial { config: config(target), local_port: target.local_port };
-        let client = rt.block_on(connect(config.config.clone(), config.local_port))?;
+        let mut config = dial(target);
+        let (client, browsed) = rt.block_on(connect(&config))?;
+        // Connecting again (after a cancel) goes straight to the port the Browser gave.
+        if let (Some(browse), Some(port)) = (config.browse.as_mut(), browsed) {
+            browse.port = Some(port);
+            config.config.port(port);
+        }
         let mut session =
             MssqlSession { rt, client, config, current: String::new(), running: Arc::new(Mutex::new(None)) };
         session.current = session.current_database()?;
@@ -90,22 +106,29 @@ impl MssqlSession {
     }
 }
 
+/// How to reach `target`: a named instance without a port of its own is found through SQL
+/// Server Browser when connecting, unless a tunnel carries the connection (UDP cannot go
+/// through one; the tunnel already goes to the port given).
+fn dial(target: &Target) -> Dial {
+    let (server, instance) = crate::sql_browser::split_instance(&target.host);
+    let browse = match instance {
+        Some(instance) if target.local_port.is_none() && crate::sql_browser::asks_browser(target.port) => {
+            Some(Browse { server: server.to_owned(), instance: instance.to_owned(), port: None })
+        }
+        _ => None,
+    };
+    Dial { config: config(target), local_port: target.local_port, browse, instance: instance.map(str::to_owned) }
+}
+
 fn config(target: &Target) -> Config {
     let mut config = Config::new();
-    // `server\INSTANCE` names an instance, whose port the server's browser service gives.
-    match target.host.split_once('\\') {
-        Some((host, instance)) => {
-            config.host(host);
-            config.instance_name(instance);
-            if target.port != 0 {
-                config.port(target.port);
-            }
-        }
-        None => {
-            config.host(&target.host);
-            config.port(if target.port == 0 { DEFAULT_PORT } else { target.port });
-        }
+    // `server\INSTANCE`: the instance's name also goes to the server, which checks it.
+    let (server, instance) = crate::sql_browser::split_instance(&target.host);
+    config.host(server);
+    if let Some(instance) = instance {
+        config.instance_name(instance);
     }
+    config.port(if target.port == 0 { DEFAULT_PORT } else { target.port });
     if !target.database.is_empty() {
         config.database(&target.database);
     }
@@ -127,13 +150,32 @@ fn config(target: &Target) -> Config {
     config
 }
 
-async fn connect(config: Config, local_port: Option<u16>) -> Result<Tds, String> {
+/// Connects, and with a named instance found through SQL Server Browser, says the port it gave.
+async fn connect(dial: &Dial) -> Result<(Tds, Option<u16>), String> {
+    let mut config = dial.config.clone();
+    let mut browsed = None;
     // Through a tunnel: its local end, while the configuration still names the server for
     // the certificate check.
-    let first = match local_port {
-        Some(port) => local(port).await?,
-        None => tcp(&config).await?,
+    let first = match (dial.local_port, dial.browse.as_ref()) {
+        (Some(port), _) => local(port).await?,
+        (None, Some(browse)) if browse.port.is_none() => {
+            let addr =
+                tokio::time::timeout(CONNECT_TIMEOUT, crate::sql_browser::resolve(&browse.server, &browse.instance))
+                    .await
+                    .map_err(|_| {
+                        format!(
+                            "SQL Server Browser on {} did not answer within {} seconds",
+                            browse.server,
+                            CONNECT_TIMEOUT.as_secs()
+                        )
+                    })??;
+            browsed = Some(addr.port());
+            config.port(addr.port());
+            tcp_to(addr, &config).await?
+        }
+        _ => tcp(&config).await?,
     };
+    let addr = config.get_addr();
     let client = match Client::connect(config.clone(), first).await {
         // Azure SQL sends the client on to the server that holds the database.
         Err(tiberius::error::Error::Routing { host, port }) => {
@@ -144,7 +186,21 @@ async fn connect(config: Config, local_port: Option<u16>) -> Result<Tds, String>
         }
         other => other,
     };
-    client.map_err(|e| describe(&e))
+    let client = client.map_err(|e| match (&e, config_instance(dial)) {
+        // The server checks the instance's name before the login: this port is another's.
+        (tiberius::error::Error::Protocol(text), Some(instance)) if text.contains("rejected the requested instance") => {
+            format!(
+                "{addr} is not the instance {instance}: check the port, or leave it empty for SQL Server Browser to give it"
+            )
+        }
+        _ => describe(&e),
+    })?;
+    Ok((client, browsed))
+}
+
+/// The instance the configuration names, if any.
+fn config_instance(dial: &Dial) -> Option<&str> {
+    dial.instance.as_deref()
 }
 
 async fn local(port: u16) -> Result<Compat<TcpStream>, String> {
@@ -157,10 +213,20 @@ async fn local(port: u16) -> Result<Compat<TcpStream>, String> {
 }
 
 async fn tcp(config: &Config) -> Result<Compat<TcpStream>, String> {
-    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect_named(config))
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(config.get_addr()))
         .await
         .map_err(|_| format!("{} did not answer within {} seconds", config.get_addr(), CONNECT_TIMEOUT.as_secs()))?
-        .map_err(|e| describe(&e))?;
+        .map_err(|e| format!("could not connect to {}: {e}", config.get_addr()))?;
+    let _ = tcp.set_nodelay(true);
+    Ok(tcp.compat_write())
+}
+
+/// The instance at the address SQL Server Browser gave.
+async fn tcp_to(addr: std::net::SocketAddr, config: &Config) -> Result<Compat<TcpStream>, String> {
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
+        .await
+        .map_err(|_| format!("{} did not answer within {} seconds", config.get_addr(), CONNECT_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("could not connect to {}: {e}", config.get_addr()))?;
     let _ = tcp.set_nodelay(true);
     Ok(tcp.compat_write())
 }
@@ -255,6 +321,10 @@ impl Session for MssqlSession {
                 cancel.notify_one();
             }
         })
+    }
+
+    fn browsed_port(&self) -> Option<u16> {
+        self.config.browse.as_ref().and_then(|b| b.port)
     }
 }
 
@@ -356,7 +426,7 @@ async fn use_database(client: &mut Tds, database: &str) -> Result<(), String> {
 
 /// Replaces the connection with a new one in `database`; dropping the old one closes it.
 async fn reconnect(client: &mut Tds, dial: &Dial, database: &str) -> Result<(), String> {
-    *client = connect(dial.config.clone(), dial.local_port).await?;
+    *client = connect(dial).await?.0;
     if !database.is_empty() {
         use_database(client, database).await?;
     }

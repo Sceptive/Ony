@@ -309,3 +309,55 @@ fn a_wrong_password_says_so() {
     let e = block_on(Connection::open(target)).unwrap().err().expect("refused");
     assert!(e.contains("Msg 18456"), "{e}");
 }
+
+/// A SQL Server Browser on a UDP port of its own, answering for `instance` with `port`: SQL
+/// Server on Linux has no Browser of its own. The questions it got are kept.
+fn fake_browser(instance: &'static str, port: u16) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let browser = socket.local_addr().unwrap().port();
+    let questions = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = questions.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1024];
+        while let Ok((len, from)) = socket.recv_from(&mut buf) {
+            seen.lock().unwrap().push(buf[..len].to_vec());
+            let text = format!("ServerName;TEST;InstanceName;{instance};IsClustered;No;Version;16.0;tcp;{port};;");
+            let mut answer = vec![0x05];
+            answer.extend_from_slice(&(text.len() as u16).to_le_bytes());
+            answer.extend_from_slice(text.as_bytes());
+            let _ = socket.send_to(&answer, from);
+        }
+    });
+    (browser, questions)
+}
+
+/// `server\INSTANCE`: with the port left empty, or the default the editor fills in, SQL
+/// Server Browser gives the instance's port; with a port of its own, the Browser is not asked.
+#[test]
+fn a_named_instance_is_found_through_sql_server_browser() {
+    let Some(target) = server("a_named_instance_is_found_through_sql_server_browser") else { return };
+    let (browser, questions) = fake_browser("MSSQLSERVER", target.port);
+    ony_db::sql_browser::use_browser_port(browser);
+    for port in [0, 1433] {
+        let named = Target { host: format!("{}\\MSSQLSERVER", target.host), port, ..target.clone() };
+        let conn = open(named);
+        assert_eq!(conn.browsed_port(), Some(target.port), "the port the Browser gave, asked with port {port}");
+        done(&run_in(&conn, "master", "SELECT 1", DEFAULT_LIMIT));
+    }
+    assert_eq!(questions.lock().unwrap().len(), 2, "asked once for each");
+    let own = Target { host: format!("{}\\MSSQLSERVER", target.host), ..target.clone() };
+    let conn = open(own);
+    assert_eq!(conn.browsed_port(), None, "a port of its own");
+    assert_eq!(questions.lock().unwrap().len(), 2, "the Browser was not asked");
+    ony_db::sql_browser::use_browser_port(ony_db::sql_browser::BROWSER_PORT);
+}
+
+/// A port of its own that belongs to another instance: the server says so before the login,
+/// and Ony says which.
+#[test]
+fn a_port_of_another_instance_is_refused_by_name() {
+    let Some(target) = server("a_port_of_another_instance_is_refused_by_name") else { return };
+    let wrong = Target { host: format!("{}\\ONYTEST", target.host), ..target.clone() };
+    let e = block_on(Connection::open(wrong)).unwrap().err().expect("refused");
+    assert!(e.contains("is not the instance ONYTEST"), "{e}");
+}

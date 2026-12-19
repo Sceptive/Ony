@@ -22,6 +22,7 @@ mod oracle;
 mod postgres;
 pub use postgres::CHANGED_CERTIFICATE;
 pub mod readonly;
+pub mod sql_browser;
 mod sqlite;
 mod sqlserver;
 mod value;
@@ -238,6 +239,10 @@ pub trait Session: Send {
     /// The SHA-256, in lower-case hex, of the certificate the server showed, when the engine
     /// lets Ony see it.
     fn certificate(&self) -> Option<String> {
+        None
+    }
+    /// SQL Server, a named instance: the port SQL Server Browser gave for it.
+    fn browsed_port(&self) -> Option<u16> {
         None
     }
 }

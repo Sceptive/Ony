@@ -63,6 +63,13 @@ pub enum ConnectError {
     NotYet(&'static str),
     #[error("this connection's protocol is not supported")]
     Unsupported,
+    /// A SQL Server named instance through a jump host, with no port of its own: SQL Server
+    /// Browser answers on UDP, which an SSH tunnel cannot carry.
+    #[error(
+        "the instance {0} needs its port to be reached through a jump host: SQL Server Browser answers on UDP, \
+         which an SSH tunnel cannot carry. Give the instance's port in the connection"
+    )]
+    InstanceNeedsPort(String),
 }
 
 /// A prompt the stored passwords cannot answer, for the interface to ask about. The answer
@@ -142,6 +149,20 @@ pub fn tunnellable(protocol: &str) -> bool {
         || (ony_db::Engine::from_protocol(protocol).is_some() && protocol != "SQLite")
 }
 
+/// Where a tunnel to `node` goes: its host and port. `server\INSTANCE` goes to the server, on
+/// the port the connection gives, which a named instance must have: its default one would
+/// reach another instance, and SQL Server Browser's UDP cannot go through the tunnel.
+fn tunnel_end(cons: &ony_core::ConfCons, node: NodeId) -> Result<(String, u16), ConnectError> {
+    let (host, instance) = ony_db::sql_browser::split_instance(cons.hostname(node));
+    let port = u16::try_from(cons.port(node)).map_err(|_| ConnectError::Unsupported)?;
+    if let Some(instance) = instance {
+        if cons.protocol_type(node) == "SQLServer" && ony_db::sql_browser::asks_browser(port) {
+            return Err(ConnectError::InstanceNeedsPort(instance.to_owned()));
+        }
+    }
+    Ok((host.to_owned(), port))
+}
+
 /// A tunnel to `node` through its jump hosts: ssh to the last one, through those before it,
 /// forwarding a free local port to the connection's host and port. Returns it with the broker
 /// answering its questions and the last jump host's name, for the tab to say.
@@ -160,10 +181,8 @@ pub fn tunnel(
     let p = plan(cons, via, home.as_deref());
     let env = Environment::detect(&paths.data, &paths.runtime.join("ssh"))?;
     std::fs::create_dir_all(&paths.data)?;
-    // `server\INSTANCE`: the tunnel goes to the server, on the port the connection gives.
-    let host = cons.hostname(node);
-    let host = host.split_once('\\').map_or(host, |(h, _)| h);
-    let port = u16::try_from(cons.port(node)).map_err(|_| ConnectError::Unsupported)?;
+    let (host, port) = tunnel_end(cons, node)?;
+    let host = host.as_str();
     let local = tunnel::free_port()?;
     let launch = tunnel::forward(&env, &p.target, &p.hops, host, port, local)?;
     command::write_files(&launch)?;
@@ -360,5 +379,37 @@ mod stored_answer_tests {
         let old_hops = Trust { labelled: false, direct: false };
         assert_eq!(answer("me@db's password: ", old_hops, &mut one(), &mut offered), None);
         assert_eq!(answer(KEY_PROMPT, old_hops, &mut one(), &mut offered), None);
+    }
+}
+
+#[cfg(test)]
+mod tunnel_end_tests {
+    use super::*;
+
+    fn cons(host: &str, port: &str, protocol: &str) -> (ony_core::ConfCons, NodeId) {
+        let mut cons = ony_core::ConfCons::new("AES", "GCM", 1000, false, "", "2.6");
+        let mut a = std::collections::BTreeMap::new();
+        for (k, v) in [("Protocol", protocol), ("Hostname", host), ("Port", port)] {
+            a.insert(k.to_owned(), v.to_owned());
+        }
+        let n = cons.insert(ony_core::Node::new("1", "db", false, a));
+        assert!(cons.place(n, None, None));
+        (cons, n)
+    }
+
+    /// A named instance goes through a tunnel only with a port of its own; the tunnel goes to
+    /// the server, never to `server\INSTANCE`.
+    #[test]
+    fn a_named_instance_through_a_jump_host_needs_its_port() {
+        let (c, n) = cons("sql01\\SQLEXPRESS", "1433", "SQLServer");
+        let e = tunnel_end(&c, n).unwrap_err();
+        assert!(matches!(e, ConnectError::InstanceNeedsPort(ref i) if i == "SQLEXPRESS"), "{e}");
+        assert!(e.to_string().contains("UDP"), "{e}");
+        let (c, n) = cons("sql01\\SQLEXPRESS", "1450", "SQLServer");
+        assert_eq!(tunnel_end(&c, n).unwrap(), ("sql01".to_owned(), 1450));
+        let (c, n) = cons("sql01", "1433", "SQLServer");
+        assert_eq!(tunnel_end(&c, n).unwrap(), ("sql01".to_owned(), 1433), "the default instance");
+        let (c, n) = cons("10.0.0.5", "5432", "PostgreSQL");
+        assert_eq!(tunnel_end(&c, n).unwrap(), ("10.0.0.5".to_owned(), 5432));
     }
 }
