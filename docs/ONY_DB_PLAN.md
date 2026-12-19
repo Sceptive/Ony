@@ -168,6 +168,13 @@ unaffected. ONY_FORMAT.md documents them.
 | `OnyDbTrustCert` | accept a certificate that does not verify, as SSMS's "Trust server certificate" | `false` |
 | `OnyDbReadOnly` | the connection is read-only (above) | `false` |
 
+SQL Server named instances have no attribute of their own: the instance stays in `Hostname`
+after a backslash (`server\INSTANCE`, as SSMS and connection strings write it), and the
+editor shows it in an *Instance* field under Host, for SQL Server only. Connecting, Ony asks
+SQL Server Browser on UDP 1434 for the instance's TCP port (MS-SQLR, `CLNT_UCAST_INST`, three
+tries of a second each), unless the connection gives a port other than 1433. Through a jump
+host the port must be given: the tunnel carries TCP only.
+
 A SQLite connection uses `OnyDbName` for its file and no host, port, user or password.
 
 Each new attribute has its `Inherit…` partner, so a folder can set them for everything in it.
