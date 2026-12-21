@@ -7,10 +7,13 @@
 //! connection is opened. Nothing read from a manager is written to the file.
 //!
 //! The managers: KeePass databases (`.kdbx`, as KeePassXC, KeePass and Strongbox keep them),
-//! opened by Ony itself with their master password ([`keepass`]); 1Password, Bitwarden,
-//! Passbolt and Proton Pass follow.
+//! opened by Ony itself with their master password ([`keepass`]); 1Password, through its
+//! command line tool and the 1Password app's sign-in ([`onepassword`]); Bitwarden, Passbolt and
+//! Proton Pass follow.
 
+pub mod entries;
 pub mod keepass;
+pub mod onepassword;
 
 use std::fmt;
 
@@ -69,7 +72,7 @@ impl Provider {
 
     /// Whether Ony can read from it yet.
     pub fn supported(self) -> bool {
-        matches!(self, Provider::KeePassXc)
+        matches!(self, Provider::KeePassXc | Provider::OnePassword)
     }
 }
 
@@ -95,6 +98,8 @@ pub enum Reference {
     /// database. The title is only for people reading the file; the uuid finds the entry, so
     /// renaming or moving it in KeePassXC keeps the connection's password.
     KeePass { uuid: String, title: String },
+    /// `op://<vault>/<item>[?account=<account>]`, as mRemoteNG writes it.
+    OnePassword(onepassword::ItemRef),
 }
 
 impl Reference {
@@ -115,6 +120,9 @@ impl Reference {
                 }
                 Ok(Reference::KeePass { uuid, title: title.to_owned() })
             }
+            Provider::OnePassword => {
+                onepassword::ItemRef::parse(text).map(Reference::OnePassword).ok_or_else(malformed)
+            }
             _ => Err(malformed()),
         }
     }
@@ -129,6 +137,7 @@ impl Reference {
     pub fn provider(&self) -> Provider {
         match self {
             Reference::KeePass { .. } => Provider::KeePassXc,
+            Reference::OnePassword(_) => Provider::OnePassword,
         }
     }
 
@@ -147,6 +156,7 @@ impl fmt::Display for Reference {
         match self {
             Reference::KeePass { uuid, title } if title.is_empty() => write!(f, "{}{uuid}", keepass::SCHEME),
             Reference::KeePass { uuid, title } => write!(f, "{}{uuid}/{title}", keepass::SCHEME),
+            Reference::OnePassword(item) => write!(f, "{item}"),
         }
     }
 }

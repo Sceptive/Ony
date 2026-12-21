@@ -161,6 +161,18 @@ A revision 2 file, which a test build of Ony wrote with the database in a `passw
 header setting, is read with the setting moved onto its connections like this, and saved as
 revision 1.
 
+### Passwords from 1Password
+
+A connection can take its password, and its user name when it has none, from a 1Password item,
+read through 1Password's command line tool `op` each time it opens. Nothing of 1Password's is
+kept in the file.
+
+| Attribute | Meaning |
+|---|---|
+| `ExternalCredentialProvider` | `OnePassword` |
+| `UserViaAPI` | `op://<vault>/<item>[?account=<account>]`, as mRemoteNG writes and reads it: percent escapes, `+` for a space, and everything after the vault is the item. Ony writes 1Password's ids for the vault and the item, so renaming either keeps the password, and the account only when 1Password has several. A name works too. |
+| `OnyEntryTitle` | What the item was called, and its vault, when it was chosen, for the editor to show. Never used to find the item. |
+
 ## Scalars
 
 **Every value is a string.** The reader does not interpret types, so `Port: 22` reads as `"22"`

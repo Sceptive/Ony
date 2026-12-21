@@ -17,7 +17,9 @@ use std::sync::Mutex;
 
 use ony_core::model::NodeId;
 use ony_core::{ConfCons, Document};
+use ony_vault::entries::{self, Entry};
 use ony_vault::keepass::{self, Details};
+use ony_vault::onepassword;
 use ony_vault::{Provider, Reference, Secret};
 
 use crate::strings::{t, tf};
@@ -47,6 +49,8 @@ pub(crate) enum VaultError {
     NotConnected { provider: Provider },
     /// The database did not open, or has no such entry.
     KeePass { machine: String, error: keepass::Error },
+    /// 1Password did not answer, or has no such item.
+    OnePassword { machine: String, error: onepassword::Error },
 }
 
 impl VaultError {
@@ -54,6 +58,7 @@ impl VaultError {
         match self {
             VaultError::BadReference { provider, .. } | VaultError::NotConnected { provider } => *provider,
             VaultError::KeePass { .. } => Provider::KeePassXc,
+            VaultError::OnePassword { .. } => Provider::OnePassword,
         }
     }
 
@@ -68,6 +73,7 @@ impl VaultError {
             }
             VaultError::NotConnected { .. } => t("Ony.Vault.NotConnected").to_owned(),
             VaultError::KeePass { machine, error } => keepass_message(error, machine),
+            VaultError::OnePassword { machine, error } => onepassword_message(error, machine),
         }
     }
 }
@@ -85,13 +91,33 @@ pub(crate) fn keepass_message(error: &keepass::Error, machine: &str) -> String {
     }
 }
 
-/// One password to read: for the machine with `id`, called `machine`, from the entry `uuid`.
+/// What a 1Password error means to the person.
+pub(crate) fn onepassword_message(error: &onepassword::Error, machine: &str) -> String {
+    use onepassword::Error as E;
+    match error {
+        E::NotInstalled => t("Ony.Vault.OnePassword.NotInstalled").to_owned(),
+        E::NotIntegrated(said) => tf("Ony.Vault.OnePassword.NotIntegrated", &[said]),
+        E::Declined => t("Ony.Vault.OnePassword.Declined").to_owned(),
+        E::TimedOut => t("Ony.Vault.OnePassword.TimedOut").to_owned(),
+        E::NotFound(said) => tf("Ony.Vault.OnePassword.NotFound", &[machine, said]),
+        E::Ambiguous(said) => tf("Ony.Vault.OnePassword.Ambiguous", &[machine, said]),
+        E::NoPassword => tf("Ony.Vault.OnePassword.NoPassword", &[machine]),
+        E::Cancelled => t("Ony.Vault.OnePassword.Stopped").to_owned(),
+        E::Failed(said) => tf("Ony.Vault.OnePassword.Failed", &[said]),
+    }
+}
+
+/// One password to read: for the machine with `id`, called `machine`, from `reference`.
 #[derive(Clone, Debug)]
 pub(crate) struct Wanted {
     id: String,
     machine: String,
-    uuid: String,
+    reference: Reference,
 }
+
+/// What connecting needs read: the KeePass database, when one of its machines reads from it,
+/// and the machines.
+pub(crate) type Needed = (Option<Details>, Vec<Wanted>);
 
 use ony_core::secrets::KEEPASS_ATTRIBUTE;
 
@@ -145,7 +171,7 @@ fn keepers(cons: &ConfCons) -> Vec<NodeId> {
 /// The passwords connecting to `node` needs from managers, its own and its jump hosts', and
 /// the database to read them from. Machines whose manager Ony does not read from yet are left
 /// out (the file's password, or the person, answers for them, as before).
-pub(crate) fn needed(doc: &Document, node: NodeId) -> Result<Option<(Details, Vec<Wanted>)>, VaultError> {
+pub(crate) fn needed(doc: &Document, node: NodeId) -> Result<Option<Needed>, VaultError> {
     let cons = doc.cons();
     let mut machines = cons.jump_chain(node);
     machines.push(node);
@@ -158,26 +184,53 @@ pub(crate) fn needed(doc: &Document, node: NodeId) -> Result<Option<(Details, Ve
         let Some(x) = cons.get(n) else { continue };
         let machine = x.name().to_owned();
         let bad = || VaultError::BadReference { machine: machine.clone(), provider, text: text.clone() };
-        let Reference::KeePass { uuid, .. } = Reference::parse(provider, &text).map_err(|_| bad())?;
-        out.push(Wanted { id: x.id().to_owned(), machine, uuid });
+        let reference = Reference::parse(provider, &text).map_err(|_| bad())?;
+        out.push(Wanted { id: x.id().to_owned(), machine, reference });
     }
     if out.is_empty() {
         return Ok(None);
     }
-    let details = details_of(doc, node)
-        .or_else(|| details(doc))
-        .ok_or(VaultError::NotConnected { provider: Provider::KeePassXc })?;
+    let keepass = out.iter().any(|w| matches!(w.reference, Reference::KeePass { .. }));
+    let details = if keepass {
+        Some(
+            details_of(doc, node)
+                .or_else(|| details(doc))
+                .ok_or(VaultError::NotConnected { provider: Provider::KeePassXc })?,
+        )
+    } else {
+        None
+    };
     Ok(Some((details, out)))
 }
 
-/// Opens the database once and reads them. Blocking, and slow by design (the key derivation).
-pub(crate) fn fetch(details: &Details, wanted: &[Wanted]) -> Result<Vec<(String, Login)>, VaultError> {
-    let failed = |machine: &str, error| VaultError::KeePass { machine: machine.to_owned(), error };
-    let db = keepass::open(details).map_err(|e| failed(&wanted[0].machine, e))?;
-    wanted
-        .iter()
-        .map(|w| db.login(&w.uuid).map(|login| (w.id.clone(), login)).map_err(|e| failed(&w.machine, e)))
-        .collect()
+/// Reads them, the KeePass database opened once. Blocking: opening a database is slow by
+/// design, and 1Password waits for the person to allow Ony. `cancelled` stops op.
+pub(crate) fn fetch(
+    details: Option<&Details>,
+    wanted: &[Wanted],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<(String, Login)>, VaultError> {
+    let mut db = None;
+    let mut out = Vec::new();
+    for w in wanted {
+        let login = match &w.reference {
+            Reference::KeePass { uuid, .. } => {
+                let failed = |error| VaultError::KeePass { machine: w.machine.clone(), error };
+                if db.is_none() {
+                    let d = details.ok_or(VaultError::NotConnected { provider: Provider::KeePassXc })?;
+                    db = Some(keepass::open(d).map_err(failed)?);
+                }
+                db.as_ref()
+                    .map(|db| db.login(uuid))
+                    .unwrap_or(Err(keepass::Error::NoEntry(uuid.clone())))
+                    .map_err(failed)?
+            }
+            Reference::OnePassword(item) => onepassword::login(item, cancelled)
+                .map_err(|error| VaultError::OnePassword { machine: w.machine.clone(), error })?,
+        };
+        out.push((w.id.clone(), login));
+    }
+    Ok(out)
 }
 
 /// Holds values read for connections about to start; [`release`] lets them go.
@@ -245,12 +298,13 @@ const QUIET: Duration = Duration::from_millis(400);
 impl Workspace {
     /// Runs `job` on a thread of its own, saying `title` (`body`) in a dialog with a Stop
     /// button if it takes more than a moment, and gives what it returned to `done`: `None`
-    /// when the person stopped waiting (the job's result is then dropped).
+    /// when the person stopped it. The job is told through the function it is given, and its
+    /// result is dropped.
     pub(crate) fn wait_for<R: Send + 'static>(
         &mut self,
         title: String,
         body: String,
-        job: impl FnOnce() -> R + Send + 'static,
+        job: impl FnOnce(&dyn Fn() -> bool) -> R + Send + 'static,
         done: impl FnOnce(&mut Workspace, Option<R>, &mut Window, &mut Context<Workspace>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -259,9 +313,12 @@ impl Workspace {
         let finished = Arc::new(AtomicBool::new(false));
         let shown = Arc::new(AtomicBool::new(false));
         let (tx, rx) = futures::channel::oneshot::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(job());
-        });
+        {
+            let stopped = stopped.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(job(&|| stopped.load(Ordering::Relaxed)));
+            });
+        }
         // The dialog, unless it is over by then.
         {
             let (stopped, finished, shown) = (stopped.clone(), finished.clone(), shown.clone());
@@ -307,11 +364,14 @@ impl Workspace {
             Ok(Some(w)) => w,
             Err(e) => return self.vault_failed(source, e, then, window, cx),
         };
-        let name = details.database_name();
+        let (name, body) = match &details {
+            Some(d) => (d.database_name(), t("Ony.Vault.ReadingBody").to_owned()),
+            None => (Provider::OnePassword.name().to_owned(), t("Ony.Vault.OnePassword.ReadingBody").to_owned()),
+        };
         self.wait_for(
             tf("Ony.Vault.ReadingTitle", &[&name]),
-            t("Ony.Vault.ReadingBody").to_owned(),
-            move || fetch(&details, &wanted),
+            body,
+            move |stop| fetch(details.as_ref(), &wanted, stop),
             move |w, result, window, cx| match result {
                 None => {}
                 Some(Ok(values)) => {
@@ -416,7 +476,7 @@ impl Workspace {
         self.wait_for(
             tf("Ony.Vault.KeePass.OpeningTitle", &[&database]),
             t("Ony.Vault.ReadingBody").to_owned(),
-            move || keepass::open(&details).map(|db| db.entries()),
+            move |_| keepass::open(&details).map(|db| db.entries()),
             move |w, result, window, cx| {
                 let entries = match result {
                     None => return,
@@ -428,23 +488,100 @@ impl Workspace {
                     }
                 };
                 let ws = cx.entity().downgrade();
-                let picker = cx.new(|cx| EntryPicker::new(ws, node, &name, &host, entries, window, cx));
-                let focus = picker.read(cx).search.clone();
-                window.open_dialog(cx, move |dialog, _, _| {
-                    dialog.w(px(620.)).close_button(false).overlay_closable(false).child(picker.clone())
-                });
-                focus.update(cx, |s, cx| s.focus(window, cx));
-                let _ = w;
+                let picker =
+                    cx.new(|cx| EntryPicker::new(ws, Provider::KeePassXc, node, (&name, &host), entries, window, cx));
+                w.show_picker(picker, window, cx);
             },
             window,
             cx,
         );
     }
 
-    /// Makes `entry` `node`'s KeePass entry. Its user name is read with its password each time
-    /// the connection opens, so it is not copied here.
-    pub(crate) fn tag_keepass_entry(&mut self, node: NodeId, entry: &keepass::Entry, cx: &mut Context<Self>) {
-        let Some(reference) = Reference::keepass(&entry.uuid, &entry.title) else { return };
+    fn show_picker(&mut self, picker: Entity<EntryPicker>, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = picker.read(cx).search.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.w(px(620.)).close_button(false).overlay_closable(false).child(picker.clone())
+        });
+        focus.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Credentials › Entry › Choose: the entries of the manager `node` reads from.
+    pub(crate) fn choose_entry(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc() else { return };
+        match reference(doc.cons(), node).map(|(p, _)| p) {
+            Some(Provider::KeePassXc) => self.choose_keepass_entry(node, window, cx),
+            Some(Provider::OnePassword) => self.choose_onepassword_item(node, window, cx),
+            _ => {}
+        }
+    }
+
+    /// Lists the items of every 1Password account op knows, those that fit `node` first; the
+    /// one picked becomes the connection's item.
+    pub(crate) fn choose_onepassword_item(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc() else { return };
+        let cons = doc.cons();
+        let (name, host) =
+            (cons.get(node).map(|n| n.name().to_owned()).unwrap_or_default(), cons.hostname(node).to_owned());
+        self.wait_for(
+            t("Ony.Vault.OnePassword.Listing").to_owned(),
+            t("Ony.Vault.OnePassword.ReadingBody").to_owned(),
+            |stop| -> Result<Vec<Entry>, onepassword::Error> {
+                let accounts = onepassword::accounts(stop)?;
+                let several = accounts.len() > 1;
+                let mut items = Vec::new();
+                for a in &accounts {
+                    items.extend(onepassword::items(a, several, stop)?);
+                }
+                Ok(items)
+            },
+            move |w, result, window, cx| {
+                let close = || vec![Choice::cancel(t("Ony.Vault.Close"))];
+                let title = tf("Ony.Vault.FailedTitle", &[Provider::OnePassword.name()]);
+                let items = match result {
+                    None => return,
+                    Some(Ok(i)) if i.is_empty() => {
+                        return dialogs::ask(window, cx, title, t("Ony.Vault.OnePassword.NoItems"), close());
+                    }
+                    Some(Ok(i)) => i,
+                    Some(Err(e)) => return dialogs::ask(window, cx, title, onepassword_message(&e, &name), close()),
+                };
+                let ws = cx.entity().downgrade();
+                let picker =
+                    cx.new(|cx| EntryPicker::new(ws, Provider::OnePassword, node, (&name, &host), items, window, cx));
+                w.show_picker(picker, window, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Makes `entry` `node`'s entry in `provider`. Its user name is read with its password each
+    /// time the connection opens, so it is not copied here.
+    pub(crate) fn tag_entry(&mut self, provider: Provider, node: NodeId, entry: &Entry, cx: &mut Context<Self>) {
+        match provider {
+            Provider::KeePassXc => self.tag_keepass_entry(node, entry, cx),
+            Provider::OnePassword => {
+                let (reference, label) = (entry.id.clone(), entry_label(entry));
+                self.change(
+                    |cons| {
+                        if let Some(n) = cons.get_mut(node) {
+                            n.set_attr(ony_vault::PROVIDER_ATTRIBUTE, Provider::OnePassword.attribute_value());
+                            n.set_attr("InheritExternalCredentialProvider", "false");
+                            n.set_attr(ony_vault::REFERENCE_ATTRIBUTE, reference);
+                            n.set_attr("InheritUserViaAPI", "false");
+                            n.set_attr(ENTRY_TITLE_ATTRIBUTE, label);
+                        }
+                    },
+                    cx,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Makes `entry` `node`'s KeePass entry.
+    fn tag_keepass_entry(&mut self, node: NodeId, entry: &Entry, cx: &mut Context<Self>) {
+        let Some(reference) = Reference::keepass(&entry.id, &entry.title) else { return };
         let reference = reference.to_string();
         // The connection keeps the file's database too, so that it reads from it wherever it
         // is copied or moved to.
@@ -682,13 +819,27 @@ impl Render for KeePassForm {
 
 // --- Choosing a connection's entry -------------------------------------------------------------
 
-/// The entries of the file's database, to search and pick from; those that fit the connection
-/// first, then by title.
+/// Ony's own attribute: what a connection's 1Password item was called when it was chosen,
+/// for the editor to show; the reference names it by its ids. Only shown, never used to find
+/// the item.
+pub(crate) const ENTRY_TITLE_ATTRIBUTE: &str = "OnyEntryTitle";
+
+/// "web-01 — Servers": an entry's title and where it is.
+fn entry_label(entry: &Entry) -> String {
+    match entry.group.last() {
+        Some(g) if !g.is_empty() => format!("{} — {g}", entry.title),
+        _ => entry.title.clone(),
+    }
+}
+
+/// The entries of a manager, to search and pick from; those that fit the connection first,
+/// then by title.
 pub struct EntryPicker {
     ws: WeakEntity<Workspace>,
+    provider: Provider,
     node: NodeId,
     name: String,
-    entries: Vec<keepass::Entry>,
+    entries: Vec<Entry>,
     /// How many of `entries`, at the top, fit the connection.
     fitting: usize,
     pub(crate) search: Entity<InputState>,
@@ -698,15 +849,14 @@ pub struct EntryPicker {
 impl EntryPicker {
     fn new(
         ws: WeakEntity<Workspace>,
+        provider: Provider,
         node: NodeId,
-        name: &str,
-        host: &str,
-        entries: Vec<keepass::Entry>,
+        (name, host): (&str, &str),
+        entries: Vec<Entry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut scored: Vec<(u32, keepass::Entry)> =
-            entries.into_iter().map(|e| (keepass::fit(&e, name, host), e)).collect();
+        let mut scored: Vec<(u32, Entry)> = entries.into_iter().map(|e| (entries::fit(&e, name, host), e)).collect();
         // Stable: the database's order (by title) among equals.
         scored.sort_by_key(|s| std::cmp::Reverse(s.0));
         let fitting = scored.iter().take_while(|(s, _)| *s > 0).count();
@@ -721,20 +871,20 @@ impl EntryPicker {
             }
             _ => {}
         });
-        EntryPicker { ws, node, name: name.to_owned(), entries, fitting, search, _sub: sub }
+        EntryPicker { ws, provider, node, name: name.to_owned(), entries, fitting, search, _sub: sub }
     }
 
     /// The indexes of the entries the search finds.
     fn shown(&self, cx: &App) -> Vec<usize> {
         let query = self.search.read(cx).value().to_string();
-        (0..self.entries.len()).filter(|i| keepass::matches(&self.entries[*i], &query)).collect()
+        (0..self.entries.len()).filter(|i| entries::matches(&self.entries[*i], &query)).collect()
     }
 
     pub(crate) fn pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.get(i).cloned() else { return };
-        let node = self.node;
+        let (node, provider) = (self.node, self.provider);
         window.close_dialog(cx);
-        let _ = self.ws.update(cx, |w, cx| w.tag_keepass_entry(node, &entry, cx));
+        let _ = self.ws.update(cx, |w, cx| w.tag_entry(provider, node, &entry, cx));
     }
 }
 

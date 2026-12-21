@@ -33,17 +33,11 @@ fn a_database_keepassxc_wrote_lists_its_entries_and_gives_their_logins() {
         "by title, the recycle bin left out"
     );
     let web = &entries[1];
-    let (password, user) = db.login(&web.uuid).unwrap();
+    let (password, user) = db.login(&web.id).unwrap();
     assert_eq!((password.as_str(), user.as_str()), ("web-01-secret", "ops"));
     // The uuid as KeePassXC shows it reads the same.
-    let dashed = format!(
-        "{}-{}-{}-{}-{}",
-        &web.uuid[..8],
-        &web.uuid[8..12],
-        &web.uuid[12..16],
-        &web.uuid[16..20],
-        &web.uuid[20..]
-    );
+    let dashed =
+        format!("{}-{}-{}-{}-{}", &web.id[..8], &web.id[8..12], &web.id[12..16], &web.id[16..20], &web.id[20..]);
     assert_eq!(db.login(&dashed.to_uppercase()).unwrap().0.as_str(), "web-01-secret");
     assert_eq!(db.login(&"0".repeat(32)).err(), Some(Error::NoEntry("0".repeat(32))));
 }
@@ -53,7 +47,7 @@ fn a_key_file_opens_the_database_with_the_password() {
     let keyed = fixture("keyed.kdbx");
     let db = keepass::open(&details(&keyed, "ony-fixture", Some(&fixture("servers.keyx")))).unwrap();
     let e = &db.entries()[0];
-    assert_eq!(db.login(&e.uuid).unwrap().0.as_str(), "keyed-secret");
+    assert_eq!(db.login(&e.id).unwrap().0.as_str(), "keyed-secret");
     assert_eq!(keepass::open(&details(&keyed, "ony-fixture", None)).err(), Some(Error::WrongKey));
     let missing_key = fixture("nothing.keyx");
     assert!(matches!(
