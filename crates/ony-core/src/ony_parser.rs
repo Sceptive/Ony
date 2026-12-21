@@ -88,6 +88,7 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
     if let Some(sealed) = header.keepass.take() {
         move_keepass_onto_connections(&mut doc, &sealed);
     }
+    doc.unknown_settings = header.unknown.iter().filter_map(|key| setting_text(&text, key)).collect();
     Ok(doc)
 }
 
@@ -114,10 +115,37 @@ fn move_keepass_onto_connections(doc: &mut ConfCons, sealed: &str) {
     }
 }
 
+/// The lines of the top-level setting `key` as they stand in `text`: its own line and those
+/// below it that are indented (or blank between them), ending with a line break. `None` when
+/// it is not written plainly as `key:` at the start of a line.
+fn setting_text(text: &str, key: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut lines = text.split_inclusive('\n');
+    lines.by_ref().find(|l| l.strip_prefix(key).is_some_and(|rest| rest.starts_with(':'))).map(|l| out.push_str(l))?;
+    let mut pending = String::new();
+    for l in lines {
+        if l.trim().is_empty() {
+            pending.push_str(l);
+        } else if l.starts_with(' ') {
+            out.push_str(&pending);
+            pending.clear();
+            out.push_str(l);
+        } else {
+            break;
+        }
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Some(out)
+}
+
 // --- The header ------------------------------------------------------------------------------
 
 struct Header {
     keepass: Option<String>,
+    /// The settings it has that this Ony does not know, by name, in file order.
+    unknown: Vec<String>,
     encryption_engine: String,
     block_cipher_mode: String,
     kdf_iterations: i64,
@@ -144,6 +172,7 @@ impl Header {
             nodes: None,
             sealed: None,
             keepass: None,
+            unknown: Vec::new(),
         };
         let mut revision = None;
         let (mut kdf_name, mut kdf_parameters) = (None, None);
@@ -181,14 +210,17 @@ impl Header {
                 // refuse: read so such a file opens, and moved onto its connections (see
                 // `parse`), so that it is saved as revision 1 again.
                 "passwordManagers" => h.keepass = keepass_of_revision_2(&key, value)?,
-                // Not ignored: a mistyped `kdfIteration` would otherwise put the cost quietly
-                // back to its default, and that is a change to how well the file is sealed.
-                other => return Err(bad(format!("a .ony file has no `{other}` setting"))),
+                // A setting a newer Ony writes: kept as it is (see `unknown_settings`), so the
+                // file opens here and saving it here keeps it. Refusing it locked people out of
+                // their connections with any release older than the file.
+                _ => h.unknown.push(key.clone()),
             }
         }
         match revision.as_deref() {
             Some("1") => {}
-            Some("2") if h.keepass.is_some() => {}
+            // A newer revision is read as this one: what it adds comes as settings this Ony
+            // keeps without knowing them.
+            Some(n) if n.parse::<u32>().is_ok_and(|n| n > 1) => {}
             Some(other) => {
                 return Err(bad(format!(
                     "this file says it is .ony revision {other}; this Ony writes and reads revision {REVISION}"

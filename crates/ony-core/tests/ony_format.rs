@@ -258,9 +258,12 @@ fn refused(yaml: &str) -> String {
 const HEAD: &str = "ony: 1\nconfVersion: 2.6\nencryptionEngine: AES\nblockCipherMode: GCM\nkdfIterations: 1000\nfullFileEncryption: false\nprotected: p\n";
 
 #[test]
-fn a_newer_revision_says_so_rather_than_complaining_about_keys() {
-    let why = refused(&HEAD.replace("ony: 1", "ony: 2"));
-    assert!(why.contains("revision 2"), "{why}");
+fn a_newer_revision_opens_and_is_read_as_this_one() {
+    let doc = ony_parser::parse(format!("{}nodes: []\n", HEAD.replace("ony: 1", "ony: 2")).as_bytes(), PASSWORD)
+        .expect("a file a newer Ony wrote opens");
+    assert_eq!(doc.protected, "p");
+    // Not a number: not a revision at all.
+    assert!(refused(&HEAD.replace("ony: 1", "ony: two")).contains("revision two"));
 }
 
 #[test]
@@ -270,10 +273,21 @@ fn a_file_that_does_not_say_it_is_ony_is_refused() {
 }
 
 #[test]
-fn a_mistyped_setting_is_refused_rather_than_ignored() {
-    // Ignoring this would quietly put the KDF cost back to its default.
-    let why = refused(&format!("{}kdfIteration: 5\nnodes: []\n", HEAD));
-    assert!(why.contains("kdfIteration"), "{why}");
+fn settings_a_newer_ony_writes_open_here_and_are_saved_back_as_they_were() {
+    // A scalar, and a mapping with a blank line in it, as a newer Ony might write them.
+    let newer = "futureFlag: on\nfutureManagers:\n  KeePassXC: c2VhbGVk\n\n  Other: \"x: y\"\n";
+    let yaml = format!("{HEAD}{newer}nodes:\n  - attributes:\n      Name: a\n");
+    let doc = ony_parser::parse(yaml.as_bytes(), PASSWORD).expect("unknown settings do not stop the file opening");
+    assert_eq!(
+        doc.unknown_settings,
+        ["futureFlag: on\n", "futureManagers:\n  KeePassXC: c2VhbGVk\n\n  Other: \"x: y\"\n"]
+    );
+    assert_eq!(doc.get(doc.roots()[0]).unwrap().name(), "a");
+    let saved = ony_serializer::serialize(&doc, PASSWORD).unwrap();
+    assert!(saved.contains(&format!("protected: p\n{newer}nodes:\n")), "{saved}");
+    let again = ony_parser::parse(saved.as_bytes(), PASSWORD).unwrap();
+    assert_eq!(again.unknown_settings, doc.unknown_settings, "and again, unchanged");
+    assert_eq!(ony_serializer::serialize(&again, PASSWORD).unwrap(), saved);
 }
 
 #[test]
