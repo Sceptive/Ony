@@ -312,14 +312,14 @@ fn a_ony_file_under_the_builtin_password_is_read_only() {
 fn a_signed_file_with_a_newer_onys_settings_opens_for_editing_and_keeps_them() {
     let password = "Correct-Horse-Battery-9";
     let mut doc = Document::new_empty_with(password).unwrap();
-    doc.cons_mut().unwrap().unknown_settings.push("passwordManagers:\n  KeePassXC: c2VhbGVk\n".into());
+    doc.cons_mut().unwrap().unknown_settings.push("futureManagers:\n  KeePassXC: c2VhbGVk\n".into());
     let saved = doc.save().unwrap();
     // What a newer Ony saved, signed over all of it: here it opens, signed, and not read-only.
     let opened = ready(Document::open(saved.as_bytes(), Some(password)).unwrap());
     assert_eq!(opened.integrity(), ony_core::document::Integrity::Verified);
     assert_eq!(opened.read_only(), None);
-    assert_eq!(opened.cons().unknown_settings, ["passwordManagers:\n  KeePassXC: c2VhbGVk\n"]);
+    assert_eq!(opened.cons().unknown_settings, ["futureManagers:\n  KeePassXC: c2VhbGVk\n"]);
     // Saved here, the setting stays.
     let again = opened.save().unwrap();
-    assert!(again.contains("passwordManagers:\n  KeePassXC: c2VhbGVk\n"), "{again}");
+    assert!(again.contains("futureManagers:\n  KeePassXC: c2VhbGVk\n"), "{again}");
 }

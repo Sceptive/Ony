@@ -18,9 +18,10 @@ use granit_parser::{Event, Parser};
 
 use crate::crypto;
 use crate::keys::{Argon2Params, Kdf, KeySpec, Keys};
-use crate::model::{new_id, ConfCons, Node};
+use crate::model::{new_id, ConfCons, Node, NodeId};
 use crate::ony_serializer::{MOST_DEPTH, REVISION};
 use crate::parser::{decode, kdf_iteration_count, ConfConsError, PasswordCheck};
+use crate::secrets::KEEPASS_ATTRIBUTE;
 
 /// A YAML document as `.ony` uses it.
 enum Value {
@@ -84,8 +85,34 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
     forest.read(nodes.as_deref().unwrap_or(&[]))?;
     doc.repaired_duplicate_ids = forest.repaired_duplicate_ids;
     forest.move_into(&mut doc);
+    if let Some(sealed) = header.keepass.take() {
+        move_keepass_onto_connections(&mut doc, &sealed);
+    }
     doc.unknown_settings = header.unknown.iter().filter_map(|key| setting_text(&text, key)).collect();
     Ok(doc)
+}
+
+/// The KeePass details a revision 2 file kept in its header, sealed: onto the connections that
+/// read from KeePass, as `OnyKeePass`, where revision 1 keeps them; onto the first top-level
+/// node when none does yet.
+fn move_keepass_onto_connections(doc: &mut ConfCons, sealed: &str) {
+    let reading: Vec<NodeId> = doc
+        .all_nodes()
+        .into_iter()
+        .filter(|n| {
+            doc.get(*n)
+                .and_then(|x| x.attr("ExternalCredentialProvider"))
+                .is_some_and(|p| p.eq_ignore_ascii_case("KeePassXC"))
+        })
+        .collect();
+    let targets = if reading.is_empty() { doc.roots().iter().copied().take(1).collect() } else { reading };
+    for n in targets {
+        if let Some(x) = doc.get_mut(n) {
+            if x.attr(KEEPASS_ATTRIBUTE).is_none_or(str::is_empty) {
+                x.set_attr(KEEPASS_ATTRIBUTE, sealed);
+            }
+        }
+    }
 }
 
 /// The lines of the top-level setting `key` as they stand in `text`: its own line and those
@@ -116,6 +143,7 @@ fn setting_text(text: &str, key: &str) -> Option<String> {
 // --- The header ------------------------------------------------------------------------------
 
 struct Header {
+    keepass: Option<String>,
     /// The settings it has that this Ony does not know, by name, in file order.
     unknown: Vec<String>,
     encryption_engine: String,
@@ -143,6 +171,7 @@ impl Header {
             conf_version: String::new(),
             nodes: None,
             sealed: None,
+            keepass: None,
             unknown: Vec::new(),
         };
         let mut revision = None;
@@ -177,6 +206,10 @@ impl Header {
                 "protected" => h.protected = text(&key, &value)?.to_owned(),
                 "nodes" => h.nodes = Some(into_list(&key, value)?),
                 "sealed" => h.sealed = Some(text(&key, &value)?.to_owned()),
+                // Only ever written by a test build of Ony (revision 2), which older releases
+                // refuse: read so such a file opens, and moved onto its connections (see
+                // `parse`), so that it is saved as revision 1 again.
+                "passwordManagers" => h.keepass = keepass_of_revision_2(&key, value)?,
                 // A setting a newer Ony writes: kept as it is (see `unknown_settings`), so the
                 // file opens here and saving it here keeps it. Refusing it locked people out of
                 // their connections with any release older than the file.
@@ -360,6 +393,21 @@ fn map<'a>(key: &str, value: &'a Value) -> Result<&'a [(String, Value)], ConfCon
         Value::Map(pairs) => Ok(pairs),
         other => Err(bad(format!("`{key}` is a mapping, and this is {}", other.kind()))),
     }
+}
+
+/// The sealed `KeePassXC` value of a revision 2 `passwordManagers` mapping.
+fn keepass_of_revision_2(key: &str, value: Value) -> Result<Option<String>, ConfConsError> {
+    let Value::Map(pairs) = value else {
+        return Err(bad(format!("`{key}` is a mapping, and this is {}", value.kind())));
+    };
+    let mut out = None;
+    for (name, sealed) in pairs {
+        let sealed = text(&name, &sealed)?;
+        if name == "KeePassXC" && !sealed.is_empty() {
+            out = Some(sealed.to_owned());
+        }
+    }
+    Ok(out)
 }
 
 fn into_list(key: &str, value: Value) -> Result<Vec<Value>, ConfConsError> {

@@ -139,6 +139,28 @@ Each has its `Inherit…` partner (`InheritOnyDbName` and so on), so a folder ca
 everything in it. `Hostname`, `Port`, `Username` and `Password` are used as for any connection;
 the default ports are 1433, 5432, 1521 and 3306, and a SQLite connection uses none of them.
 
+### Passwords from a KeePass database
+
+A connection can take its password from a KeePass database (`.kdbx`) instead of `Password`. It
+names the manager and the entry in mRemoteNG's own pair of attributes, and the database in one
+of Ony's:
+
+| Attribute | Meaning |
+|---|---|
+| `ExternalCredentialProvider` | `KeePassXC` |
+| `UserViaAPI` | `keepassxc://<uuid>/<title>`: the entry's uuid (32 hex digits, with or without dashes) and, for people reading the file only, its title. The uuid finds the entry, so renaming or moving it keeps the password. |
+| `OnyKeePass` | The database: JSON `{"database": …, "keyFile": …, "password": …}`, sealed like `Password` and resealed with it. `database` and `keyFile` start with `~/` when they are in the home folder. |
+
+`OnyKeePass` is on the connections that read from the database, or on a folder above them; the
+nearest one counts. A file with none on its connections keeps it on its first top-level node.
+It is an attribute rather than a header setting so that every Ony release keeps it, as it keeps
+any attribute. A release that does not know it does not reseal it when the master password
+changes, and Ony then asks for the database again.
+
+A revision 2 file, which a test build of Ony wrote with the database in a `passwordManagers`
+header setting, is read with the setting moved onto its connections like this, and saved as
+revision 1.
+
 ## Scalars
 
 **Every value is a string.** The reader does not interpret types, so `Port: 22` reads as `"22"`

@@ -151,8 +151,9 @@ pub fn display(c: &ony_core::ConfCons, node: ony_core::NodeId, use_color_depth: 
 pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, local: &Local) -> Target {
     let shared_folder = local.shared_folder.as_str();
     let c = doc.cons();
-    let (user, domain) = ony_rdp::split_account(c.username(node), c.domain(node));
-    let password = doc.decrypt_secret(c.encrypted_password(node)).filter(|p| !p.is_empty());
+    let user = crate::vault::username(doc, node);
+    let (user, domain) = ony_rdp::split_account(&user, c.domain(node));
+    let password = Some(crate::vault::password(doc, node)).filter(|p| !p.is_empty());
     let share = c.redirect_disk_drives(node).then(|| {
         let own = c.redirect_disk_drives_custom(node);
         if own.is_empty() {

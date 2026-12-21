@@ -1,0 +1,23 @@
+[package]
+name = "ony-vault"
+description = "Ony's password managers: the references a connection keeps, and reading its password from a KeePass database (KeePassXC, KeePass, Strongbox), 1Password, Bitwarden, Passbolt or Proton Pass"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# KeePass databases (.kdbx 3.1 and 4: AES, ChaCha20, Twofish; AES-KDF, Argon2), as KeePassXC,
+# KeePass and Strongbox write them. MIT.
+keepass = "0.18"
+uuid = "1"
+serde_json = "1"
+zeroize = "1"
+thiserror = "2"
+
+[features]
+# Writing small KeePass databases, for tests here and in ony-app.
+test-support = ["keepass/save_kdbx4"]
+
+[dev-dependencies]
+ony-vault = { path = ".", features = ["test-support"] }

@@ -275,12 +275,12 @@ fn a_file_that_does_not_say_it_is_ony_is_refused() {
 #[test]
 fn settings_a_newer_ony_writes_open_here_and_are_saved_back_as_they_were() {
     // A scalar, and a mapping with a blank line in it, as a newer Ony might write them.
-    let newer = "futureFlag: on\npasswordManagers:\n  KeePassXC: c2VhbGVk\n\n  Other: \"x: y\"\n";
+    let newer = "futureFlag: on\nfutureManagers:\n  KeePassXC: c2VhbGVk\n\n  Other: \"x: y\"\n";
     let yaml = format!("{HEAD}{newer}nodes:\n  - attributes:\n      Name: a\n");
     let doc = ony_parser::parse(yaml.as_bytes(), PASSWORD).expect("unknown settings do not stop the file opening");
     assert_eq!(
         doc.unknown_settings,
-        ["futureFlag: on\n", "passwordManagers:\n  KeePassXC: c2VhbGVk\n\n  Other: \"x: y\"\n"]
+        ["futureFlag: on\n", "futureManagers:\n  KeePassXC: c2VhbGVk\n\n  Other: \"x: y\"\n"]
     );
     assert_eq!(doc.get(doc.roots()[0]).unwrap().name(), "a");
     let saved = ony_serializer::serialize(&doc, PASSWORD).unwrap();
@@ -603,4 +603,23 @@ fn saved_queries_come_back_as_they_were() {
     let text = ony_serializer::serialize(&doc, PASSWORD).unwrap();
     let back = ony_parser::parse(text.as_bytes(), PASSWORD).unwrap();
     assert_eq!(back.db_queries(back.roots()[0]), raw);
+}
+
+#[test]
+fn a_revision_2_file_from_the_keepass_test_build_opens_and_is_written_as_revision_1() {
+    // What a test build wrote: the database in the header, which releases before 0.1.1-beta
+    // refuse. It moves onto the connection that reads from KeePass, and the header loses it.
+    let yaml = format!(
+        "{}passwordManagers:\n  KeePassXC: c2VhbGVk\nnodes:\n  - attributes:\n      Name: a\n  - attributes:\n      Name: b\n      ExternalCredentialProvider: KeePassXC\n",
+        HEAD.replace("ony: 1", "ony: 2")
+    );
+    let doc = ony_parser::parse(yaml.as_bytes(), PASSWORD).expect("it opens");
+    let attr = |i: usize| doc.get(doc.roots()[i]).unwrap().attr("OnyKeePass").map(str::to_owned);
+    assert_eq!((attr(0), attr(1)), (None, Some("c2VhbGVk".to_owned())));
+    let saved = ony_serializer::serialize(&doc, PASSWORD).unwrap();
+    assert!(saved.contains("\nony: 1\n") && !saved.contains("passwordManagers"), "{saved}");
+    // With no connection reading from KeePass yet, the first top-level node keeps it.
+    let none = yaml.replace("      ExternalCredentialProvider: KeePassXC\n", "");
+    let doc = ony_parser::parse(none.as_bytes(), PASSWORD).unwrap();
+    assert_eq!(doc.get(doc.roots()[0]).unwrap().attr("OnyKeePass"), Some("c2VhbGVk"));
 }

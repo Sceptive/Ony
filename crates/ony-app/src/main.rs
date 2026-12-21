@@ -36,6 +36,7 @@ mod switcher;
 mod terminal_view;
 mod theme;
 mod tools;
+mod vault;
 mod vnc_view;
 mod web_view;
 mod workspace;
@@ -44,6 +45,8 @@ mod workspace;
 mod files_tests;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod vault_tests;
 
 /// `ony [file.xml]`: without a file, the files open when Ony last quit, or the default one
 /// in Ony's configuration folder, created on first start.

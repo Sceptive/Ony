@@ -10,8 +10,13 @@ use crate::model::{ConfCons, NodeId};
 
 /// The node attributes mRemoteNG keeps encrypted (the four its deserializer decrypts).
 /// Re-encrypting a document has to take all of them.
-pub const ENCRYPTED_ATTRIBUTES: [&str; 4] =
-    ["Password", "RDGatewayPassword", "VNCProxyPassword", "RDGatewayAccessToken"];
+pub const ENCRYPTED_ATTRIBUTES: [&str; 5] =
+    ["Password", "RDGatewayPassword", "VNCProxyPassword", "RDGatewayAccessToken", KEEPASS_ATTRIBUTE];
+
+/// Ony's own: the KeePass database a connection reads its password from, its key file and
+/// master password, sealed like a password (see ony-vault's `keepass::Details`). An attribute,
+/// not a header setting, so that every Ony release keeps it, as it keeps every attribute.
+pub const KEEPASS_ATTRIBUTE: &str = "OnyKeePass";
 
 /// One stored secret, sealed again; see [`ConfCons::reseal_secrets`].
 #[derive(Clone, Debug)]

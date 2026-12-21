@@ -655,6 +655,15 @@ impl Workspace {
         self.doc.as_ref().is_some_and(|d| d.read_only().is_none())
     }
 
+    /// Changes the document with `f`, and marks it changed if `f` did; `false` when it did
+    /// not (the file is read-only, or `f` refused).
+    pub(crate) fn change_document<E>(&mut self, f: impl FnOnce(&mut Document) -> Result<(), E>) -> bool {
+        let Some(doc) = self.doc.as_mut().filter(|d| d.read_only().is_none()) else { return false };
+        let done = f(doc).is_ok();
+        self.dirty |= done;
+        done
+    }
+
     /// Changes the file's tree, marks it changed and redraws it. Refused while read-only.
     pub(crate) fn change(&mut self, f: impl FnOnce(&mut ConfCons), cx: &mut Context<Self>) {
         let Some(cons) = self.doc.as_mut().and_then(|d| d.cons_mut().ok()) else { return };
@@ -1122,7 +1131,23 @@ impl Workspace {
         self.open_source(Source::File(node), sftp, window, cx);
     }
 
+    /// The document and the node a source is, while both are there.
+    pub(crate) fn document_of(&self, source: Source) -> Option<(&Document, NodeId)> {
+        let (doc, node) = match source {
+            Source::File(n) => (self.doc.as_ref()?, n),
+            Source::Quick(n) => (self.quick_doc.as_ref()?, n),
+            Source::Local => return None,
+        };
+        doc.cons().get(node).map(|_| (doc, node))
+    }
+
     fn open_source(&mut self, source: Source, sftp: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let then: crate::vault::Then =
+            std::rc::Rc::new(move |w, window, cx| w.open_source_now(source, sftp, window, cx));
+        self.with_vault(source, then, window, cx);
+    }
+
+    fn open_source_now(&mut self, source: Source, sftp: bool, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.next_tab;
         let Some((name, panel, body, started)) = self.start(source, sftp, tab, window, cx) else { return };
         let id = self.next_tab;
@@ -1513,6 +1538,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let view = view.clone();
+        let then: crate::vault::Then =
+            std::rc::Rc::new(move |w, window, cx| w.start_pane_now(tab, &view, pane, to, window, cx));
+        self.with_vault(to, then, window, cx);
+    }
+
+    fn start_pane_now(
+        &mut self,
+        tab: u64,
+        view: &Entity<crate::files_view::FilesView>,
+        pane: u64,
+        to: Source,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let found = match to {
             Source::File(n) => self.doc.as_ref().map(|d| (d, n)),
             Source::Quick(n) => self.quick_doc.as_ref().map(|d| (d, n)),
@@ -1569,9 +1609,16 @@ impl Workspace {
             return self.ask_unlock(window, cx);
         }
         if self.tabs.iter().any(|t| t.id == id && t.files_busy(cx)) {
-            return self.ask_to_stop(window, cx, move |w, window, cx| w.reconnect_now(id, window, cx));
+            return self.ask_to_stop(window, cx, move |w, window, cx| w.reconnect_gated(id, window, cx));
         }
-        self.reconnect_now(id, window, cx);
+        self.reconnect_gated(id, window, cx);
+    }
+
+    /// Reconnects once the passwords from managers are read.
+    fn reconnect_gated(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.tabs.iter().find(|t| t.id == id).map(|t| t.source) else { return };
+        let then: crate::vault::Then = std::rc::Rc::new(move |w, window, cx| w.reconnect_now(id, window, cx));
+        self.with_vault(source, then, window, cx);
     }
 
     fn reconnect_now(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1662,12 +1709,26 @@ impl Workspace {
             Source::Quick(n) => (self.quick_doc.as_ref(), n),
             Source::Local => return String::new(),
         };
-        doc.and_then(|d| d.decrypt_secret(d.cons().encrypted_password(node))).unwrap_or_default()
+        doc.map(|d| crate::vault::password(d, node)).unwrap_or_default()
     }
 
     /// Runs an external tool for a connection, in a terminal tab named "<tool>: <name>",
     /// or `title` (an IntApp connection's own name).
     pub(crate) fn run_tool(
+        &mut self,
+        tool: &crate::prefs::ExternalTool,
+        node: NodeId,
+        title: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (tool, title) = (tool.clone(), title.clone());
+        let then: crate::vault::Then =
+            std::rc::Rc::new(move |w, window, cx| w.run_tool_now(&tool, node, title.clone(), window, cx));
+        self.with_vault(Source::File(node), then, window, cx);
+    }
+
+    fn run_tool_now(
         &mut self,
         tool: &crate::prefs::ExternalTool,
         node: NodeId,
@@ -2570,6 +2631,7 @@ impl Workspace {
             };
             move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
                 let (a, b, c, d, e) = (this.clone(), this.clone(), this.clone(), this.clone(), this.clone());
+                let managers = this.clone();
                 let (save, save_as, save_tab) = (this.clone(), this.clone(), this.clone());
                 let menu = match session.clone() {
                     None => menu,
@@ -2636,6 +2698,11 @@ impl Workspace {
                     .item(PopupMenuItem::new(t("Ony.Menu.ChangeEncryption")).disabled(!can_change).on_click(
                         move |_, window, cx| {
                             let _ = d.update(cx, |w, cx| w.ask_change_encryption(window, cx));
+                        },
+                    ))
+                    .item(PopupMenuItem::new(t("Ony.Menu.PasswordManagers")).disabled(!can_change).on_click(
+                        move |_, window, cx| {
+                            let _ = managers.update(cx, |w, cx| w.ask_password_managers(window, cx));
                         },
                     ))
                     .item(PopupMenuItem::new(t("Ony.Menu.Lock")).disabled(!can_lock).on_click(move |_, window, cx| {

@@ -101,13 +101,24 @@ pub fn start(
     }
 
     let home = home_dir();
-    let p = plan(cons, node, home.as_deref());
+    let p = plan_of(doc, node, home.as_deref());
     let env = Environment::detect(&paths.data, &paths.runtime.join("ssh"))?;
     std::fs::create_dir_all(&paths.data)?;
     let launch = command::ssh(&env, &p.target, &p.hops)?;
     command::write_files(&launch)?;
     let (broker, extra) = askpass(doc, &p, &env, paths, ask)?;
     Ok(Started { command: to_command(launch, extra), broker: Some(broker), tunnel: None })
+}
+
+/// The ssh plan to `node`, each machine's user name as [`crate::vault::username`] gives it:
+/// a connection's own, or its KeePass entry's.
+fn plan_of(doc: &Document, node: NodeId, home: Option<&std::path::Path>) -> Plan {
+    let mut p = plan(doc.cons(), node, home);
+    p.target.user = crate::vault::username(doc, p.target_node);
+    for (hop, n) in p.hops.iter_mut().zip(&p.hop_nodes) {
+        hop.user = crate::vault::username(doc, *n);
+    }
+    p
 }
 
 /// An SFTP session to `node` for the file manager, with the broker that answers its questions.
@@ -123,7 +134,7 @@ pub fn sftp(
         return Err(ConnectError::Unsupported);
     }
     let home = home_dir();
-    let p = plan(cons, node, home.as_deref());
+    let p = plan_of(doc, node, home.as_deref());
     let env = Environment::detect(&paths.data, &paths.runtime.join("ssh"))?;
     std::fs::create_dir_all(&paths.data)?;
     let launch = command::sftp_subsystem(&env, &p.target, &p.hops)?;
@@ -178,7 +189,7 @@ pub fn tunnel(
     let home = home_dir();
     // The last jump host as the machine ssh logs on to, the ones before it as its hops: its
     // own chain is the rest of this one.
-    let p = plan(cons, via, home.as_deref());
+    let p = plan_of(doc, via, home.as_deref());
     let env = Environment::detect(&paths.data, &paths.runtime.join("ssh"))?;
     std::fs::create_dir_all(&paths.data)?;
     let (host, port) = tunnel_end(cons, node)?;
@@ -201,10 +212,9 @@ fn askpass(
     paths: &Paths,
     ask: impl Fn(Ask) + Send + Sync + 'static,
 ) -> Result<(Broker, Vec<(String, String)>), ConnectError> {
-    let cons = doc.cons();
-    // The file's passwords, matched to the machine each prompt names; everything else goes
-    // to the person.
-    let queue = Mutex::new(p.password_queue(|n| doc.decrypt_secret(cons.encrypted_password(n)).unwrap_or_default()));
+    // The file's passwords (or a password manager's), matched to the machine each prompt
+    // names; everything else goes to the person.
+    let queue = Mutex::new(p.password_queue(|n| crate::vault::password(doc, n)));
     // A remembered key passphrase is offered once per key and tab: asked again, it was
     // wrong, and the person answers.
     let offered = Mutex::new(std::collections::HashSet::<String>::new());
