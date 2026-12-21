@@ -152,7 +152,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, local: &Local) -
     let shared_folder = local.shared_folder.as_str();
     let c = doc.cons();
     let (user, domain) = ony_rdp::split_account(c.username(node), c.domain(node));
-    let password = doc.decrypt_secret(c.encrypted_password(node)).filter(|p| !p.is_empty());
+    let password = Some(crate::vault::password(doc, node)).filter(|p| !p.is_empty());
     let share = c.redirect_disk_drives(node).then(|| {
         let own = c.redirect_disk_drives_custom(node);
         if own.is_empty() {

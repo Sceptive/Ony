@@ -635,6 +635,9 @@ struct Snap {
     rdp: RdpSnap,
     /// The file's schema version, which says how drive sharing is written.
     conf_version: String,
+    /// `ExternalCredentialProvider` and `UserViaAPI`, through the folders.
+    vault_provider: String,
+    vault_reference: String,
 }
 
 /// An RDP connection's display and what it shares, as the file has them.
@@ -711,6 +714,8 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         "InheritUsername",
         "InheritDomain",
         "InheritPassword",
+        "InheritExternalCredentialProvider",
+        "InheritUserViaAPI",
         INHERIT_AUTH_ATTRIBUTE,
         INHERIT_IDENTITY_FILE_ATTRIBUTE,
         "InheritIcon",
@@ -798,6 +803,11 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         inherits,
         auth: cons.resolved(n, AUTH_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE).unwrap_or("auto").to_owned(),
         jump_id,
+        vault_provider: cons
+            .resolved(n, ony_vault::PROVIDER_ATTRIBUTE, "InheritExternalCredentialProvider")
+            .unwrap_or("")
+            .to_owned(),
+        vault_reference: cons.resolved(n, ony_vault::REFERENCE_ATTRIBUTE, "InheritUserViaAPI").unwrap_or("").to_owned(),
         jump_candidates,
         jump_hint,
         attributes: node.attributes.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -1335,6 +1345,7 @@ impl Editor {
             Vec::new(),
             cx,
         ));
+        rows.extend(self.password_manager_rows(s, cx));
 
         if s.ssh || s.container {
             rows.push(section("SSH", cx));
@@ -1396,6 +1407,86 @@ impl Editor {
             }
         }
         rows
+    }
+
+    /// Where the password comes from: the file, or a password manager and its entry.
+    fn password_manager_rows(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use ony_vault::Provider;
+        let raw = s.vault_provider.trim();
+        let current = Provider::from_attribute(raw);
+        let mut options = vec![
+            ("None".to_owned(), t("Ony.Editor.PasswordFromFile").to_owned()),
+            (Provider::KeePassXc.attribute_value().to_owned(), Provider::KeePassXc.name().to_owned()),
+        ];
+        // What the file names but Ony cannot read from (yet), shown as it is.
+        match current {
+            Some(p) if !p.supported() => {
+                options.push((p.attribute_value().to_owned(), tf("Ony.Editor.NotReadYet", &[p.name()])))
+            }
+            None if !raw.is_empty() && raw != "None" => options.push((raw.to_owned(), raw.to_owned())),
+            _ => {}
+        }
+        let value = match current {
+            Some(p) => p.attribute_value().to_owned(),
+            None if raw.is_empty() => "None".to_owned(),
+            None => raw.to_owned(),
+        };
+        let shown = options.iter().find(|(v, _)| *v == value).map(|(_, l)| l.clone()).unwrap_or_default();
+        let picker = self.menu_button("pw-from", shown, options, value, |e, v, _, cx| e.pick_password_from(v, cx), cx);
+        let mut rows = vec![self.row(
+            s,
+            t("Ony.Editor.PasswordFrom"),
+            Some((ony_vault::PROVIDER_ATTRIBUTE, "InheritExternalCredentialProvider")),
+            picker,
+            vec![t("Ony.Editor.PasswordFromHint").to_owned()],
+            cx,
+        )];
+        if current == Some(Provider::KeePassXc) && !s.container {
+            let entry = if s.vault_reference.is_empty() {
+                t("Ony.Editor.NoEntry").to_owned()
+            } else {
+                s.vault_reference.clone()
+            };
+            let control = div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .child(div().flex_1().min_w_0().truncate().text_sm().font_family(crate::fonts::MONO).child(entry))
+                .child(Button::new("kx-choose").small().outline().label(t("Ony.Editor.ChooseEntry")).on_click(
+                    cx.listener(|e, _, window, cx| {
+                        let node = e.node;
+                        if let Some(ws) = e.ws.upgrade() {
+                            ws.update(cx, |w, cx| w.choose_keepassxc_entry(node, window, cx));
+                        }
+                    }),
+                ))
+                .into_any_element();
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.Entry"),
+                Some((ony_vault::REFERENCE_ATTRIBUTE, "InheritUserViaAPI")),
+                control,
+                vec![t("Ony.Editor.KeePassXCHint").to_owned()],
+                cx,
+            ));
+        }
+        rows
+    }
+
+    /// Another source picked for the password: an entry of the one before does not carry over.
+    fn pick_password_from(&mut self, value: String, cx: &mut Context<Self>) {
+        self.change(cx, |cons, n| {
+            let before = cons.resolved(n, ony_vault::PROVIDER_ATTRIBUTE, "InheritExternalCredentialProvider");
+            let changed = before.unwrap_or("None") != value;
+            if let Some(node) = cons.get_mut(n) {
+                if changed {
+                    node.set_attr(ony_vault::REFERENCE_ATTRIBUTE, "");
+                    node.set_attr("InheritUserViaAPI", "false");
+                }
+                node.set_attr(ony_vault::PROVIDER_ATTRIBUTE, value);
+                node.set_attr("InheritExternalCredentialProvider", "false");
+            }
+        });
     }
 
     /// The attributes as the file has them, for what the pages do not show. Read-only.

@@ -50,7 +50,7 @@ pub struct Target {
 pub fn target(doc: &ony_core::Document, node: NodeId, file: Option<&Path>) -> Target {
     let c = doc.cons();
     let address = ony_web::address(c.protocol_type(node), c.hostname(node), c.port(node));
-    let password = doc.decrypt_secret(c.encrypted_password(node)).unwrap_or_default();
+    let password = crate::vault::password(doc, node);
     let logon = Logon {
         host: address.as_ref().map(|a| a.host.clone()).unwrap_or_default(),
         user: c.username(node).to_owned(),

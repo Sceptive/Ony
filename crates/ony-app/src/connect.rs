@@ -201,10 +201,9 @@ fn askpass(
     paths: &Paths,
     ask: impl Fn(Ask) + Send + Sync + 'static,
 ) -> Result<(Broker, Vec<(String, String)>), ConnectError> {
-    let cons = doc.cons();
-    // The file's passwords, matched to the machine each prompt names; everything else goes
-    // to the person.
-    let queue = Mutex::new(p.password_queue(|n| doc.decrypt_secret(cons.encrypted_password(n)).unwrap_or_default()));
+    // The file's passwords (or a password manager's), matched to the machine each prompt
+    // names; everything else goes to the person.
+    let queue = Mutex::new(p.password_queue(|n| crate::vault::password(doc, n)));
     // A remembered key passphrase is offered once per key and tab: asked again, it was
     // wrong, and the person answers.
     let offered = Mutex::new(std::collections::HashSet::<String>::new());

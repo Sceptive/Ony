@@ -27,6 +27,7 @@ ony-sftp.workspace = true
 ony-term.workspace = true
 ony-rdp.workspace = true
 ony-vnc.workspace = true
+ony-vault.workspace = true
 ony-web.workspace = true
 futures = "0.3"
 anyhow = "1"
@@ -50,6 +51,7 @@ embed-resource = "3"
 gpui-kit = { workspace = true, features = ["test-support"] }
 # A small SFTP server over a temporary folder, for the file manager's.
 ony-sftp = { workspace = true, features = ["test-server"] }
+ony-vault = { workspace = true, features = ["test-server"] }
 
 # The RDP tab against the tests' RDP server (src/ui_tests.rs), where the engine is built.
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dev-dependencies]

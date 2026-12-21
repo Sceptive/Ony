@@ -68,7 +68,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId) -> Target {
         host: c.hostname(node).to_owned(),
         port: u16::try_from(c.port(node)).unwrap_or(0),
         user: c.username(node).to_owned(),
-        password: doc.decrypt_secret(c.encrypted_password(node)).unwrap_or_default(),
+        password: crate::vault::password(doc, node),
         database: c.db_name(node).to_owned(),
         tls: match c.db_tls(node) {
             "prefer" => ony_db::Tls::Prefer,

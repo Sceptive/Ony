@@ -84,7 +84,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, data: &std::path
             host: c.hostname(node).trim().to_owned(),
             port: u16::try_from(c.port(node)).ok().filter(|p| *p > 0).unwrap_or(DEFAULT_PORT),
             username,
-            password: doc.decrypt_secret(c.encrypted_password(node)).unwrap_or_default(),
+            password: crate::vault::password(doc, node),
             encodings: settings.encoding.libvnc_list(),
             eight_bit_color: settings.eight_bit_color,
             auth: match settings.logon {
