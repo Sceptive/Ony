@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ony-app", "crates/ony-core", "crates/ony-db", "crates/ony-engines-sys", "crates/ony-rdp", "crates/ony-i18n", "crates/ony-platform", "crates/ony-scan", "crates/ony-sftp", "crates/ony-ssh", "crates/ony-term", "crates/ony-update", "crates/ony-vnc", "crates/ony-web", "crates/onyprobe"]
+members = ["crates/ony-app", "crates/ony-core", "crates/ony-db", "crates/ony-engines-sys", "crates/ony-rdp", "crates/ony-i18n", "crates/ony-platform", "crates/ony-scan", "crates/ony-sftp", "crates/ony-ssh", "crates/ony-term", "crates/ony-update", "crates/ony-vault", "crates/ony-vnc", "crates/ony-web", "crates/onyprobe"]
 
 [workspace.package]
 version = "0.1.1-beta"
@@ -21,6 +21,7 @@ ony-scan = { path = "crates/ony-scan" }
 ony-ssh = { path = "crates/ony-ssh" }
 ony-sftp = { path = "crates/ony-sftp" }
 ony-term = { path = "crates/ony-term" }
+ony-vault = { path = "crates/ony-vault" }
 ony-web = { path = "crates/ony-web" }
 # The interface stack, pinned exactly: GPUI is before 1.0 and changes its API between
 # releases. A change here is a deps/... pull request of its own.
