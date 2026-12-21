@@ -174,6 +174,9 @@ pub struct ConfCons {
     /// The root `Protected` blob: the marker sealed under the master password.
     pub protected: String,
     pub conf_version: String,
+    /// `.ony` header settings this Ony does not know, each as its lines stood in the file, kept
+    /// so that saving here does not take away what a newer Ony wrote.
+    pub unknown_settings: Vec<String>,
     /// Nodes whose Id was rewritten on load because an earlier node already had it.
     pub repaired_duplicate_ids: usize,
     slots: Vec<Option<Node>>,
@@ -199,6 +202,7 @@ impl ConfCons {
             protected: protected.into(),
             conf_version: conf_version.into(),
             repaired_duplicate_ids: 0,
+            unknown_settings: Vec::new(),
             slots: Vec::new(),
             roots: Vec::new(),
         }

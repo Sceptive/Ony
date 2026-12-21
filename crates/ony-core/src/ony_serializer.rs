@@ -69,6 +69,10 @@ fn write(doc: &ConfCons, keys: Option<&Keys>) -> Result<String, SerializeError> 
     }
     s.push_str(&format!("fullFileEncryption: {}\n", doc.full_file_encryption));
     s.push_str(&format!("protected: {}\n", scalar(&doc.protected)));
+    // What a newer Ony wrote and this one does not know, back as it was read.
+    for setting in &doc.unknown_settings {
+        s.push_str(setting);
+    }
     if doc.full_file_encryption {
         // The plaintext is a whole YAML document holding only `nodes`, so reading it back is the
         // same work as reading a plain file. It is YAML, so it is not interchangeable with the

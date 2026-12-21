@@ -52,7 +52,7 @@ nodes:
 
 | Key | Required | If absent | Meaning |
 |---|---|---|---|
-| `ony` | yes | refused | The format revision. `1` is this document. |
+| `ony` | yes | refused | The format revision. `1` is this document; a greater number is read as `1`. |
 | `confVersion` | no | empty | The confCons schema the tree follows: `2.5` to `2.9`. Governs attribute order on write and whether encryption is the legacy scheme (below `2.6`). An empty or unknown value is treated as `2.6` for ordering, and is **written back as it stands**, never filled in. |
 | `encryptionEngine` | no | empty | `AES`, or `ChaCha20` with `blockCipherMode: Poly1305`. Carried as written. |
 | `blockCipherMode` | no | empty | `GCM`, or `Poly1305`. Carried as written. |
@@ -76,10 +76,13 @@ Header keys are lowerCamelCase, unlike the PascalCase of node attributes, so the
 person can tell Ony's own container keys from the connection data. `nodes` and `sealed` are
 mutually exclusive; both present is an error.
 
-An **unknown top-level key is an error**, not ignored. A typo such as `kdfIteration:` would
-otherwise silently restore a default, and for a KDF cost that is a security change. A file whose
-`ony` revision is greater than the reader understands is refused with a message naming the
-revision, not with a complaint about each key.
+An **unknown top-level key is kept**, neither refused nor dropped. A newer Ony may add settings,
+and a file it saved has to open in an older one, which keeps each such setting as its lines stood
+(its own line and the indented ones under it) and writes it back after `protected` when it
+saves. A reader does nothing with what it does not know, so a typo such as `kdfIteration:` leaves
+the cost at its default rather than refusing the file. A file whose `ony` revision is greater
+than the reader's is read as the reader's revision; a revision that is not a number is refused.
+A newer Ony therefore adds settings rather than changing what existing ones mean.
 
 `Name="Connections"` and `Export="false"`, which the XML root carries, are not written: the model
 has nowhere to hold them and mRemoteNG does not act on them.
