@@ -536,6 +536,18 @@
 "Ony.Vault.KeePass.KeyFileFailed" = "The key file %1$@ could not be read: %2$@";
 "Ony.Vault.KeePass.Format" = "%1$@ is not a KeePass database Ony can read: %2$@";
 "Ony.Vault.KeePass.NoEntry" = "The database has no entry for %@ any more. It may have been deleted: choose the entry again in the connection's Credentials.";
+"Ony.Vault.OnePassword.ReadingBody" = "If 1Password asks, allow Ony with Touch ID or 1Password's password.";
+"Ony.Vault.OnePassword.Listing" = "Asking 1Password for its items…";
+"Ony.Vault.OnePassword.NoItems" = "1Password has no items Ony can list.";
+"Ony.Vault.OnePassword.NotInstalled" = "Ony reads 1Password through its command line tool, op, which is not installed. Install it (brew install 1password-cli, or from 1Password's website), then turn on Settings › Developer › Integrate with 1Password CLI in the 1Password app.";
+"Ony.Vault.OnePassword.NotIntegrated" = "op cannot reach the 1Password app. Open 1Password, sign in, and turn on Settings › Developer › Integrate with 1Password CLI. op said: %@";
+"Ony.Vault.OnePassword.Declined" = "The request was declined in 1Password.";
+"Ony.Vault.OnePassword.TimedOut" = "1Password did not answer in time. Try again, and allow Ony when 1Password asks.";
+"Ony.Vault.OnePassword.NotFound" = "1Password has no item for %1$@: %2$@ Choose the item again in the connection's Credentials.";
+"Ony.Vault.OnePassword.Ambiguous" = "Several 1Password items match what %1$@ names: %2$@ Choose the item again in the connection's Credentials, which names it by its id.";
+"Ony.Vault.OnePassword.NoPassword" = "The 1Password item of %@ has no password.";
+"Ony.Vault.OnePassword.Stopped" = "Reading was stopped.";
+"Ony.Vault.OnePassword.Failed" = "op failed: %@";
 "Ony.Menu.PasswordManagers" = "Password Managers…";
 "Ony.Vault.Managers.Title" = "Password Managers";
 "Ony.Vault.KeePass.Intro" = "Connections can take their passwords from a KeePass database (.kdbx), as KeePassXC, KeePass and Strongbox keep it. Ony opens the database itself, so none of them needs to be running. Where it is and its master password are kept in this file, sealed under the file's own master password: whoever can open this file can read the database.";
@@ -565,5 +577,6 @@
 "Ony.Editor.Entry" = "Entry";
 "Ony.Editor.NoEntry" = "None chosen";
 "Ony.Editor.ChooseEntry" = "Choose…";
-"Ony.Editor.UsernameFromKeePass" = "Left empty, the user name of the KeePass entry is used, read with its password each time the connection opens.";
+"Ony.Editor.UsernameFromManager" = "Left empty, the user name of the password manager's entry is used, read with its password each time the connection opens.";
+"Ony.Editor.OnePasswordHint" = "The password, and the user name when the connection gives none, are read through 1Password's command line tool, op, each time the connection opens; 1Password asks you to allow it. The item is found by its id, so renaming or moving it keeps the connection's password.";
 "Ony.Editor.KeePassHint" = "The password, and the user name when the connection gives none, are read from the file's KeePass database (File › Password Managers) each time the connection opens. The entry is found by its id, so renaming or moving it keeps the connection's password.";

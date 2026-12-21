@@ -171,7 +171,13 @@ someone hands you, should not be able to take more than the one password meant f
   of the whole database, the entries that fit the connection's host or name first, so the
   entries need no URL that matches. Ony opens the database itself, so nothing has to be
   running, only reads it, and lets the password and user name go once the connection has
-  started. 1Password, Bitwarden, Passbolt and Proton Pass follow.
+  started.
+- **And in 1Password.** A connection can read its password and user name from a 1Password item
+  through 1Password's command line tool, `op` (`brew install 1password-cli`, then Settings ›
+  Developer › Integrate with 1Password CLI in the 1Password app). Pick the item from a
+  searchable list of every account's items; 1Password asks you to allow Ony with Touch ID when
+  the connection opens. Ony stores nothing of 1Password's, and names the item in the form
+  mRemoteNG uses, so the same file works in both. Bitwarden, Passbolt and Proton Pass follow.
 - **Copied passwords stay on this Mac.** What is on the clipboard marked as a password, by Ony
   or by a password manager such as 1Password, is not offered to RDP and VNC sessions. While a
   window is locked, its RDP sessions are offered nothing from the clipboard at all.
