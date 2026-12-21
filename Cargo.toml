@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/ony-app", "crates/ony-core", "crates/ony-db", "crates/ony-engines-sys", "crates/ony-rdp", "crates/ony-i18n", "crates/ony-platform", "crates/ony-scan", "crates/ony-sftp", "crates/ony-ssh", "crates/ony-term", "crates/ony-update", "crates/ony-vnc", "crates/ony-web", "crates/onyprobe"]
 
 [workspace.package]
-version = "0.1.1-beta"
+version = "0.1.2-beta"
 edition = "2021"
 license = "GPL-2.0-or-later"
 rust-version = "1.100"
