@@ -80,6 +80,7 @@ pub fn parse(data: &[u8], password: &str) -> Result<ConfCons, ConfConsError> {
     );
     doc.kdf = header.kdf;
     doc.key_salt = header.key_salt;
+    doc.password_managers = std::mem::take(&mut header.password_managers);
     let mut forest = Forest::default();
     forest.read(nodes.as_deref().unwrap_or(&[]))?;
     doc.repaired_duplicate_ids = forest.repaired_duplicate_ids;
@@ -100,6 +101,7 @@ struct Header {
     conf_version: String,
     nodes: Option<Vec<Value>>,
     sealed: Option<String>,
+    password_managers: std::collections::BTreeMap<String, String>,
 }
 
 impl Header {
@@ -115,6 +117,7 @@ impl Header {
             conf_version: String::new(),
             nodes: None,
             sealed: None,
+            password_managers: std::collections::BTreeMap::new(),
         };
         let mut revision = None;
         let (mut kdf_name, mut kdf_parameters) = (None, None);
@@ -148,16 +151,20 @@ impl Header {
                 "protected" => h.protected = text(&key, &value)?.to_owned(),
                 "nodes" => h.nodes = Some(into_list(&key, value)?),
                 "sealed" => h.sealed = Some(text(&key, &value)?.to_owned()),
+                "passwordManagers" => h.password_managers = password_managers(&key, value)?,
                 // Not ignored: a mistyped `kdfIteration` would otherwise put the cost quietly
                 // back to its default, and that is a change to how well the file is sealed.
                 other => return Err(bad(format!("a .ony file has no `{other}` setting"))),
             }
         }
         match revision.as_deref() {
-            Some("1") => {}
+            Some("1") if !h.password_managers.is_empty() => {
+                return Err(bad("`passwordManagers` needs .ony revision 2, and this file says it is revision 1"))
+            }
+            Some("1" | "2") => {}
             Some(other) => {
                 return Err(bad(format!(
-                    "this file says it is .ony revision {other}; this Ony writes and reads revision {REVISION}"
+                    "this file says it is .ony revision {other}; this Ony reads revisions up to {REVISION}"
                 )))
             }
             None => return Err(bad("the file does not start with `ony:`, so it is not a .ony file")),
@@ -327,6 +334,24 @@ fn map<'a>(key: &str, value: &'a Value) -> Result<&'a [(String, Value)], ConfCon
         Value::Map(pairs) => Ok(pairs),
         other => Err(bad(format!("`{key}` is a mapping, and this is {}", other.kind()))),
     }
+}
+
+/// `passwordManagers`: a manager's name (letters and digits) to its sealed details.
+fn password_managers(key: &str, value: Value) -> Result<std::collections::BTreeMap<String, String>, ConfConsError> {
+    let Value::Map(pairs) = value else {
+        return Err(bad(format!("`{key}` is a mapping, and this is {}", value.kind())));
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for (name, sealed) in pairs {
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(bad(format!("`{key}` names a manager `{name}`, which is not letters and digits")));
+        }
+        let sealed = text(&name, &sealed)?.to_owned();
+        if out.insert(name.clone(), sealed).is_some() {
+            return Err(bad(format!("`{key}` names `{name}` twice")));
+        }
+    }
+    Ok(out)
 }
 
 fn into_list(key: &str, value: Value) -> Result<Vec<Value>, ConfConsError> {

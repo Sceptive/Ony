@@ -52,7 +52,7 @@ nodes:
 
 | Key | Required | If absent | Meaning |
 |---|---|---|---|
-| `ony` | yes | refused | The format revision. `1` is this document. |
+| `ony` | yes | refused | The format revision: `1`, or `2` for a file that has `passwordManagers`. A file is written as `1` unless it holds something only revision 2 has, so it still opens in an Ony that reads revision 1 only. |
 | `confVersion` | no | empty | The confCons schema the tree follows: `2.5` to `2.9`. Governs attribute order on write and whether encryption is the legacy scheme (below `2.6`). An empty or unknown value is treated as `2.6` for ordering, and is **written back as it stands**, never filled in. |
 | `encryptionEngine` | no | empty | `AES`, or `ChaCha20` with `blockCipherMode: Poly1305`. Carried as written. |
 | `blockCipherMode` | no | empty | `GCM`, or `Poly1305`. Carried as written. |
@@ -62,6 +62,7 @@ nodes:
 | `keySalt` | with `argon2id` | none | Base64 of 16 random bytes: the salt of the file key. A PBKDF2 file signed by Ony has one too. |
 | `fullFileEncryption` | no | `false` | `true` or `false`, compared as lowercase. |
 | `protected` | no | empty | The sealed marker that the master password opens. Empty means the file is unprotected, which Ony opens read-only. |
+| `passwordManagers` | no (revision 2) | none | What the file keeps to reach password managers: see [Password managers](#password-managers). Refused in a revision 1 file. |
 | `nodes` | unless `fullFileEncryption` | empty forest | A sequence of nodes. The tree is a forest: several top-level nodes are allowed. `[]` is an empty file. |
 | `sealed` | when `fullFileEncryption` | — | The encrypted `nodes` sequence (see Encryption). |
 
@@ -251,6 +252,34 @@ marker (written by hand or by an older Ony) opens normally, and is signed when n
 Readers that only want the connections may ignore the line.
 
 Ony never writes a file that would open with mRemoteNG's built-in password.
+
+## Password managers
+
+A connection can take its password from a password manager instead of the file: it names the
+manager in `ExternalCredentialProvider` and the entry in `UserViaAPI`, the attribute pair
+mRemoteNG uses for 1Password. The values Ony knows are `KeePassXC`, `OnePassword` (mRemoteNG's),
+`Bitwarden`, `Passbolt` and `ProtonPass`; any other value, such as mRemoteNG's
+`DelineaSecretServer`, is kept and not acted on. A KeePassXC reference is
+`keepassxc://<entry uuid>/<address>`: KeePassXC is asked for the logins of the address, and the
+entry with that uuid is taken.
+
+What the file needs to reach a manager is kept once for the whole file, under
+`passwordManagers` (revision 2): a mapping from the manager's name (letters and digits) to its
+details, sealed under the master password exactly as a `Password` attribute is, so they travel
+with the file and open for whoever has its password.
+
+```yaml
+passwordManagers:
+  KeePassXC: TWFkZSB1cCBmb3IgdGhlIGV4YW1wbGU=...
+```
+
+Sealed, the details are a JSON object. For `KeePassXC` it is `{"id": …, "key": …}`: the name
+KeePassXC was given when it let Ony in, and the public key KeePassXC knows Ony by.
+
+Changing the master password or the encryption seals them again with everything else. Details
+that do not open are dropped, and the manager is connected again. With `fullFileEncryption`,
+`passwordManagers` stays outside `sealed`: the managers' names are visible, their details
+are not.
 
 ## Telling the formats apart
 

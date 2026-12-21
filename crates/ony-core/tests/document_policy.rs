@@ -307,3 +307,27 @@ fn a_ony_file_under_the_builtin_password_is_read_only() {
         Opened::NeedsPassword(c) => panic!("asked for a password: {c:?}"),
     }
 }
+
+#[test]
+fn a_password_managers_details_are_sealed_and_follow_the_file_through_password_changes() {
+    let details = r#"{"id":"ony","key":"a key of Ony's"}"#;
+    let mut doc = Document::new_empty_with("a master password long enough 1").unwrap();
+    doc.set_password_manager("KeePassXC", Some(details)).unwrap();
+    let saved = doc.save().unwrap();
+    assert!(saved.contains("\nony: 2\n") && saved.contains("passwordManagers:"), "{saved}");
+    assert!(!saved.contains("a key of Ony"), "kept in clear:\n{saved}");
+
+    let mut back = ready(Document::open(saved.as_bytes(), Some("a master password long enough 1")).unwrap());
+    assert_eq!(back.password_manager("KeePassXC").as_deref().map(String::as_str), Some(details));
+    assert_eq!(back.password_manager("Bitwarden"), None);
+
+    back.protect_with_chosen("another master password 2").unwrap();
+    back.change_scheme(crypto::Scheme::ChaCha20Poly1305).unwrap();
+    let saved = back.save().unwrap();
+    let mut back = ready(Document::open(saved.as_bytes(), Some("another master password 2")).unwrap());
+    assert_eq!(back.password_manager("KeePassXC").as_deref().map(String::as_str), Some(details));
+
+    back.set_password_manager("KeePassXC", None).unwrap();
+    let saved = back.save().unwrap();
+    assert!(saved.contains("\nony: 1\n") && !saved.contains("passwordManagers"), "{saved}");
+}
