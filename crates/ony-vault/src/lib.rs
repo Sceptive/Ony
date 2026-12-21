@@ -6,10 +6,11 @@
 //! pair mRemoteNG uses for 1Password, and the manager is asked for the password each time the
 //! connection is opened. Nothing read from a manager is written to the file.
 //!
-//! The managers: KeePassXC, spoken to directly in its browser-integration protocol
-//! ([`keepassxc`]); 1Password, Bitwarden, Passbolt and Proton Pass follow.
+//! The managers: KeePass databases (`.kdbx`, as KeePassXC, KeePass and Strongbox keep them),
+//! opened by Ony itself with their master password ([`keepass`]); 1Password, Bitwarden,
+//! Passbolt and Proton Pass follow.
 
-pub mod keepassxc;
+pub mod keepass;
 
 use std::fmt;
 
@@ -90,9 +91,10 @@ pub enum ReferenceError {
 /// An entry in a password manager, as `UserViaAPI` holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reference {
-    /// `keepassxc://<entry uuid>/<address>`: the entry with that uuid among the logins
-    /// KeePassXC gives for the address. KeePassXC is asked by address, never by uuid.
-    KeePassXc { uuid: String, address: String },
+    /// `keepassxc://<entry uuid>[/<title>]`: the entry with that uuid in the file's KeePass
+    /// database. The title is only for people reading the file; the uuid finds the entry, so
+    /// renaming or moving it in KeePassXC keeps the connection's password.
+    KeePass { uuid: String, title: String },
 }
 
 impl Reference {
@@ -105,20 +107,36 @@ impl Reference {
         let malformed = || ReferenceError::Malformed(text.to_owned(), provider);
         match provider {
             Provider::KeePassXc => {
-                let rest = text.strip_prefix(keepassxc::SCHEME).ok_or_else(malformed)?;
-                let (uuid, address) = rest.split_once('/').ok_or_else(malformed)?;
-                if !keepassxc::valid_uuid(uuid) || !keepassxc::valid_address(address) {
+                let rest = text.strip_prefix(keepass::SCHEME).ok_or_else(malformed)?;
+                let (uuid, title) = rest.split_once('/').unwrap_or((rest, ""));
+                let uuid = keepass::normal_uuid(uuid).ok_or_else(malformed)?;
+                if title.chars().any(char::is_control) {
                     return Err(malformed());
                 }
-                Ok(Reference::KeePassXc { uuid: uuid.to_ascii_lowercase(), address: address.to_owned() })
+                Ok(Reference::KeePass { uuid, title: title.to_owned() })
             }
             _ => Err(malformed()),
         }
     }
 
+    /// The reference to a KeePass entry, its title cleaned of what a reference cannot hold.
+    pub fn keepass(uuid: &str, title: &str) -> Option<Reference> {
+        let uuid = keepass::normal_uuid(uuid)?;
+        let title = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_owned();
+        Some(Reference::KeePass { uuid, title })
+    }
+
     pub fn provider(&self) -> Provider {
         match self {
-            Reference::KeePassXc { .. } => Provider::KeePassXc,
+            Reference::KeePass { .. } => Provider::KeePassXc,
+        }
+    }
+
+    /// What to show for it: the entry's title, or the reference when it has none.
+    pub fn label(&self) -> String {
+        match self {
+            Reference::KeePass { title, .. } if !title.is_empty() => title.clone(),
+            _ => self.to_string(),
         }
     }
 }
@@ -127,7 +145,8 @@ impl fmt::Display for Reference {
     /// As `UserViaAPI` holds it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Reference::KeePassXc { uuid, address } => write!(f, "{}{uuid}/{address}", keepassxc::SCHEME),
+            Reference::KeePass { uuid, title } if title.is_empty() => write!(f, "{}{uuid}", keepass::SCHEME),
+            Reference::KeePass { uuid, title } => write!(f, "{}{uuid}/{title}", keepass::SCHEME),
         }
     }
 }
@@ -149,18 +168,20 @@ mod tests {
     }
 
     #[test]
-    fn a_keepassxc_reference_reads_back_as_written() {
-        let text = "keepassxc://0123456789ABCDEF0123456789abcdef/ssh://web-01:2222";
+    fn a_keepass_reference_reads_back_as_written() {
+        let text = "keepassxc://0123456789ABCDEF0123456789abcdef/Web servers: web-01";
         let r = Reference::parse(Provider::KeePassXc, text).unwrap();
         assert_eq!(
             r,
-            Reference::KeePassXc {
-                uuid: "0123456789abcdef0123456789abcdef".into(),
-                address: "ssh://web-01:2222".into()
-            }
+            Reference::KeePass { uuid: "0123456789abcdef0123456789abcdef".into(), title: "Web servers: web-01".into() }
         );
         assert_eq!(r.to_string(), text.replace("ABCDEF", "abcdef"));
         assert_eq!(Reference::parse(Provider::KeePassXc, &r.to_string()).unwrap(), r);
+        // Without a title, and with the uuid as KeePassXC shows it, dashes and all.
+        let bare = Reference::parse(Provider::KeePassXc, "keepassxc://01234567-89ab-cdef-0123-456789abcdef").unwrap();
+        assert_eq!(bare.to_string(), "keepassxc://0123456789abcdef0123456789abcdef");
+        assert_eq!(bare.label(), bare.to_string());
+        assert_eq!(Reference::keepass("0123456789abcdef0123456789abcdef", " a\nb ").unwrap().label(), "a b");
     }
 
     #[test]
@@ -169,10 +190,9 @@ mod tests {
         for bad in [
             "op://vault/item",
             "keepassxc://",
-            "keepassxc://0123456789abcdef0123456789abcdef",
-            "keepassxc://0123456789abcdef0123456789abcdef/",
-            "keepassxc://not-hex/ssh://web-01",
-            "keepassxc://0123456789abcdef0123456789abcdef/ssh://web\n01",
+            "keepassxc://not-hex/web-01",
+            "keepassxc://0123456789abcdef0123456789abcd",
+            "keepassxc://0123456789abcdef0123456789abcdef/web\n01",
             "a plain password",
         ] {
             assert!(Reference::parse(Provider::KeePassXc, bad).is_err(), "{bad:?}");

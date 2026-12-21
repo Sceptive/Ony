@@ -1,28 +1,23 @@
 [package]
 name = "ony-vault"
-description = "Ony's password managers: the references a connection keeps, and reading a password through KeePassXC, 1Password, Bitwarden, Passbolt or Proton Pass"
+description = "Ony's password managers: the references a connection keeps, and reading its password from a KeePass database (KeePassXC, KeePass, Strongbox), 1Password, Bitwarden, Passbolt or Proton Pass"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-# KeePassXC's browser protocol: X25519 + XSalsa20-Poly1305, NaCl's crypto_box. Apache-2.0 or MIT.
-crypto_box = "0.9.1"
-base64 = "0.22"
+# KeePass databases (.kdbx 3.1 and 4: AES, ChaCha20, Twofish; AES-KDF, Argon2), as KeePassXC,
+# KeePass and Strongbox write them. MIT.
+keepass = "0.18"
+uuid = "1"
 serde_json = "1"
 zeroize = "1"
 thiserror = "2"
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading"] }
-
 [features]
-# A fake KeePassXC that speaks the real protocol, for tests here and in ony-app.
-test-server = []
+# Writing small KeePass databases, for tests here and in ony-app.
+test-support = ["keepass/save_kdbx4"]
 
 [dev-dependencies]
-ony-vault = { path = ".", features = ["test-server"] }
+ony-vault = { path = ".", features = ["test-support"] }

@@ -57,7 +57,6 @@ pub fn same_document(a: &ConfCons, b: &ConfCons) -> Result<(), String> {
     same("whole-file encryption", a.full_file_encryption.to_string(), b.full_file_encryption.to_string())?;
     same("protected", a.protected.clone(), b.protected.clone())?;
     same("conf version", a.conf_version.clone(), b.conf_version.clone())?;
-    same("password managers", format!("{:?}", a.password_managers), format!("{:?}", b.password_managers))?;
     same("how many nodes", a.all_nodes().len().to_string(), b.all_nodes().len().to_string())?;
     same_level(a, b, a.roots(), b.roots(), "")
 }

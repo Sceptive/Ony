@@ -176,10 +176,6 @@ pub struct ConfCons {
     pub conf_version: String,
     /// Nodes whose Id was rewritten on load because an earlier node already had it.
     pub repaired_duplicate_ids: usize,
-    /// What the file keeps to reach its password managers (`passwordManagers` in a `.ony`):
-    /// the manager's name, and its sign-in details sealed under the master password like a
-    /// connection's password. `confCons.xml` has no such thing.
-    pub password_managers: BTreeMap<String, String>,
     slots: Vec<Option<Node>>,
     roots: Vec<NodeId>,
 }
@@ -203,7 +199,6 @@ impl ConfCons {
             protected: protected.into(),
             conf_version: conf_version.into(),
             repaired_duplicate_ids: 0,
-            password_managers: BTreeMap::new(),
             slots: Vec::new(),
             roots: Vec::new(),
         }

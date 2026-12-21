@@ -27,11 +27,6 @@ pub struct ResealPlan {
     pub resealed: Vec<Resealed>,
     /// The secrets that did not open.
     pub unreadable: Vec<(NodeId, &'static str)>,
-    /// The password managers' details, sealed again, by manager.
-    pub managers: Vec<(String, String)>,
-    /// The managers whose details did not open. They are dropped when the plan is applied:
-    /// the manager is connected again.
-    pub unreadable_managers: Vec<String>,
 }
 
 impl ResealPlan {
@@ -40,12 +35,6 @@ impl ResealPlan {
             if let Some(n) = doc.get_mut(r.node) {
                 n.set_attr(r.attribute, r.sealed.clone());
             }
-        }
-        for (name, sealed) in &self.managers {
-            doc.password_managers.insert(name.clone(), sealed.clone());
-        }
-        for name in &self.unreadable_managers {
-            doc.password_managers.remove(name);
         }
     }
 }
@@ -94,12 +83,6 @@ impl ConfCons {
                     Some(plain) => plan.resealed.push(Resealed { node, attribute: key, sealed: keys.seal(&plain)? }),
                     None => plan.unreadable.push((node, key)),
                 }
-            }
-        }
-        for (name, sealed) in &self.password_managers {
-            match open(sealed) {
-                Some(plain) => plan.managers.push((name.clone(), keys.seal(&plain)?)),
-                None => plan.unreadable_managers.push(name.clone()),
             }
         }
         Some(plan)

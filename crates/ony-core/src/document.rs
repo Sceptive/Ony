@@ -307,25 +307,6 @@ impl Document {
         self.keys.as_ref().and_then(|k| k.seal(plain)).ok_or(SaveError::Serialize(SerializeError::EncryptionFailed))
     }
 
-    /// What the file keeps for a password manager (`passwordManagers`), opened; `None` when it
-    /// keeps nothing for it or it does not open.
-    pub fn password_manager(&self, name: &str) -> Option<Zeroizing<String>> {
-        let sealed = self.cons.password_managers.get(name)?;
-        self.decrypt_secret(sealed).filter(|s| !s.is_empty()).map(Zeroizing::new)
-    }
-
-    /// Keeps `details` for a password manager, sealed under the file's password, or forgets
-    /// what was kept with `None`.
-    pub fn set_password_manager(&mut self, name: &str, details: Option<&str>) -> Result<(), SaveError> {
-        let sealed = details.map(|d| self.encrypt_secret(d)).transpose()?;
-        let cons = self.cons_mut().map_err(SaveError::ReadOnly)?;
-        match sealed {
-            Some(sealed) => cons.password_managers.insert(name.to_owned(), sealed),
-            None => cons.password_managers.remove(name),
-        };
-        Ok(())
-    }
-
     /// Protects the file with a new random password and makes it editable. Returns the
     /// password, to show once and keep, and the secrets that did not open.
     pub fn protect_with_generated(&mut self) -> Result<(String, Unreadable), ProtectError> {

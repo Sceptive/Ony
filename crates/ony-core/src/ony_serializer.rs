@@ -14,10 +14,8 @@ use crate::schema::{self, Schema};
 use crate::serializer::SerializeError;
 use crate::yaml::scalar;
 
-/// The newest format revision, the file's first key. A file is written as revision 1 unless it
-/// holds something revision 1 does not have (`passwordManagers`), so a file that does not use
-/// them still opens in an Ony that reads revision 1 only.
-pub const REVISION: u32 = 2;
+/// This writer's format revision, the file's first key.
+pub const REVISION: u32 = 1;
 
 /// The deepest tree this writer will put in a file. A document nested deeper than the reader
 /// accepts would save and then not open, so the writer refuses it instead. The reader's real
@@ -57,8 +55,7 @@ fn write(doc: &ConfCons, keys: Option<&Keys>) -> Result<String, SerializeError> 
 
     let mut s = String::with_capacity(nodes.len() + 512);
     s.push_str(BANNER);
-    let revision = if doc.password_managers.is_empty() { 1 } else { REVISION };
-    s.push_str(&format!("ony: {revision}\n"));
+    s.push_str(&format!("ony: {REVISION}\n"));
     s.push_str(&format!("confVersion: {}\n", scalar(&doc.conf_version)));
     s.push_str(&format!("encryptionEngine: {}\n", scalar(&doc.encryption_engine)));
     s.push_str(&format!("blockCipherMode: {}\n", scalar(&doc.block_cipher_mode)));
@@ -72,12 +69,6 @@ fn write(doc: &ConfCons, keys: Option<&Keys>) -> Result<String, SerializeError> 
     }
     s.push_str(&format!("fullFileEncryption: {}\n", doc.full_file_encryption));
     s.push_str(&format!("protected: {}\n", scalar(&doc.protected)));
-    if !doc.password_managers.is_empty() {
-        s.push_str("passwordManagers:\n");
-        for (name, sealed) in &doc.password_managers {
-            s.push_str(&format!("  {}: {}\n", scalar(name), scalar(sealed)));
-        }
-    }
     if doc.full_file_encryption {
         // The plaintext is a whole YAML document holding only `nodes`, so reading it back is the
         // same work as reading a plain file. It is YAML, so it is not interchangeable with the

@@ -259,39 +259,8 @@ const HEAD: &str = "ony: 1\nconfVersion: 2.6\nencryptionEngine: AES\nblockCipher
 
 #[test]
 fn a_newer_revision_says_so_rather_than_complaining_about_keys() {
-    let why = refused(&HEAD.replace("ony: 1", "ony: 3"));
-    assert!(why.contains("revision 3"), "{why}");
-}
-
-#[test]
-fn password_managers_need_revision_2_and_are_read_by_name() {
-    let managers = "passwordManagers:\n  KeePassXC: sealed-details\n";
-    let why = refused(&format!("{HEAD}{managers}"));
+    let why = refused(&HEAD.replace("ony: 1", "ony: 2"));
     assert!(why.contains("revision 2"), "{why}");
-
-    let two = format!("{}{managers}", HEAD.replace("ony: 1", "ony: 2"));
-    let doc = ony_parser::parse(two.as_bytes(), PASSWORD).unwrap();
-    assert_eq!(doc.password_managers.get("KeePassXC").map(String::as_str), Some("sealed-details"));
-    // A revision 2 file without them is fine too.
-    ony_parser::parse(HEAD.replace("ony: 1", "ony: 2").as_bytes(), PASSWORD).unwrap();
-
-    let head2 = HEAD.replace("ony: 1", "ony: 2");
-    assert!(refused(&format!("{head2}passwordManagers:\n  Keep PassXC: x\n")).contains("letters and digits"));
-    assert!(refused(&format!("{head2}passwordManagers:\n  KeePassXC: [x]\n")).contains("one value"));
-    assert!(refused(&format!("{head2}passwordManagers: x\n")).contains("mapping"));
-}
-
-#[test]
-fn a_file_is_written_as_revision_1_unless_it_keeps_password_managers() {
-    let mut doc = empty();
-    let text = ony_serializer::serialize(&doc, PASSWORD).unwrap();
-    assert!(text.contains("\nony: 1\n") && !text.contains("passwordManagers"), "{text}");
-
-    doc.password_managers.insert("KeePassXC".into(), "sealed-details".into());
-    let text = ony_serializer::serialize(&doc, PASSWORD).unwrap();
-    assert!(text.contains("\nony: 2\n") && text.contains("passwordManagers:\n  KeePassXC: sealed-details\n"), "{text}");
-    let back = ony_parser::parse(text.as_bytes(), PASSWORD).unwrap();
-    common::assert_same_document(&doc, &back, "with a password manager");
 }
 
 #[test]
