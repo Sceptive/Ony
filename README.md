@@ -164,12 +164,14 @@ someone hands you, should not be able to take more than the one password meant f
   could take them. Ony refuses it unless the connection goes through an SSH jump host, and
   says why. A server with a certificate (X509) is checked against its own name, through a
   tunnel too.
-- **Passwords can stay in KeePassXC.** A connection can take its password from KeePassXC
-  instead of the file: connect the file once (File › Password Managers; KeePassXC asks you to
-  allow Ony), then choose the connection's entry in its Credentials. Ony asks KeePassXC each
-  time the connection opens, through KeePassXC's browser integration, never sees the
-  database's master key, and lets the password go once the connection has started. 1Password,
-  Bitwarden, Passbolt and Proton Pass follow.
+- **Passwords can stay in KeePass.** A connection can take its password, and its user name
+  when it has none of its own, from a KeePass database (`.kdbx`, as KeePassXC, KeePass and
+  Strongbox keep it) instead of the file. Choose the database and its master password once
+  (File › Password Managers), then the connection's entry in its Credentials: a searchable list
+  of the whole database, the entries that fit the connection's host or name first, so the
+  entries need no URL that matches. Ony opens the database itself, so nothing has to be
+  running, only reads it, and lets the password and user name go once the connection has
+  started. 1Password, Bitwarden, Passbolt and Proton Pass follow.
 - **Copied passwords stay on this Mac.** What is on the clipboard marked as a password, by Ony
   or by a password manager such as 1Password, is not offered to RDP and VNC sessions. While a
   window is locked, its RDP sessions are offered nothing from the clipboard at all.

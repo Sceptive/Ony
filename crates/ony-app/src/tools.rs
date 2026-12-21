@@ -23,7 +23,7 @@ impl Macros {
         let c = doc.cons();
         Macros {
             host: c.hostname(node).to_owned(),
-            username: c.username(node).to_owned(),
+            username: crate::vault::username(doc, node),
             port: c.port(node).to_string(),
             domain: c.domain(node).to_owned(),
             name: c.get(node).map(|n| n.name().to_owned()).unwrap_or_default(),

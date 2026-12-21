@@ -1295,6 +1295,20 @@ impl Editor {
 
     fn credentials_page(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = vec![self.text_row(s, t("Editor.Field.Username"), "Username", cx)];
+        // Where the user name comes from when the connection gives none.
+        if ony_vault::Provider::from_attribute(&s.vault_provider) == Some(ony_vault::Provider::KeePassXc) {
+            let field = FIELDS.iter().find(|f| f.key == "Username").copied().expect("editor field");
+            let inheriting = field.inherit.is_some_and(|f| s.inherits.get(f).is_some_and(|(on, _)| *on));
+            let input = Input::new(&self.input("Username")).disabled(inheriting).into_any_element();
+            rows[0] = self.row(
+                s,
+                t("Editor.Field.Username"),
+                field.inherit.map(|f| ("Username", f)),
+                input,
+                vec![t("Ony.Editor.UsernameFromKeePass").to_owned()],
+                cx,
+            );
+        }
         if s.has_domain {
             rows.push(self.text_row(s, t("Editor.Field.Domain"), "Domain", cx));
         }
@@ -1411,7 +1425,7 @@ impl Editor {
 
     /// Where the password comes from: the file, or a password manager and its entry.
     fn password_manager_rows(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use ony_vault::Provider;
+        use ony_vault::{Provider, Reference};
         let raw = s.vault_provider.trim();
         let current = Provider::from_attribute(raw);
         let mut options = vec![
@@ -1442,21 +1456,24 @@ impl Editor {
             cx,
         )];
         if current == Some(Provider::KeePassXc) && !s.container {
-            let entry = if s.vault_reference.is_empty() {
+            // The entry's title, as the reference keeps it; the reference itself when it is
+            // not one Ony reads.
+            let entry = if s.vault_reference.trim().is_empty() {
                 t("Ony.Editor.NoEntry").to_owned()
             } else {
-                s.vault_reference.clone()
+                Reference::parse(Provider::KeePassXc, &s.vault_reference)
+                    .map_or_else(|_| s.vault_reference.clone(), |r| r.label())
             };
             let control = div()
                 .flex()
                 .gap_2()
                 .items_center()
-                .child(div().flex_1().min_w_0().truncate().text_sm().font_family(crate::fonts::MONO).child(entry))
+                .child(div().flex_1().min_w_0().truncate().text_sm().child(entry))
                 .child(Button::new("kx-choose").small().outline().label(t("Ony.Editor.ChooseEntry")).on_click(
                     cx.listener(|e, _, window, cx| {
                         let node = e.node;
                         if let Some(ws) = e.ws.upgrade() {
-                            ws.update(cx, |w, cx| w.choose_keepassxc_entry(node, window, cx));
+                            ws.update(cx, |w, cx| w.choose_keepass_entry(node, window, cx));
                         }
                     }),
                 ))
@@ -1466,7 +1483,7 @@ impl Editor {
                 t("Ony.Editor.Entry"),
                 Some((ony_vault::REFERENCE_ATTRIBUTE, "InheritUserViaAPI")),
                 control,
-                vec![t("Ony.Editor.KeePassXCHint").to_owned()],
+                vec![t("Ony.Editor.KeePassHint").to_owned()],
                 cx,
             ));
         }

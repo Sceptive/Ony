@@ -53,7 +53,7 @@ pub fn target(doc: &ony_core::Document, node: NodeId, file: Option<&Path>) -> Ta
     let password = crate::vault::password(doc, node);
     let logon = Logon {
         host: address.as_ref().map(|a| a.host.clone()).unwrap_or_default(),
-        user: c.username(node).to_owned(),
+        user: crate::vault::username(doc, node),
         password,
     };
     let storage = match file {

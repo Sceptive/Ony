@@ -67,7 +67,7 @@ fn anchors_path(data: &std::path::Path) -> std::path::PathBuf {
 pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, data: &std::path::Path) -> Target {
     let c = doc.cons();
     let settings = ony_core::vnc::settings(c, node);
-    let mut username = c.username(node).trim().to_owned();
+    let mut username = crate::vault::username(doc, node).trim().to_owned();
     // UltraVNC's MS-Logon takes the Windows account as DOMAIN\user.
     let domain = c.domain(node).trim();
     if settings.logon == ony_core::vnc::Logon::Windows
