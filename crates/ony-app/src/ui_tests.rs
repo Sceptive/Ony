@@ -1129,7 +1129,7 @@ async fn ctrl_r_offers_to_reconnect_a_terminal_that_does_not_answer(cx: &mut Tes
     .unwrap();
     let view = |cx: &mut TestAppContext| {
         cx.update(|cx| match &ws.read(cx).tabs.first().map(|t| &t.body) {
-            Some(Body::Terminal(v)) => v.clone(),
+            Some(Body::Terminal(deck)) => deck.focused().view.clone(),
             _ => panic!("a terminal tab"),
         })
     };

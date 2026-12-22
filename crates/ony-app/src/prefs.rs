@@ -52,6 +52,19 @@ pub struct SavedItem {
     pub node_id: String,
     pub sftp: bool,
     pub panel: String,
+    /// A terminal tab's nested tabs and splits, when it had more than one pane. Releases
+    /// before it ignore it and reopen one terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<SavedLayout>,
+}
+
+/// A terminal tab's nested tabs, each its layout as `ony_term::layout::Layout::to_text`
+/// writes it, and the one shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedLayout {
+    pub tabs: Vec<String>,
+    #[serde(default)]
+    pub shown: usize,
 }
 
 pub struct Prefs {
@@ -592,7 +605,7 @@ mod tests {
         let file = PathBuf::from("/x/confCons.xml");
         let s = SavedSessions {
             file: "/x/confCons.xml".into(),
-            items: vec![SavedItem { node_id: "n1".into(), sftp: true, panel: "General".into() }],
+            items: vec![SavedItem { node_id: "n1".into(), sftp: true, panel: "General".into(), layout: None }],
             ..Default::default()
         };
         p.set_saved_sessions(&file, Some(&s));
@@ -614,7 +627,7 @@ mod tests {
         let (old, new) = (PathBuf::from("/x/confCons.xml"), PathBuf::from("/x/confCons.ony"));
         let sessions = SavedSessions {
             file: old.display().to_string(),
-            items: vec![SavedItem { node_id: "n1".into(), sftp: false, panel: "General".into() }],
+            items: vec![SavedItem { node_id: "n1".into(), sftp: false, panel: "General".into(), layout: None }],
             selected_node_id: Some("n1".into()),
             ..Default::default()
         };

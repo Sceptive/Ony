@@ -5,6 +5,7 @@
 //! alacritty_terminal; keys and pastes as bytes; and snapshots of the screen to draw.
 
 pub mod keys;
+pub mod layout;
 pub mod mouse;
 pub mod screen;
 pub mod session;

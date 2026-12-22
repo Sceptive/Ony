@@ -36,6 +36,44 @@ pub const UNANSWERED: Duration = Duration::from_secs(3);
 
 pub const RECONNECT: Shortcut = Shortcut { pref: "reconnectShortcut", default: "ctrl-r" };
 
+// A terminal tab's nested tabs and splits (docs/ONY_TERMINAL_SPLIT_PLAN.md). Off a Mac they
+// take Shift as well: Ctrl-T and Ctrl-D are the shell's.
+pub const NEW_TERMINAL_TAB: Shortcut = Shortcut {
+    pref: "newTerminalTabShortcut",
+    default: if cfg!(target_os = "macos") { "cmd-t" } else { "ctrl-shift-t" },
+};
+pub const SPLIT_RIGHT: Shortcut =
+    Shortcut { pref: "splitRightShortcut", default: if cfg!(target_os = "macos") { "cmd-d" } else { "ctrl-shift-d" } };
+pub const SPLIT_DOWN: Shortcut = Shortcut {
+    pref: "splitDownShortcut",
+    default: if cfg!(target_os = "macos") { "shift-cmd-d" } else { "ctrl-shift-e" },
+};
+pub const SPLIT_LEFT: Shortcut = Shortcut { pref: "splitLeftShortcut", default: "" };
+pub const SPLIT_UP: Shortcut = Shortcut { pref: "splitUpShortcut", default: "" };
+pub const FOCUS_LEFT: Shortcut = Shortcut {
+    pref: "focusLeftShortcut",
+    default: if cfg!(target_os = "macos") { "alt-cmd-left" } else { "ctrl-alt-left" },
+};
+pub const FOCUS_RIGHT: Shortcut = Shortcut {
+    pref: "focusRightShortcut",
+    default: if cfg!(target_os = "macos") { "alt-cmd-right" } else { "ctrl-alt-right" },
+};
+pub const FOCUS_UP: Shortcut =
+    Shortcut { pref: "focusUpShortcut", default: if cfg!(target_os = "macos") { "alt-cmd-up" } else { "ctrl-alt-up" } };
+pub const FOCUS_DOWN: Shortcut = Shortcut {
+    pref: "focusDownShortcut",
+    default: if cfg!(target_os = "macos") { "alt-cmd-down" } else { "ctrl-alt-down" },
+};
+// Off a Mac, Ctrl-Tab goes to the window's next tab already.
+pub const NEXT_NESTED: Shortcut = Shortcut {
+    pref: "nextNestedTabShortcut",
+    default: if cfg!(target_os = "macos") { "ctrl-tab" } else { "ctrl-alt-pagedown" },
+};
+pub const PREVIOUS_NESTED: Shortcut = Shortcut {
+    pref: "previousNestedTabShortcut",
+    default: if cfg!(target_os = "macos") { "ctrl-shift-tab" } else { "ctrl-alt-pageup" },
+};
+
 /// A keystroke as a shortcut is kept.
 pub fn text(k: &Keystroke) -> String {
     let m = &k.modifiers;
@@ -112,6 +150,43 @@ pub fn display(text: &str) -> String {
 }
 
 impl Workspace {
+    /// The terminals' keys, with a terminal tab in front: new nested tab, the splits, moving
+    /// the keyboard between panes and between nested tabs. Anything else, or another kind of
+    /// tab, leaves the key alone.
+    fn terminal_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use ony_term::layout::Side;
+        if self.active_deck().is_none() {
+            return false;
+        }
+        if matches(&NEW_TERMINAL_TAB, k, cx) {
+            self.new_nested_tab(window, cx);
+            return true;
+        }
+        for (shortcut, side) in
+            [(&SPLIT_LEFT, Side::Left), (&SPLIT_RIGHT, Side::Right), (&SPLIT_UP, Side::Up), (&SPLIT_DOWN, Side::Down)]
+        {
+            if matches(shortcut, k, cx) {
+                self.split_active(side, window, cx);
+                return true;
+            }
+        }
+        for (shortcut, side) in
+            [(&FOCUS_LEFT, Side::Left), (&FOCUS_RIGHT, Side::Right), (&FOCUS_UP, Side::Up), (&FOCUS_DOWN, Side::Down)]
+        {
+            if matches(shortcut, k, cx) {
+                // With nothing that way the key goes to the terminal, as without splits.
+                return self.focus_toward(side, window, cx);
+            }
+        }
+        if matches(&NEXT_NESTED, k, cx) {
+            return self.cycle_nested(false, window, cx);
+        }
+        if matches(&PREVIOUS_NESTED, k, cx) {
+            return self.cycle_nested(true, window, cx);
+        }
+        false
+    }
+
     /// Every keystroke in the window, before anything else sees it: the switcher's Tabs and
     /// the shortcuts. True when it was Ony's and goes no further.
     pub(crate) fn key_intercepted(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -134,7 +209,10 @@ impl Workspace {
         }
         if matches(&CLOSE_TAB, k, cx) {
             let Some(id) = self.active else { return false };
-            self.close_asking(id, window, cx);
+            self.close_focused(id, window, cx);
+            return true;
+        }
+        if self.terminal_key(k, window, cx) {
             return true;
         }
         if matches(&RECONNECT, k, cx) {
@@ -159,7 +237,7 @@ impl Workspace {
     /// is at least [`UNANSWERED`].
     pub(crate) fn tab_unanswered(&self, id: u64, cx: &App) -> Option<Duration> {
         match self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
-            Some(Body::Terminal(v)) => v.read(cx).unanswered_for().filter(|d| *d >= UNANSWERED),
+            Some(Body::Terminal(deck)) => deck.focused().view.read(cx).unanswered_for().filter(|d| *d >= UNANSWERED),
             _ => None,
         }
     }
@@ -186,7 +264,7 @@ impl Workspace {
     /// disconnected, the database could not connect, or it never started.
     pub(crate) fn tab_ended(&self, id: u64, cx: &App) -> bool {
         match self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) {
-            Some(Body::Terminal(v)) => v.read(cx).exited(),
+            Some(Body::Terminal(deck)) => deck.focused().view.read(cx).exited(),
             Some(Body::Rdp(v)) => v.read(cx).ended(),
             Some(Body::Vnc(v)) => v.read(cx).ended(),
             Some(Body::Database(v)) => v.read(cx).failed(),
