@@ -2040,9 +2040,10 @@ impl Workspace {
                 let mut added = None;
                 self.change(
                     |cons| {
+                        // At the top of the list, as new items go, and open below.
                         let folder = folder.unwrap_or_else(|| {
                             let f = cons.insert(make_container(&title));
-                            cons.place(f, None, None);
+                            cons.place(f, None, Some(0));
                             placed = Some(f);
                             f
                         });
@@ -2052,6 +2053,12 @@ impl Workspace {
                     },
                     cx,
                 );
+                if let Some(f) = placed {
+                    if let Some(id) = self.doc.as_ref().and_then(|d| Some(d.cons().get(f)?.id().to_owned())) {
+                        self.expanded.insert(id);
+                        self.refresh_tree(cx);
+                    }
+                }
                 if let Some(scanning) = &mut self.scan {
                     scanning.folder = scanning.folder.or(placed);
                     scanning.found += 1;
