@@ -37,6 +37,7 @@ mod terminal_view;
 mod theme;
 mod tools;
 mod vault;
+mod vault_bitwarden;
 mod vnc_view;
 mod web_view;
 mod workspace;
@@ -45,6 +46,8 @@ mod workspace;
 mod files_tests;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod vault_bitwarden_tests;
 #[cfg(test)]
 mod vault_tests;
 

@@ -43,7 +43,7 @@ async fn a_connection_reads_its_password_from_the_database_and_lets_it_go(cx: &m
 
     // File › Password Managers: a wrong password is said, and nothing kept.
     let form = cx
-        .update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.ask_password_managers(window, cx)))
+        .update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.ask_keepass(window, cx)))
         .unwrap()
         .expect("the form");
     cx.update_window(window, |_, window, cx| {

@@ -8,9 +8,11 @@
 //!
 //! The managers: KeePass databases (`.kdbx`, as KeePassXC, KeePass and Strongbox keep them),
 //! opened by Ony itself with their master password ([`keepass`]); 1Password, through its
-//! command line tool and the 1Password app's sign-in ([`onepassword`]); Bitwarden, Passbolt and
-//! Proton Pass follow.
+//! command line tool and the 1Password app's sign-in ([`onepassword`]); Bitwarden, whose vault
+//! Ony downloads and decrypts itself with the API key and master password ([`bitwarden`]);
+//! Passbolt and Proton Pass follow.
 
+pub mod bitwarden;
 pub mod entries;
 pub mod keepass;
 pub mod onepassword;
@@ -72,7 +74,7 @@ impl Provider {
 
     /// Whether Ony can read from it yet.
     pub fn supported(self) -> bool {
-        matches!(self, Provider::KeePassXc | Provider::OnePassword)
+        matches!(self, Provider::KeePassXc | Provider::OnePassword | Provider::Bitwarden)
     }
 }
 
@@ -100,6 +102,9 @@ pub enum Reference {
     KeePass { uuid: String, title: String },
     /// `op://<vault>/<item>[?account=<account>]`, as mRemoteNG writes it.
     OnePassword(onepassword::ItemRef),
+    /// `bitwarden://<item id>[/<name>]`: the item with that id in the file's Bitwarden vault;
+    /// the name is only for people reading the file.
+    Bitwarden { id: String, name: String },
 }
 
 impl Reference {
@@ -120,6 +125,15 @@ impl Reference {
                 }
                 Ok(Reference::KeePass { uuid, title: title.to_owned() })
             }
+            Provider::Bitwarden => {
+                let rest = text.strip_prefix(bitwarden::SCHEME).ok_or_else(malformed)?;
+                let (id, name) = rest.split_once('/').unwrap_or((rest, ""));
+                let id = keepass::normal_uuid(id).map(|_| id.to_ascii_lowercase()).ok_or_else(malformed)?;
+                if name.chars().any(char::is_control) {
+                    return Err(malformed());
+                }
+                Ok(Reference::Bitwarden { id, name: name.to_owned() })
+            }
             Provider::OnePassword => {
                 onepassword::ItemRef::parse(text).map(Reference::OnePassword).ok_or_else(malformed)
             }
@@ -134,10 +148,18 @@ impl Reference {
         Some(Reference::KeePass { uuid, title })
     }
 
+    /// The reference to a Bitwarden item, its name cleaned of what a reference cannot hold.
+    pub fn bitwarden(id: &str, name: &str) -> Option<Reference> {
+        keepass::normal_uuid(id)?;
+        let name = name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_owned();
+        Some(Reference::Bitwarden { id: id.trim().to_ascii_lowercase(), name })
+    }
+
     pub fn provider(&self) -> Provider {
         match self {
             Reference::KeePass { .. } => Provider::KeePassXc,
             Reference::OnePassword(_) => Provider::OnePassword,
+            Reference::Bitwarden { .. } => Provider::Bitwarden,
         }
     }
 
@@ -145,6 +167,7 @@ impl Reference {
     pub fn label(&self) -> String {
         match self {
             Reference::KeePass { title, .. } if !title.is_empty() => title.clone(),
+            Reference::Bitwarden { name, .. } if !name.is_empty() => name.clone(),
             _ => self.to_string(),
         }
     }
@@ -157,6 +180,8 @@ impl fmt::Display for Reference {
             Reference::KeePass { uuid, title } if title.is_empty() => write!(f, "{}{uuid}", keepass::SCHEME),
             Reference::KeePass { uuid, title } => write!(f, "{}{uuid}/{title}", keepass::SCHEME),
             Reference::OnePassword(item) => write!(f, "{item}"),
+            Reference::Bitwarden { id, name } if name.is_empty() => write!(f, "{}{id}", bitwarden::SCHEME),
+            Reference::Bitwarden { id, name } => write!(f, "{}{id}/{name}", bitwarden::SCHEME),
         }
     }
 }
@@ -174,6 +199,23 @@ mod tests {
         }
         for p in Provider::ALL {
             assert_eq!(Provider::from_attribute(p.attribute_value()), Some(p));
+        }
+    }
+
+    #[test]
+    fn a_bitwarden_reference_reads_back_as_written() {
+        let text = "bitwarden://18C01B6D-3420-43dc-af23-7b06225b1ff4/web-01";
+        let r = Reference::parse(Provider::Bitwarden, text).unwrap();
+        assert_eq!(
+            r,
+            Reference::Bitwarden { id: "18c01b6d-3420-43dc-af23-7b06225b1ff4".into(), name: "web-01".into() }
+        );
+        assert_eq!(Reference::parse(Provider::Bitwarden, &r.to_string()).unwrap(), r);
+        assert_eq!(r.label(), "web-01");
+        let bare = Reference::bitwarden("18c01b6d-3420-43dc-af23-7b06225b1ff4", "").unwrap();
+        assert_eq!(bare.to_string(), "bitwarden://18c01b6d-3420-43dc-af23-7b06225b1ff4");
+        for bad in ["bitwarden://", "bitwarden://not-an-id/x", "keepassxc://18c01b6d-3420-43dc-af23-7b06225b1ff4"] {
+            assert!(Reference::parse(Provider::Bitwarden, bad).is_err(), "{bad}");
         }
     }
 

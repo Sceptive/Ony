@@ -173,6 +173,20 @@ kept in the file.
 | `UserViaAPI` | `op://<vault>/<item>[?account=<account>]`, as mRemoteNG writes and reads it: percent escapes, `+` for a space, and everything after the vault is the item. Ony writes 1Password's ids for the vault and the item, so renaming either keeps the password, and the account only when 1Password has several. A name works too. |
 | `OnyEntryTitle` | What the item was called, and its vault, when it was chosen, for the editor to show. Never used to find the item. |
 
+### Passwords from Bitwarden
+
+A connection can take its password, and its user name when it has none, from a login item in
+a Bitwarden vault, which Ony downloads and decrypts itself each time the connection opens.
+
+| Attribute | Meaning |
+|---|---|
+| `ExternalCredentialProvider` | `Bitwarden` |
+| `UserViaAPI` | `bitwarden://<item id>/<name>`: the item's id, which finds it, and for people reading the file only, its name. |
+| `OnyBitwarden` | The account: JSON `{"server": …, "email": …, "clientId": …, "clientSecret": …, "password": …}`, sealed like `Password` and resealed with it. `server` is empty for bitwarden.com; `clientId` and `clientSecret` are the account's personal API key, `password` its master password. |
+
+`OnyBitwarden` is kept, found and converted as `OnyKeePass` is: on the connections that read
+from Bitwarden or a folder above them, else on the first top-level node.
+
 ## Scalars
 
 **Every value is a string.** The reader does not interpret types, so `Port: 22` reads as `"22"`
