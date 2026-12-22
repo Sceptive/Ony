@@ -1301,7 +1301,7 @@ impl Editor {
         // Where the user name comes from when the connection gives none.
         if matches!(
             ony_vault::Provider::from_attribute(&s.vault_provider),
-            Some(ony_vault::Provider::KeePassXc | ony_vault::Provider::OnePassword)
+            Some(ony_vault::Provider::KeePassXc | ony_vault::Provider::OnePassword | ony_vault::Provider::Bitwarden)
         ) {
             let field = FIELDS.iter().find(|f| f.key == "Username").copied().expect("editor field");
             let inheriting = field.inherit.is_some_and(|f| s.inherits.get(f).is_some_and(|(on, _)| *on));
@@ -1438,6 +1438,7 @@ impl Editor {
             ("None".to_owned(), t("Ony.Editor.PasswordFromFile").to_owned()),
             (Provider::KeePassXc.attribute_value().to_owned(), Provider::KeePassXc.name().to_owned()),
             (Provider::OnePassword.attribute_value().to_owned(), Provider::OnePassword.name().to_owned()),
+            (Provider::Bitwarden.attribute_value().to_owned(), Provider::Bitwarden.name().to_owned()),
         ];
         // What the file names but Ony cannot read from (yet), shown as it is.
         match current {
@@ -1462,17 +1463,20 @@ impl Editor {
             vec![t("Ony.Editor.PasswordFromHint").to_owned()],
             cx,
         )];
-        if let Some(provider @ (Provider::KeePassXc | Provider::OnePassword)) = current.filter(|_| !s.container) {
+        if let Some(provider @ (Provider::KeePassXc | Provider::OnePassword | Provider::Bitwarden)) =
+            current.filter(|_| !s.container)
+        {
             // The entry's title: as a KeePass reference keeps it, as Ony noted a 1Password
             // item's when it was chosen; otherwise the reference itself.
             let entry = match Reference::parse(provider, &s.vault_reference) {
                 _ if s.vault_reference.trim().is_empty() => t("Ony.Editor.NoEntry").to_owned(),
                 Ok(Reference::OnePassword(_)) if !s.vault_title.is_empty() => s.vault_title.clone(),
-                Ok(r @ Reference::KeePass { .. }) => r.label(),
+                Ok(r @ (Reference::KeePass { .. } | Reference::Bitwarden { .. })) => r.label(),
                 _ => s.vault_reference.clone(),
             };
             let hint = match provider {
                 Provider::OnePassword => t("Ony.Editor.OnePasswordHint"),
+                Provider::Bitwarden => t("Ony.Editor.BitwardenHint"),
                 _ => t("Ony.Editor.KeePassHint"),
             };
             let control = div()

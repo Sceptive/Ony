@@ -177,7 +177,13 @@ someone hands you, should not be able to take more than the one password meant f
   Developer › Integrate with 1Password CLI in the 1Password app). Pick the item from a
   searchable list of every account's items; 1Password asks you to allow Ony with Touch ID when
   the connection opens. Ony stores nothing of 1Password's, and names the item in the form
-  mRemoteNG uses, so the same file works in both. Bitwarden, Passbolt and Proton Pass follow.
+  mRemoteNG uses, so the same file works in both.
+- **And in Bitwarden.** Ony signs in to Bitwarden (bitwarden.com, bitwarden.eu, or your own
+  server, Vaultwarden included) with the account's personal API key, and decrypts the vault
+  itself with the master password, as Bitwarden's apps do: nothing to install, no Bitwarden
+  app or command line tool running. Set the account up once (File › Password Managers), then
+  pick each connection's item from a searchable list of the vault's logins. Organization items
+  are included. Passbolt and Proton Pass follow.
 - **Copied passwords stay on this Mac.** What is on the clipboard marked as a password, by Ony
   or by a password manager such as 1Password, is not offered to RDP and VNC sessions. While a
   window is locked, its RDP sessions are offered nothing from the clipboard at all.

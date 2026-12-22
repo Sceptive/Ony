@@ -19,7 +19,7 @@ use ony_core::model::NodeId;
 use ony_core::{ConfCons, Document};
 use ony_vault::entries::{self, Entry};
 use ony_vault::keepass::{self, Details};
-use ony_vault::onepassword;
+use ony_vault::{bitwarden, onepassword};
 use ony_vault::{Provider, Reference, Secret};
 
 use crate::strings::{t, tf};
@@ -51,6 +51,8 @@ pub(crate) enum VaultError {
     KeePass { machine: String, error: keepass::Error },
     /// 1Password did not answer, or has no such item.
     OnePassword { machine: String, error: onepassword::Error },
+    /// The Bitwarden vault did not open, or has no such item.
+    Bitwarden { machine: String, error: bitwarden::Error },
 }
 
 impl VaultError {
@@ -59,6 +61,7 @@ impl VaultError {
             VaultError::BadReference { provider, .. } | VaultError::NotConnected { provider } => *provider,
             VaultError::KeePass { .. } => Provider::KeePassXc,
             VaultError::OnePassword { .. } => Provider::OnePassword,
+            VaultError::Bitwarden { .. } => Provider::Bitwarden,
         }
     }
 
@@ -74,6 +77,7 @@ impl VaultError {
             VaultError::NotConnected { .. } => t("Ony.Vault.NotConnected").to_owned(),
             VaultError::KeePass { machine, error } => keepass_message(error, machine),
             VaultError::OnePassword { machine, error } => onepassword_message(error, machine),
+            VaultError::Bitwarden { machine, error } => crate::vault_bitwarden::message(error, machine),
         }
     }
 }
@@ -115,49 +119,75 @@ pub(crate) struct Wanted {
     reference: Reference,
 }
 
-/// What connecting needs read: the KeePass database, when one of its machines reads from it,
-/// and the machines.
-pub(crate) type Needed = (Option<Details>, Vec<Wanted>);
+/// What connecting needs read: the KeePass database and the Bitwarden account, when one of
+/// its machines reads from them, and the machines.
+pub(crate) struct Needed {
+    keepass: Option<Details>,
+    bitwarden: Option<bitwarden::Details>,
+    wanted: Vec<Wanted>,
+}
 
-use ony_core::secrets::KEEPASS_ATTRIBUTE;
+use ony_core::secrets::{BITWARDEN_ATTRIBUTE, KEEPASS_ATTRIBUTE};
 
-/// The KeePass database `node` reads from: the sealed `OnyKeePass` of the node or the nearest
+/// The sealed attribute that keeps how to open `provider`'s vault, for the managers Ony opens
+/// itself.
+pub(crate) fn kept_in(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::KeePassXc => Some(KEEPASS_ATTRIBUTE),
+        Provider::Bitwarden => Some(BITWARDEN_ATTRIBUTE),
+        _ => None,
+    }
+}
+
+/// What `node` opens its vault with, kept in `attribute`: sealed on the node or the nearest
 /// folder above it that has one.
-fn details_of(doc: &Document, node: NodeId) -> Option<Details> {
+pub(crate) fn kept_of<T>(doc: &Document, node: NodeId, attribute: &str, read: fn(&str) -> Option<T>) -> Option<T> {
     let cons = doc.cons();
     let mut at = Some(node);
     while let Some(n) = at {
-        if let Some(sealed) = cons.get(n).and_then(|x| x.attr(KEEPASS_ATTRIBUTE)).filter(|v| !v.is_empty()) {
-            return Details::from_text(&doc.decrypt_secret(sealed)?);
+        if let Some(sealed) = cons.get(n).and_then(|x| x.attr(attribute)).filter(|v| !v.is_empty()) {
+            return read(&doc.decrypt_secret(sealed)?);
         }
         at = cons.parent(n);
     }
     None
 }
 
-/// The KeePass database the file reads from, if it has one: the first that opens among those
-/// its nodes keep, in tree order. The file keeps it on the connections that read from it (or
-/// on its first node until one does), so that every Ony release keeps it: older ones keep an
-/// attribute they do not know, and a header setting they did not, before 0.1.1-beta.
-pub(crate) fn details(doc: &Document) -> Option<Details> {
+/// What the file opens a vault with, if it has it: the first that reads among those its
+/// nodes keep in `attribute`, in tree order. The file keeps it on the connections that read
+/// from the vault (or on its first node until one does), so that every Ony release keeps it:
+/// older ones keep an attribute they do not know, and a header setting they did not, before
+/// 0.1.1-beta.
+pub(crate) fn kept<T>(doc: &Document, attribute: &str, read: fn(&str) -> Option<T>) -> Option<T> {
     let cons = doc.cons();
     cons.all_nodes().into_iter().find_map(|n| {
-        let sealed = cons.get(n)?.attr(KEEPASS_ATTRIBUTE).filter(|v| !v.is_empty())?;
-        Details::from_text(&doc.decrypt_secret(sealed)?)
+        let sealed = cons.get(n)?.attr(attribute).filter(|v| !v.is_empty())?;
+        read(&doc.decrypt_secret(sealed)?)
     })
 }
 
-/// Where the file keeps its database: the nodes that keep it already or read from KeePass
-/// themselves; the first top-level node when none does.
-fn keepers(cons: &ConfCons) -> Vec<NodeId> {
+/// The KeePass database `node` reads from.
+fn details_of(doc: &Document, node: NodeId) -> Option<Details> {
+    kept_of(doc, node, KEEPASS_ATTRIBUTE, Details::from_text)
+}
+
+/// The KeePass database the file reads from, if it has one.
+pub(crate) fn details(doc: &Document) -> Option<Details> {
+    kept(doc, KEEPASS_ATTRIBUTE, Details::from_text)
+}
+
+/// Where the file keeps what opens `provider`'s vault: the nodes that keep it already or read
+/// from that manager themselves; the first top-level node when none does.
+fn keepers(cons: &ConfCons, provider: Provider) -> Vec<NodeId> {
+    let Some(attribute) = kept_in(provider) else { return Vec::new() };
     let reading: Vec<NodeId> = cons
         .all_nodes()
         .into_iter()
         .filter(|n| {
             cons.get(*n).is_some_and(|x| {
-                x.attr(KEEPASS_ATTRIBUTE).is_some_and(|v| !v.is_empty())
+                x.attr(attribute).is_some_and(|v| !v.is_empty())
                     || x.attr(ony_vault::PROVIDER_ATTRIBUTE)
-                        .is_some_and(|p| p.eq_ignore_ascii_case(Provider::KeePassXc.attribute_value()))
+                        .is_some_and(|p| p.eq_ignore_ascii_case(provider.attribute_value()))
             })
         })
         .collect();
@@ -190,8 +220,8 @@ pub(crate) fn needed(doc: &Document, node: NodeId) -> Result<Option<Needed>, Vau
     if out.is_empty() {
         return Ok(None);
     }
-    let keepass = out.iter().any(|w| matches!(w.reference, Reference::KeePass { .. }));
-    let details = if keepass {
+    let reads = |p: Provider| out.iter().any(|w| w.reference.provider() == p);
+    let keepass = if reads(Provider::KeePassXc) {
         Some(
             details_of(doc, node)
                 .or_else(|| details(doc))
@@ -200,17 +230,37 @@ pub(crate) fn needed(doc: &Document, node: NodeId) -> Result<Option<Needed>, Vau
     } else {
         None
     };
-    Ok(Some((details, out)))
+    let bitwarden = if reads(Provider::Bitwarden) {
+        Some(
+            kept_of(doc, node, BITWARDEN_ATTRIBUTE, bitwarden::Details::from_text)
+                .or_else(|| kept(doc, BITWARDEN_ATTRIBUTE, bitwarden::Details::from_text))
+                .ok_or(VaultError::NotConnected { provider: Provider::Bitwarden })?,
+        )
+    } else {
+        None
+    };
+    Ok(Some(Needed { keepass, bitwarden, wanted: out }))
+}
+
+impl Needed {
+    /// The name the "Reading…" dialog gives what is read, and what it tells the person.
+    fn shown(&self) -> (String, String) {
+        if let Some(d) = &self.keepass {
+            (d.database_name(), t("Ony.Vault.ReadingBody").to_owned())
+        } else if let Some(d) = &self.bitwarden {
+            (d.server_name(), t("Ony.Vault.ReadingBody").to_owned())
+        } else {
+            (Provider::OnePassword.name().to_owned(), t("Ony.Vault.OnePassword.ReadingBody").to_owned())
+        }
+    }
 }
 
 /// Reads them, the KeePass database opened once. Blocking: opening a database is slow by
 /// design, and 1Password waits for the person to allow Ony. `cancelled` stops op.
-pub(crate) fn fetch(
-    details: Option<&Details>,
-    wanted: &[Wanted],
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<(String, Login)>, VaultError> {
+pub(crate) fn fetch(needed: &Needed, cancelled: &dyn Fn() -> bool) -> Result<Vec<(String, Login)>, VaultError> {
+    let (details, wanted) = (needed.keepass.as_ref(), &needed.wanted);
     let mut db = None;
+    let mut vault: Option<bitwarden::Opened> = None;
     let mut out = Vec::new();
     for w in wanted {
         let login = match &w.reference {
@@ -227,6 +277,19 @@ pub(crate) fn fetch(
             }
             Reference::OnePassword(item) => onepassword::login(item, cancelled)
                 .map_err(|error| VaultError::OnePassword { machine: w.machine.clone(), error })?,
+            Reference::Bitwarden { id, .. } => {
+                let failed = |error| VaultError::Bitwarden { machine: w.machine.clone(), error };
+                if vault.is_none() {
+                    let d =
+                        needed.bitwarden.as_ref().ok_or(VaultError::NotConnected { provider: Provider::Bitwarden })?;
+                    vault = Some(bitwarden::open(d, &crate::vault_bitwarden::device(), cancelled).map_err(failed)?);
+                }
+                vault
+                    .as_ref()
+                    .map(|v| v.login(id))
+                    .unwrap_or(Err(bitwarden::Error::NoEntry(id.clone())))
+                    .map_err(failed)?
+            }
         };
         out.push((w.id.clone(), login));
     }
@@ -359,19 +422,16 @@ impl Workspace {
     /// connect.
     pub(crate) fn with_vault(&mut self, source: Source, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         let Some((doc, node)) = self.document_of(source) else { return then(self, window, cx) };
-        let (details, wanted) = match needed(doc, node) {
+        let needed = match needed(doc, node) {
             Ok(None) => return then(self, window, cx),
-            Ok(Some(w)) => w,
+            Ok(Some(n)) => n,
             Err(e) => return self.vault_failed(source, e, then, window, cx),
         };
-        let (name, body) = match &details {
-            Some(d) => (d.database_name(), t("Ony.Vault.ReadingBody").to_owned()),
-            None => (Provider::OnePassword.name().to_owned(), t("Ony.Vault.OnePassword.ReadingBody").to_owned()),
-        };
+        let (name, body) = needed.shown();
         self.wait_for(
             tf("Ony.Vault.ReadingTitle", &[&name]),
             body,
-            move |stop| fetch(details.as_ref(), &wanted, stop),
+            move |stop| fetch(&needed, stop),
             move |w, result, window, cx| match result {
                 None => {}
                 Some(Ok(values)) => {
@@ -411,13 +471,29 @@ impl Workspace {
         dialogs::ask(window, cx, tf("Ony.Vault.FailedTitle", &[error.provider().name()]), error.message(), choices);
     }
 
-    /// File › Password Managers: the KeePass database the file reads from, its key, and
-    /// forgetting it.
-    pub(crate) fn ask_password_managers(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<KeePassForm>> {
+    /// File › Password Managers: which manager to set up, of those Ony opens itself.
+    pub(crate) fn ask_password_managers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = cx.entity().downgrade();
+        let keepass = {
+            let ws = ws.clone();
+            Choice::new(t("Ony.Vault.Managers.KeePass"), Style::Plain, move |window, cx| {
+                let _ = ws.update(cx, |w, cx| w.ask_keepass(window, cx));
+            })
+        };
+        let bitwarden = Choice::new(t("Ony.Vault.Managers.Bitwarden"), Style::Plain, move |window, cx| {
+            let _ = ws.update(cx, |w, cx| w.ask_bitwarden(window, cx));
+        });
+        dialogs::ask(
+            window,
+            cx,
+            t("Ony.Vault.Managers.Title"),
+            t("Ony.Vault.Managers.Which"),
+            vec![keepass, bitwarden, Choice::cancel(t("Ony.Vault.Cancel"))],
+        );
+    }
+
+    /// The KeePass database the file reads from, its key, and forgetting it.
+    pub(crate) fn ask_keepass(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<KeePassForm>> {
         let doc = self.doc()?;
         let current = details(doc);
         let ws = cx.entity().downgrade();
@@ -434,22 +510,34 @@ impl Workspace {
     /// Keeps `details` in the file, sealed, on every node that keeps a database or reads from
     /// KeePass; or, with `None`, forgets the database everywhere. Then saves.
     pub(crate) fn keep_keepass(&mut self, details: Option<&Details>, cx: &mut Context<Self>) {
+        self.keep_sealed(Provider::KeePassXc, details.map(|d| d.to_text()), cx);
+    }
+
+    /// Keeps `plain` sealed, for `provider`, on the nodes that keep it or read from that
+    /// manager; or, with `None`, forgets it everywhere. Then saves.
+    pub(crate) fn keep_sealed(
+        &mut self,
+        provider: Provider,
+        plain: Option<zeroize::Zeroizing<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(attribute) = kept_in(provider) else { return };
         let kept = self.change_document(|doc| -> Result<(), ony_core::SaveError> {
-            let sealed = match details {
-                Some(d) => Some(doc.encrypt_secret(&d.to_text())?),
+            let sealed = match &plain {
+                Some(p) => Some(doc.encrypt_secret(p)?),
                 None => None,
             };
             let cons = doc.cons_mut().map_err(ony_core::SaveError::ReadOnly)?;
             let targets = match &sealed {
-                Some(_) => keepers(cons),
+                Some(_) => keepers(cons, provider),
                 None => cons.all_nodes(),
             };
             for n in targets {
                 let Some(x) = cons.get_mut(n) else { continue };
                 match &sealed {
-                    Some(v) => x.set_attr(KEEPASS_ATTRIBUTE, v.clone()),
+                    Some(v) => x.set_attr(attribute, v.clone()),
                     None => {
-                        x.attributes.remove(KEEPASS_ATTRIBUTE);
+                        x.attributes.remove(attribute);
                     }
                 }
             }
@@ -466,7 +554,7 @@ impl Workspace {
     pub(crate) fn choose_keepass_entry(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc() else { return };
         let Some(details) = details(doc) else {
-            self.ask_password_managers(window, cx);
+            self.ask_keepass(window, cx);
             return;
         };
         let cons = doc.cons();
@@ -497,7 +585,7 @@ impl Workspace {
         );
     }
 
-    fn show_picker(&mut self, picker: Entity<EntryPicker>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_picker(&mut self, picker: Entity<EntryPicker>, window: &mut Window, cx: &mut Context<Self>) {
         let focus = picker.read(cx).search.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.w(px(620.)).close_button(false).overlay_closable(false).child(picker.clone())
@@ -511,6 +599,7 @@ impl Workspace {
         match reference(doc.cons(), node).map(|(p, _)| p) {
             Some(Provider::KeePassXc) => self.choose_keepass_entry(node, window, cx),
             Some(Provider::OnePassword) => self.choose_onepassword_item(node, window, cx),
+            Some(Provider::Bitwarden) => self.choose_bitwarden_item(node, window, cx),
             _ => {}
         }
     }
@@ -560,6 +649,7 @@ impl Workspace {
     pub(crate) fn tag_entry(&mut self, provider: Provider, node: NodeId, entry: &Entry, cx: &mut Context<Self>) {
         match provider {
             Provider::KeePassXc => self.tag_keepass_entry(node, entry, cx),
+            Provider::Bitwarden => self.tag_bitwarden_item(node, entry, cx),
             Provider::OnePassword => {
                 let (reference, label) = (entry.id.clone(), entry_label(entry));
                 self.change(
@@ -847,7 +937,7 @@ pub struct EntryPicker {
 }
 
 impl EntryPicker {
-    fn new(
+    pub(crate) fn new(
         ws: WeakEntity<Workspace>,
         provider: Provider,
         node: NodeId,
