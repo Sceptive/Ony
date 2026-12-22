@@ -438,7 +438,8 @@ sums this up, with the number of Tabs that opens the connection switcher.
    RDP; the database for SQL Server, PostgreSQL, Oracle and MySQL; for SSH, how it signs in
    (automatic, password, key file or agent) and the key file. **Advanced** has the port and
    the settings people change most: colours and the clipboard for RDP, view only for VNC, TLS
-   and trusting the server's certificate for databases.
+   and trusting the server's certificate for databases. **Password from** takes the password
+   from a password manager entry instead of typing it.
 3. **Connect or Save and Connect.** Connect keeps the connection outside your file. Save and
    Connect puts it in the selected folder first, password included, and opens it from there;
    it needs a file that can be changed.

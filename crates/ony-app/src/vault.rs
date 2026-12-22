@@ -697,6 +697,82 @@ impl Workspace {
         );
     }
 
+    /// Quick Connect's Password from: lists `provider`'s entries, from the file's account for
+    /// the managers Ony opens itself, those that fit `(name, host)` first; the one picked goes
+    /// back to the questions.
+    pub(crate) fn choose_for_quick(
+        &mut self,
+        provider: Provider,
+        (name, host): (String, String),
+        quick: WeakEntity<crate::quick_dialog::QuickDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        type Job = Box<dyn FnOnce(&dyn Fn() -> bool) -> Result<Vec<Entry>, VaultError> + Send>;
+        let doc = self.doc.as_ref();
+        let not_connected = VaultError::NotConnected { provider };
+        let machine = name.clone();
+        let job: Result<Job, VaultError> = match provider {
+            Provider::KeePassXc => doc.and_then(details).ok_or(not_connected).map(|d| -> Job {
+                Box::new(move |_| {
+                    keepass::open(&d).map(|db| db.entries()).map_err(|error| VaultError::KeePass { machine, error })
+                })
+            }),
+            Provider::Bitwarden => doc.and_then(crate::vault_bitwarden::account).ok_or(not_connected).map(|d| -> Job {
+                Box::new(move |stop| {
+                    bitwarden::open(&d, &crate::vault_bitwarden::device(), stop)
+                        .map(|v| v.entries())
+                        .map_err(|error| VaultError::Bitwarden { machine, error })
+                })
+            }),
+            Provider::Passbolt => doc.and_then(crate::vault_passbolt::account).ok_or(not_connected).map(|d| -> Job {
+                Box::new(move |stop| {
+                    passbolt::open(&d, stop)
+                        .map(|v| v.entries())
+                        .map_err(|error| VaultError::Passbolt { machine, error })
+                })
+            }),
+            Provider::OnePassword => Ok(Box::new(move |stop| {
+                let failed = |error| VaultError::OnePassword { machine: machine.clone(), error };
+                let accounts = onepassword::accounts(stop).map_err(failed)?;
+                let several = accounts.len() > 1;
+                let mut items = Vec::new();
+                for a in &accounts {
+                    items.extend(onepassword::items(a, several, stop).map_err(failed)?);
+                }
+                Ok(items)
+            })),
+            Provider::ProtonPass => Ok(Box::new(move |stop| {
+                protonpass::items(stop).map_err(|error| VaultError::ProtonPass { machine, error })
+            })),
+        };
+        let title = tf("Ony.Vault.FailedTitle", &[provider.name()]);
+        let close = || vec![Choice::cancel(t("Ony.Vault.Close"))];
+        let job = match job {
+            Ok(job) => job,
+            Err(e) => return dialogs::ask(window, cx, title, e.message(), close()),
+        };
+        self.wait_for(
+            tf("Ony.Vault.ReadingTitle", &[provider.name()]),
+            t("Ony.Vault.ReadingBody").to_owned(),
+            job,
+            move |w, result, window, cx| {
+                let entries = match result {
+                    None => return,
+                    Some(Ok(e)) => e,
+                    Some(Err(e)) => return dialogs::ask(window, cx, title, e.message(), close()),
+                };
+                let ws = cx.entity().downgrade();
+                let picker = cx.new(|cx| {
+                    EntryPicker::new(ws, provider, PickFor::Quick(quick), (&name, &host), entries, window, cx)
+                });
+                w.show_picker(picker, window, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Makes `entry` `node`'s entry in `provider`. Its user name is read with its password each
     /// time the connection opens, so it is not copied here.
     pub(crate) fn tag_entry(&mut self, provider: Provider, node: NodeId, entry: &Entry, cx: &mut Context<Self>) {
@@ -978,10 +1054,41 @@ fn entry_label(entry: &Entry) -> String {
 
 /// The entries of a manager, to search and pick from; those that fit the connection first,
 /// then by title.
+impl From<NodeId> for PickFor {
+    fn from(node: NodeId) -> Self {
+        PickFor::Node(node)
+    }
+}
+
+/// What a connection names `entry` of `provider` with: `UserViaAPI`, and for the managers
+/// whose reference carries no title (1Password, Proton Pass), the title to note beside it.
+pub(crate) fn reference_of(provider: Provider, entry: &Entry) -> Option<(String, Option<String>)> {
+    match provider {
+        Provider::KeePassXc => Reference::keepass(&entry.id, &entry.title).map(|r| (r.to_string(), None)),
+        Provider::Bitwarden => Reference::bitwarden(&entry.id, &entry.title).map(|r| (r.to_string(), None)),
+        Provider::Passbolt => Reference::passbolt(&entry.id, &entry.title).map(|r| (r.to_string(), None)),
+        Provider::OnePassword | Provider::ProtonPass => Some((entry.id.clone(), Some(entry_label(entry)))),
+    }
+}
+
+/// The text of the file's account for `provider`, for the managers Ony opens itself, to seal
+/// again on a connection that leaves the file (Quick Connect).
+pub(crate) fn account_text(doc: &Document, provider: Provider) -> Option<zeroize::Zeroizing<String>> {
+    let attribute = kept_in(provider)?;
+    kept(doc, attribute, |text| Some(zeroize::Zeroizing::new(text.to_owned())))
+}
+
+/// Where a picked entry goes: a connection of the file, or the Quick Connect questions.
+#[derive(Clone)]
+pub(crate) enum PickFor {
+    Node(NodeId),
+    Quick(WeakEntity<crate::quick_dialog::QuickDialog>),
+}
+
 pub struct EntryPicker {
     ws: WeakEntity<Workspace>,
     provider: Provider,
-    node: NodeId,
+    target: PickFor,
     name: String,
     entries: Vec<Entry>,
     /// How many of `entries`, at the top, fit the connection.
@@ -994,12 +1101,13 @@ impl EntryPicker {
     pub(crate) fn new(
         ws: WeakEntity<Workspace>,
         provider: Provider,
-        node: NodeId,
+        target: impl Into<PickFor>,
         (name, host): (&str, &str),
         entries: Vec<Entry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let target = target.into();
         let mut scored: Vec<(u32, Entry)> = entries.into_iter().map(|e| (entries::fit(&e, name, host), e)).collect();
         // Stable: the database's order (by title) among equals.
         scored.sort_by_key(|s| std::cmp::Reverse(s.0));
@@ -1015,7 +1123,7 @@ impl EntryPicker {
             }
             _ => {}
         });
-        EntryPicker { ws, provider, node, name: name.to_owned(), entries, fitting, search, _sub: sub }
+        EntryPicker { ws, provider, target, name: name.to_owned(), entries, fitting, search, _sub: sub }
     }
 
     /// The indexes of the entries the search finds.
@@ -1026,9 +1134,16 @@ impl EntryPicker {
 
     pub(crate) fn pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.get(i).cloned() else { return };
-        let (node, provider) = (self.node, self.provider);
+        let provider = self.provider;
         window.close_dialog(cx);
-        let _ = self.ws.update(cx, |w, cx| w.tag_entry(provider, node, &entry, cx));
+        match self.target.clone() {
+            PickFor::Node(node) => {
+                let _ = self.ws.update(cx, |w, cx| w.tag_entry(provider, node, &entry, cx));
+            }
+            PickFor::Quick(quick) => {
+                let _ = quick.update(cx, |q, cx| q.use_entry(provider, entry, cx));
+            }
+        }
     }
 }
 
