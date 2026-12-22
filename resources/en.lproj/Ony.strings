@@ -452,6 +452,7 @@
 "Ony.Files.CountHidden" = "Items: %@, and hidden: %@";
 "Ony.Files.Selected" = "Selected: %@ of %@, size: %@";
 "Ony.Files.Reading" = "Reading… %@";
+"Ony.Files.EscapeStops" = "Escape stops";
 "Ony.Files.Stopped" = "Stopped: there is more in this folder.";
 "Ony.Files.Refused" = "Names the server sent that cannot be names, left out: %@";
 "Ony.Files.Typed" = "Go to: %@";
