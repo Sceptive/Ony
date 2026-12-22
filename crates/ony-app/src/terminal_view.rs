@@ -193,6 +193,12 @@ impl TerminalView {
         self.exited.is_some() || self.session.is_none()
     }
 
+    /// Whether the program ended by itself, with status 0: an `exit` typed, not a connection
+    /// refused or lost.
+    pub fn exited_cleanly(&self) -> bool {
+        self.exited == Some(Some(0))
+    }
+
     /// How long input sent to the program has gone unanswered, if it has: nothing came back
     /// since it was sent.
     pub fn unanswered_for(&self) -> Option<Duration> {

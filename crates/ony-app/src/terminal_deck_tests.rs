@@ -43,6 +43,14 @@ fn with_deck<R>(cx: &mut TestAppContext, ws: &Entity<Workspace>, tab: u64, f: im
     })
 }
 
+/// As `with_deck`, inside a wait.
+fn with_deck_in<R>(cx: &gpui_kit::App, ws: &Entity<Workspace>, tab: u64, f: impl FnOnce(&Deck) -> R) -> R {
+    match ws.read(cx).tabs.iter().find(|t| t.id == tab).map(|t| &t.body) {
+        Some(Body::Terminal(deck)) => f(deck),
+        _ => panic!("a terminal tab"),
+    }
+}
+
 fn split(cx: &mut TestAppContext, window: AnyWindowHandle, ws: &Entity<Workspace>, side: Side) {
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.split_active(side, window, cx))).unwrap();
     cx.run_until_parked();
@@ -215,10 +223,33 @@ async fn a_question_goes_to_its_pane_and_cancel_ends_only_that_pane(cx: &mut Tes
     cx.run_until_parked();
 }
 
+/// What a new pane runs from now on in this test thread.
+fn panes_run(script: &str) {
+    crate::workspace::TEST_SHELL.with(|s| {
+        *s.borrow_mut() = Some(ony_term::Command {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            ..Default::default()
+        })
+    });
+}
+
 #[gpui_kit::test]
-async fn reconnect_starts_only_the_ended_pane_again(cx: &mut TestAppContext) {
+async fn a_split_pane_that_exits_closes_and_one_that_fails_stays_to_reconnect(cx: &mut TestAppContext) {
     let (window, ws, tab) = shell(cx, "deck-reconnect.ony").await;
     let first = with_deck(cx, &ws, tab, |d| d.focused().id);
+
+    // Ended by itself (cat at the end of its input, status 0): the pane goes, no question.
+    split(cx, window, &ws, Side::Right);
+    let done = with_deck(cx, &ws, tab, |d| d.focused().id);
+    wait_screen(cx, window, &ws, tab, done, "ready").await;
+    let view = with_deck(cx, &ws, tab, |d| d.pane(done).unwrap().view.clone());
+    view.read_with(cx, |v, _| v.type_text("\u{4}"));
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| with_deck_in(cx, &ws, tab, |d| d.pane(done).is_none())).await;
+    assert_eq!(with_deck(cx, &ws, tab, |d| d.shown().layout.panes()), vec![first]);
+
+    // Failed (status 3, as ssh that cannot connect): it stays, and Reconnect starts it alone.
+    panes_run("echo ready; read line; exit 3");
     split(cx, window, &ws, Side::Down);
     let second = with_deck(cx, &ws, tab, |d| d.focused().id);
     wait_screen(cx, window, &ws, tab, second, "ready").await;
@@ -226,12 +257,13 @@ async fn reconnect_starts_only_the_ended_pane_again(cx: &mut TestAppContext) {
         with_deck(cx, &ws, tab, |d| (d.pane(first).unwrap().view.clone(), d.pane(second).unwrap().view.clone()))
     };
     let (first_view, second_view) = views(cx);
-
-    // The second ends (cat at the end of its input).
-    second_view.read_with(cx, |v, _| v.type_text("\u{4}"));
+    second_view.read_with(cx, |v, _| v.type_text("\r"));
     cx.wait_for(window, Duration::from_secs(5), |_, cx| second_view.read(cx).exited()).await;
+    cx.run_until_parked();
     assert!(cx.update(|cx| ws.read(cx).tab_ended(tab, cx)), "the pane with the keyboard ended");
+    assert_eq!(with_deck(cx, &ws, tab, |d| d.shown().layout.panes()), vec![first, second], "and stays");
 
+    panes_run("echo ready; exec cat");
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.reconnect(tab, window, cx))).unwrap();
     cx.run_until_parked();
     let (first_after, second_after) = views(cx);

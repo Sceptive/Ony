@@ -216,7 +216,9 @@ impl Workspace {
     }
 
     /// Follows a pane's title and end. A refused host key is said in the tab, which stays to
-    /// say it; otherwise an ended pane closes when Settings says tabs close on disconnect.
+    /// say it. Otherwise an ended pane closes when Settings says tabs close on disconnect, and
+    /// a pane beside others closes when its program ended cleanly (an `exit`), so that only
+    /// one that failed stays to offer Reconnect.
     pub(crate) fn watch_pane(
         &mut self,
         tab: u64,
@@ -233,10 +235,12 @@ impl Workspace {
                     else {
                         return;
                     };
+                    let several = deck.panes.len() > 1;
                     // A pane started again has a view of its own: this one is gone.
                     let Some(p) = deck.pane_mut(pane).filter(|p| p.view == *view) else { return };
                     p.host_key_changed = changed.clone();
-                    if changed.is_none() && crate::prefs::Prefs::global(cx).close_tab_on_disconnect() {
+                    let finished = several && view.read(cx).exited_cleanly();
+                    if changed.is_none() && (finished || crate::prefs::Prefs::global(cx).close_tab_on_disconnect()) {
                         w.close_pane(tab, pane, window, cx);
                     }
                     cx.notify();
