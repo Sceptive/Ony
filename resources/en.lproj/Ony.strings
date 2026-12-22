@@ -225,6 +225,11 @@
 "Ony.Editor.Rdp.ExtrasNote" = "Looks only; turn it off over a slow link.";
 "Ony.Editor.Rdp.Clipboard" = "Clipboard";
 "Ony.Editor.Rdp.ClipboardNote" = "What you copy on this computer can be pasted in the session, and the other way round: text and pictures.";
+"Ony.Editor.Rdp.Sound" = "Sound";
+"Ony.Editor.Rdp.Sound.BringToThisComputer" = "Play on this computer";
+"Ony.Editor.Rdp.Sound.LeaveAtRemoteComputer" = "Leave on the remote computer";
+"Ony.Editor.Rdp.Sound.DoNotPlay" = "Do not play";
+"Ony.Editor.Rdp.SoundNote" = "Play on this computer makes Windows switch the session's output to its Remote Audio device. Leave on the remote computer keeps the remote's own output device and plays there. Do not play turns sound redirection off: no sound is sent. Takes effect when the session next connects.";
 "Ony.Editor.Rdp.Drives" = "Share a folder";
 "Ony.Editor.Rdp.NoFolder" = "No folder yet: choose one once this is on, or nothing is shared.";
 "Ony.Editor.Rdp.ChooseFolder" = "Choose the folder to share: until then nothing is shared.";

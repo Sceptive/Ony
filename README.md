@@ -499,7 +499,8 @@ other servers, and mounting a share in the system.
     default, connect at 32 bits unless Settings says to use them.
   - **Redirection.** On the *RDP local resources* page: a folder of this Mac shared as a drive,
     and the clipboard, which carries text and pictures both ways (except copied passwords) and
-    can be turned off per connection. Sound plays locally.
+    can be turned off per connection. Sound plays here, stays on the remote computer (which
+    keeps its own output device), or is not sent at all, per connection.
   - **Network.** RD Gateway, and automatic reconnection.
   - **Certificates.** Ask, strict or accept, with fingerprints remembered.
   - **Keep remote awake.** Stops the session idling out while you are away.
