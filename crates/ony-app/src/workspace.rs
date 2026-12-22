@@ -325,17 +325,8 @@ impl Workspace {
             Loaded::Failed(e) => (None, None, Some(e)),
             Loaded::Empty | Loaded::ToCreate => (None, None, None),
         };
-        let expanded: HashSet<String> = doc
-            .as_ref()
-            .map(|d| {
-                let c = d.cons();
-                c.all_nodes()
-                    .into_iter()
-                    .filter(|&n| c.expanded(n))
-                    .filter_map(|n| Some(c.get(n)?.id().to_owned()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let expanded: HashSet<String> =
+            doc.as_ref().map(|d| crate::sidebar::opened_folders(d.cons(), cx)).unwrap_or_default();
         let mut subs = Vec::new();
         let tree = cx.new(|cx| TreeState::new(cx));
         subs.push(cx.subscribe(&tree, |this, _, event: &TreeEvent, _| match event {

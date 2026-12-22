@@ -206,6 +206,11 @@ impl Prefs {
     pub fn set_sidebar_width(&mut self, width: f32) {
         self.set("sidebarWidth", f64::from(width.round()));
     }
+    /// Whether a file's folders open as its `Expanded` attributes say (as mRemoteNG saved
+    /// them), rather than all closed.
+    pub fn open_saved_folders(&self) -> bool {
+        self.bool("openSavedFolders", false)
+    }
     pub fn show_protocol(&self) -> bool {
         self.bool("showProtocol", false)
     }

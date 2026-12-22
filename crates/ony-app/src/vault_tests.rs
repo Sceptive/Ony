@@ -218,8 +218,12 @@ async fn a_connection_reads_its_login_from_1password(cx: &mut TestAppContext) {
 
     // Choosing the item: the one with the connection's host first.
     cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.choose_entry(node, window, cx))).unwrap();
-    cx.wait_for(window, Duration::from_secs(5), |w, cx| w.has_active_dialog(cx)).await;
-    cx.run_until_parked();
+    // Once the (fake) op has listed the items, on a thread of its own.
+    cx.wait_for(window, Duration::from_secs(5), |w, cx| {
+        w.render_frame(cx);
+        w.try_find(("kp-entry", 0usize)).is_some()
+    })
+    .await;
     cx.update_window(window, |_, w, cx| w.click(("kp-entry", 0usize), cx)).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {

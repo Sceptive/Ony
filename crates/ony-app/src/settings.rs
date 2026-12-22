@@ -391,6 +391,12 @@ impl SettingsView {
             .child(row("", toggle("show-protocol", t("Settings.ShowProtocol"), "showProtocol", false, cx), None, cx))
             .child(row(
                 "",
+                toggle("open-saved-folders", t("Ony.Settings.OpenSavedFolders"), "openSavedFolders", false, cx),
+                Some(t("Ony.Settings.OpenSavedFoldersNote")),
+                cx,
+            ))
+            .child(row(
+                "",
                 toggle("restore-windows", t("Settings.RestoreWindows"), "restoreWindows", true, cx),
                 Some(t("Settings.RestoreWindowsNote")),
                 cx,

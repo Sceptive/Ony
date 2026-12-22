@@ -115,13 +115,7 @@ impl Workspace {
                 }
             }
         }
-        self.expanded = doc
-            .cons()
-            .all_nodes()
-            .into_iter()
-            .filter(|&n| doc.cons().expanded(n))
-            .filter_map(|n| Some(doc.cons().get(n)?.id().to_owned()))
-            .collect();
+        self.expanded = crate::sidebar::opened_folders(doc.cons(), cx);
         let unreadable = doc.unreadable_secrets().len();
         self.doc = Some(doc);
         self.locked = None;

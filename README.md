@@ -87,6 +87,8 @@ and one toolbar across the top.
 - **New connection**, with the arrow beside it for a folder or a particular protocol.
 - **The tree's buttons:** new folder, save, expand and collapse all, sort, and edit the selected
   connection.
+- **Folders start closed** when a file opens. *Settings › Appearance › Open folders as the file marks
+  them* opens those mRemoteNG saved as open instead.
 - **Quick Connect**, a single field: an address to connect to, or a network to scan. Return asks
   the rest in a dialog (see [Quick Connect](#quick-connect)); the arrow lists the addresses
   used before, and pointing at the field sums up what it takes.

@@ -121,6 +121,19 @@ pub fn picture(path: impl Into<SharedString>) -> Icon {
     Icon::empty().path(path)
 }
 
+/// The folders open when a file opens: none, unless Settings says to open those the file marks
+/// as open. The file is not changed either way.
+pub(crate) fn opened_folders(cons: &ConfCons, cx: &App) -> HashSet<String> {
+    if !Prefs::global(cx).open_saved_folders() {
+        return HashSet::new();
+    }
+    cons.all_nodes()
+        .into_iter()
+        .filter(|&n| cons.expanded(n))
+        .filter_map(|n| Some(cons.get(n)?.id().to_owned()))
+        .collect()
+}
+
 impl Workspace {
     /// Rebuilds the tree from the file, keeping the folders open and the selection.
     pub(crate) fn refresh_tree(&mut self, cx: &mut Context<Self>) {
