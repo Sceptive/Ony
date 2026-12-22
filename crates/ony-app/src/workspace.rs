@@ -1824,12 +1824,23 @@ impl Workspace {
     ) -> Result<(), String> {
         let protocol = made.attr("Protocol").unwrap_or_default().to_owned();
         let mut made = made;
+        // A password manager Ony opens itself reads with the file's account: the connection
+        // keeps it, sealed with the key of the document it goes in, as one tagged in the
+        // editor does, so that it opens outside the file too.
+        let provider = made.attr(ony_vault::PROVIDER_ATTRIBUTE).and_then(ony_vault::Provider::from_attribute);
+        let account = provider.and_then(|p| {
+            let attribute = crate::vault::kept_in(p)?;
+            Some((attribute, crate::vault::account_text(self.doc.as_ref()?, p)?))
+        });
         if save {
             let Some(doc) = self.doc.as_ref().filter(|_| self.editable()) else {
                 return Err(t("Ony.QuickAsk.CannotSave").to_owned());
             };
             if !password.is_empty() {
                 made.set_attr("Password", doc.encrypt_secret(password).map_err(|e| e.to_string())?);
+            }
+            if let Some((attribute, text)) = &account {
+                made.set_attr(*attribute, doc.encrypt_secret(text).map_err(|e| e.to_string())?);
             }
             let Some(n) = self.insert_new(made, cx) else { return Err(t("Ony.QuickAsk.CannotSave").to_owned()) };
             self.quick_remember(entry, &protocol, cx);
@@ -1841,6 +1852,9 @@ impl Workspace {
             let Some(doc) = self.quick_doc.as_mut() else { return Err(String::new()) };
             if !password.is_empty() {
                 made.set_attr("Password", doc.encrypt_secret(password).map_err(|e| e.to_string())?);
+            }
+            if let Some((attribute, text)) = &account {
+                made.set_attr(*attribute, doc.encrypt_secret(text).map_err(|e| e.to_string())?);
             }
             let Ok(cons) = doc.cons_mut() else { return Err(String::new()) };
             let node = cons.insert(made);

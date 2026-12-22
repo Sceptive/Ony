@@ -10,7 +10,8 @@
 //! - for a network or a range of addresses, scans it with a progress bar and Stop, and what
 //!   answers goes into a folder of the file.
 //!
-//! One dialog, which moves from the first question to the second.
+//! One dialog, which moves from the first question to the second. The password can come
+//! from a password manager instead (Password from), as a connection's in the editor.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -23,6 +24,9 @@ use gpui_kit::*;
 use ony_core::model::{default_port, DB_NAME_ATTRIBUTE, DB_TLS_ATTRIBUTE, DB_TRUST_CERT_ATTRIBUTE};
 use ony_core::quick_connect::{self, Address, HistoryEntry, PROTOCOLS};
 use ony_scan::{Range, TooWide};
+
+use ony_vault::entries::Entry;
+use ony_vault::Provider;
 
 use crate::strings::{t, tf};
 use crate::workspace::{protocol_label, Workspace};
@@ -55,6 +59,8 @@ pub(crate) struct QuickDialog {
     pub(crate) key_file: Entity<InputState>,
     /// SSH: how it signs in (see `editor::SSH_AUTH_MODES`).
     pub(crate) auth: String,
+    /// The password manager's entry the password comes from, when one was picked.
+    pub(crate) vault: Option<(Provider, Entry)>,
     advanced: bool,
     colors: String,
     clipboard: bool,
@@ -190,6 +196,7 @@ impl QuickDialog {
             port,
             key_file,
             auth,
+            vault: None,
             advanced: false,
             colors: "Colors32Bit".to_owned(),
             clipboard: true,
@@ -205,6 +212,20 @@ impl QuickDialog {
             d.fill_port(window, cx);
         }
         d
+    }
+
+    /// The entry picked in a password manager, for the password (and the user name when none
+    /// is typed).
+    pub(crate) fn use_entry(&mut self, provider: Provider, entry: Entry, cx: &mut Context<Self>) {
+        self.vault = Some((provider, entry));
+        cx.notify();
+    }
+
+    /// Password from › a manager: its entries, to pick one from.
+    pub(crate) fn choose_entry(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.address().map(|a| a.host.clone()).unwrap_or_default();
+        let quick = cx.entity().downgrade();
+        let _ = self.ws.update(cx, |w, cx| w.choose_for_quick(provider, (host.clone(), host), quick, window, cx));
     }
 
     fn address(&self) -> Option<&Address> {
@@ -327,7 +348,19 @@ impl QuickDialog {
             }
             _ => {}
         }
-        let password = self.password.read(cx).value().to_string();
+        if let Some((provider, entry)) = &self.vault {
+            if let Some((reference, title)) = crate::vault::reference_of(*provider, entry) {
+                node.set_attr(ony_vault::PROVIDER_ATTRIBUTE, provider.attribute_value());
+                node.set_attr("InheritExternalCredentialProvider", "false");
+                node.set_attr(ony_vault::REFERENCE_ATTRIBUTE, reference);
+                node.set_attr("InheritUserViaAPI", "false");
+                if let Some(title) = title {
+                    node.set_attr(crate::vault::ENTRY_TITLE_ATTRIBUTE, title);
+                }
+            }
+        }
+        // A manager's password is read as the connection opens; none is typed then.
+        let password = if self.vault.is_some() { String::new() } else { self.password.read(cx).value().to_string() };
         let entry = HistoryEntry::new(&address.without_protocol(), p);
         Some((node, password, entry))
     }
@@ -437,6 +470,53 @@ impl QuickDialog {
         vec![grid.into_any_element()]
     }
 
+    /// Password from: typed here, or a password manager's entry, picked from its list.
+    fn password_from(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let chosen = self.vault.as_ref().map(|(p, _)| *p);
+        let label = chosen.map_or_else(|| t("Ony.QuickAsk.Typed").to_owned(), |p| p.name().to_owned());
+        let this = cx.entity().downgrade();
+        let from = Button::new("quick-vault").outline().small().label(label).icon(IconName::ChevronDown).dropdown_menu(
+            move |menu, _, _| {
+                let typed = this.clone();
+                let mut menu = menu.item(
+                    PopupMenuItem::new(t("Ony.QuickAsk.Typed")).checked(chosen.is_none()).on_click(move |_, _, cx| {
+                        let _ = typed.update(cx, |d, cx| {
+                            d.vault = None;
+                            cx.notify();
+                        });
+                    }),
+                );
+                for provider in Provider::ALL.into_iter().filter(|p| p.supported()) {
+                    let this = this.clone();
+                    menu = menu.item(PopupMenuItem::new(provider.name()).checked(chosen == Some(provider)).on_click(
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |d, cx| d.choose_entry(provider, window, cx));
+                        },
+                    ));
+                }
+                menu
+            },
+        );
+        let mut rows = vec![row(t("Ony.Editor.PasswordFrom"), from).into_any_element()];
+        if let Some((provider, entry)) = self.vault.clone() {
+            let change = Button::new("quick-vault-change")
+                .small()
+                .label(t("Ony.QuickAsk.Choose"))
+                .on_click(cx.listener(move |d, _, window, cx| d.choose_entry(provider, window, cx)));
+            let shown = crate::vault::reference_of(provider, &entry)
+                .and_then(|(_, title)| title)
+                .unwrap_or_else(|| entry.title.clone());
+            rows.push(
+                row(
+                    t("Ony.Editor.Entry"),
+                    div().flex().gap_2().items_center().child(div().flex_1().text_sm().child(shown)).child(change),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
     fn sign_in_step(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.protocol.clone();
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -471,7 +551,10 @@ impl QuickDialog {
         }
         let password = p != "SSH2" || matches!(self.auth.as_str(), "auto" | "password");
         if password {
-            rows.push(row(t("Editor.Field.Password"), secret(&self.password)).into_any_element());
+            rows.extend(self.password_from(cx));
+            if self.vault.is_none() {
+                rows.push(row(t("Editor.Field.Password"), secret(&self.password)).into_any_element());
+            }
         }
         if p == "SSH2" && self.auth == "key" {
             let choose = Button::new("quick-key-choose")

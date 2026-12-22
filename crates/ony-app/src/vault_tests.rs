@@ -258,3 +258,93 @@ async fn a_connection_reads_its_login_from_1password(cx: &mut TestAppContext) {
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
     cx.run_until_parked();
 }
+
+/// Quick Connect › Password from: an entry of the file's KeePass database, picked from its
+/// list, those that fit the address first. Connect keeps the connection out of the file, with
+/// the database sealed on it with the key of its own document, and it reads its password from
+/// the entry; Save and Connect puts it in the file with the same. A database tab waits on
+/// nothing that leaves the machine: the port is 1 on the loopback.
+#[gpui_kit::test]
+async fn quick_connect_reads_its_password_from_the_database(cx: &mut TestAppContext) {
+    use crate::workspace::Source;
+    use ony_vault::Provider;
+    setup(cx);
+    let kdbx = database("vault-quick.kdbx");
+    let (path, _) = file_with_connection("vault-quick.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let details = ony_vault::keepass::Details {
+        database: kdbx.display().to_string(),
+        key_file: None,
+        password: ony_vault::Secret::new("kdbx-pw".into()),
+    };
+    cx.update(|cx| ws.update(cx, |w, cx| w.keep_sealed(Provider::KeePassXc, Some(details.to_text()), cx)));
+
+    let pick = |cx: &mut TestAppContext, save: bool| {
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |w, cx| w.quick_ask_text("mysql://ony_test@old.example.test:1", window, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let d = cx.update(|cx| ws.read(cx).quick_dialog.clone().and_then(|d| d.upgrade()).expect("the questions"));
+        cx.update_window(window, |_, window, cx| d.update(cx, |d, cx| d.choose_entry(Provider::KeePassXc, window, cx)))
+            .unwrap();
+        (d, save)
+    };
+    for save in [false, true] {
+        let (d, save) = pick(cx, save);
+        // The entry whose URL has the address's host comes first.
+        cx.wait_for(window, Duration::from_secs(10), |w, cx| {
+            w.render_frame(cx);
+            w.try_find(("kp-entry", 0usize)).is_some()
+        })
+        .await;
+        cx.run_until_parked();
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            w.click(("kp-entry", 0usize), cx)
+        })
+        .unwrap();
+        // The picker's exit transition, which keeps it drawn until it is over.
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        let picked = cx.update(|cx| d.read(cx).vault.clone().map(|(p, e)| (p, e.title)));
+        assert_eq!(picked, Some((Provider::KeePassXc, "The box".to_owned())));
+        cx.update_window(window, |_, window, cx| d.update(cx, |d, cx| d.connect(save, window, cx))).unwrap();
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+
+        // The connection names the entry, keeps the database sealed for its document, and
+        // has no password of its own.
+        let (source, sealed_ok) = cx.update(|cx| {
+            let w = ws.read(cx);
+            let tab = w.tabs.last().expect("a tab");
+            let (doc, node) = w.document_of(tab.source).expect("its document");
+            let n = doc.cons().get(node).unwrap();
+            assert_eq!(n.attr("ExternalCredentialProvider"), Some("KeePassXC"));
+            assert_eq!(n.attr("UserViaAPI"), Some(format!("keepassxc://{BOX}/The box").as_str()));
+            assert_eq!(n.attr("Password").unwrap_or(""), "");
+            let kept = n.attr("OnyKeePass").and_then(|s| doc.decrypt_secret(s));
+            (tab.source, kept.as_deref().and_then(ony_vault::keepass::Details::from_text) == Some(details.clone()))
+        });
+        assert!(sealed_ok, "the database, sealed with the key of the connection's document");
+        assert_eq!(matches!(source, Source::Quick(_)), !save);
+
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let then: crate::vault::Then = {
+            let seen = seen.clone();
+            std::rc::Rc::new(move |w, _, _| {
+                *seen.borrow_mut() =
+                    w.document_of(source).map(|(d, n)| (crate::vault::password(d, n), crate::vault::username(d, n)));
+            })
+        };
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.with_vault(source, then, window, cx)))
+            .unwrap();
+        cx.wait_for(window, Duration::from_secs(10), |_, _| seen.borrow().is_some()).await;
+        // The user name typed in Quick Connect comes before the entry's.
+        assert_eq!(seen.borrow().clone(), Some(("from-keepass".into(), "ony_test".into())), "save: {save}");
+    }
+
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}

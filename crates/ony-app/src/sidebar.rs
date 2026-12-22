@@ -225,7 +225,8 @@ impl Workspace {
         self.change(
             |cons| {
                 let n = cons.insert(node);
-                cons.place(n, parent, None);
+                // First in its folder, where it is seen without scrolling.
+                cons.place(n, parent, Some(0));
                 added = Some(n);
             },
             cx,
@@ -364,8 +365,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Moves rows into a folder (at its end), or to the top level for `None`. A folder is
-    /// never moved into itself or below itself.
+    /// Moves rows to the top of a folder, or of the top level for `None`, in the order given. A
+    /// folder is never moved into itself or below itself.
     pub(crate) fn move_into(&mut self, nodes: &[NodeId], folder: Option<NodeId>, cx: &mut Context<Self>) {
         let Some(d) = &self.doc else { return };
         let c = d.cons();
@@ -379,8 +380,8 @@ impl Workspace {
         }
         self.change(
             |cons| {
-                for n in movable {
-                    cons.place(n, folder, None);
+                for (at, n) in movable.into_iter().enumerate() {
+                    cons.place(n, folder, Some(at));
                 }
             },
             cx,
@@ -412,14 +413,16 @@ impl Workspace {
         );
     }
 
-    /// Copies rows into a folder, or to the top level.
+    /// Copies rows to the top of a folder, or of the top level, in the order given.
     pub(crate) fn copy_into(&mut self, nodes: &[NodeId], folder: Option<NodeId>, cx: &mut Context<Self>) {
         let nodes = nodes.to_vec();
         self.change(
             |cons| {
+                let mut at = 0;
                 for n in nodes {
                     if let Some(copy) = cons.deep_copy(n, None) {
-                        cons.place(copy, folder, None);
+                        cons.place(copy, folder, Some(at));
+                        at += 1;
                     }
                 }
             },

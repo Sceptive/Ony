@@ -162,6 +162,7 @@
 "Ony.QuickAsk.NoPort" = "This protocol has no port to try. Type one after the range, as in 10.0.0.0/24:8080.";
 "Ony.QuickAsk.CannotSave" = "Save and Connect needs a file that can be changed, and this one cannot be. Connect still works.";
 "Ony.QuickAsk.Choose" = "Choose…";
+"Ony.QuickAsk.Typed" = "Typed here";
 "Ony.QuickAsk.VncUser" = "A Mac asks for an account name as well; other VNC servers ask only for the password.";
 "Ony.QuickAsk.Advanced" = "Advanced";
 "Ony.QuickAsk.ScanPort" = "%@ on port %@";

@@ -2670,13 +2670,38 @@ async fn several_rows_move_copy_and_delete_together_and_a_folder_sorts(cx: &mut 
     assert_eq!(names_in(cx, "Archive"), ["apps", "db", "mail"]);
     assert_eq!(names_in(cx, "Office"), ["web"]);
 
-    // Copy to: copies of all three, the originals where they were.
+    // Copy to: copies of all three, first in the folder, the originals where they were.
     ws.update(cx, |w, cx| {
         let (apps, office) = (w.find_named("apps").unwrap(), w.find_named("Office").unwrap());
         let nodes = w.acting_on(apps);
         w.copy_into(&nodes, Some(office), cx)
     });
-    assert_eq!(names_in(cx, "Office"), ["web", "apps", "db", "mail"]);
+    assert_eq!(names_in(cx, "Office"), ["apps", "db", "mail", "web"]);
+    assert_eq!(names_in(cx, "Archive"), ["apps", "db", "mail"]);
+
+    // Move to › Top Level: first at the top level, in their order. Then back.
+    let roots = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            c.roots().iter().map(|n| c.get(*n).unwrap().name().to_owned()).collect::<Vec<_>>()
+        })
+    };
+    let before = roots(cx);
+    ws.update(cx, |w, cx| {
+        let archive = w.find_named("Archive").unwrap();
+        let c = w.doc.as_ref().unwrap().cons();
+        let nodes = c.children(archive).to_vec();
+        w.move_into(&nodes, None, cx)
+    });
+    let top = roots(cx);
+    assert_eq!(top[..3], ["apps", "db", "mail"], "{top:?}");
+    assert_eq!(top[3..], before[..]);
+    ws.update(cx, |w, cx| {
+        let archive = w.find_named("Archive").unwrap();
+        let c = w.doc.as_ref().unwrap().cons();
+        let nodes = c.roots()[..3].to_vec();
+        w.move_into(&nodes, Some(archive), cx)
+    });
     assert_eq!(names_in(cx, "Archive"), ["apps", "db", "mail"]);
 
     // Delete: one question for all three, and all three gone once it is answered.
@@ -2694,7 +2719,14 @@ async fn several_rows_move_copy_and_delete_together_and_a_folder_sorts(cx: &mut 
     cx.wait_for(window, Duration::from_secs(2), |w, cx| !w.has_active_dialog(cx)).await;
     assert_eq!(archive_rows.len(), 3);
     assert!(names_in(cx, "Archive").is_empty(), "all three deleted");
-    assert_eq!(names_in(cx, "Office"), ["web", "apps", "db", "mail"], "the copies stay");
+    assert_eq!(names_in(cx, "Office"), ["apps", "db", "mail", "web"], "the copies stay");
+
+    // A new folder in a selected folder: first in it.
+    click(cx, "web", Modifiers::default());
+    ws.update(cx, |w, cx| w.add_folder(cx));
+    let office = names_in(cx, "Office");
+    assert_eq!(office.len(), 5);
+    assert_eq!(office[1..], ["apps", "db", "mail", "web"], "the new folder first: {office:?}");
 }
 
 /// Icon and colour for several rows: what is chosen in the dialog goes to every row picked,
