@@ -201,6 +201,10 @@ prepare() {
     current=$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' "$src/Cargo.toml" | head -1)
     [ -n "$current" ] || die "no version in $commit's Cargo.toml"
     if [ "$current" != "$version" ]; then
+        # The crates the commit's Cargo.lock names, before the version changes it: offline, Cargo
+        # cannot resolve the lock file again while one of them is missing from this machine's
+        # cache, as each newly added one is.
+        (cd "$src" && cargo fetch --locked --quiet)
         sed "/^\[workspace\.package\]/,/^\[/ s/^version = \"$current\"/version = \"$version\"/" "$src/Cargo.toml" > "$src/Cargo.toml.new"
         mv "$src/Cargo.toml.new" "$src/Cargo.toml"
         (cd "$src" && cargo update --workspace --offline --quiet)
