@@ -301,7 +301,7 @@ file.
   credentials are tried and no privileges are needed.
 - **Results.**
   - Every address that answers becomes a connection at once, in a new folder named after the
-    range, while the scan goes on.
+    range, at the top of the list and open, while the scan goes on.
   - Connections are named from reverse DNS. RDP servers without one are named from the computer
     name in their certificate, read before any logon.
   - Stop or Escape ends the scan early and keeps what was found. The dialog then says how many

@@ -2275,6 +2275,14 @@ async fn quick_connect_scans_a_range_and_adds_what_answers(cx: &mut TestAppConte
     assert_eq!(scanned_port, i64::from(port), "the port typed after the range");
     assert_eq!(parent.as_deref(), Some("127.0.0.1/32 (RDP)"), "in a folder named after the range");
     assert!(cx.update(|cx| ws.read(cx).dirty), "the file has something to save");
+    // The folder is the first thing in the list, and open, so what it holds is in view.
+    cx.update(|cx| {
+        let w = ws.read(cx);
+        let cons = w.doc.as_ref().unwrap().cons();
+        let top = cons.roots()[0];
+        assert_eq!(cons.get(top).unwrap().name(), "127.0.0.1/32 (RDP)", "at the top");
+        assert!(w.expanded.contains(cons.get(top).unwrap().id()), "open");
+    });
 
     // A scan that finds nothing adds nothing: the same range once the listener is gone.
     drop(listener);
