@@ -31,7 +31,8 @@ terminal on Alacritty's engine, and uses the system's own web view. There is no 
 browser is bundled. Beyond what mRemoteNXT does, Ony connects directly to **SQL databases**
 (SQL Server, PostgreSQL, MySQL, MariaDB, Oracle and SQLite), opens **HTTP and HTTPS
 interfaces** in a tab, and has a **two-pane file manager** in the manner of Norton Commander
-that copies over SFTP in every direction, from one server to another included.
+that copies over SFTP and **SMB** in every direction: between servers, Windows shares and NAS
+boxes, and this computer.
 
 > **Not backwards compatible with mRemoteNXT.** Ony keeps its connections in its own `.ony`
 > format, which mRemoteNG and mRemoteNXT cannot open, and Ony never writes a `confCons.xml`.
@@ -64,6 +65,7 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 - [Network scanning](#network-scanning)
 - [SSH, SFTP and the terminal](#ssh-sftp-and-the-terminal)
 - [File manager: SFTP in two panes](#file-manager-sftp-in-two-panes)
+- [SMB file shares](#smb-file-shares)
 - [Remote desktops: RDP and VNC](#remote-desktops-rdp-and-vnc)
 - [Web interfaces: HTTP and HTTPS](#web-interfaces-http-and-https)
 - [Quick Connect](#quick-connect)
@@ -292,7 +294,7 @@ file.
   (`10.0.0.5-10.0.1.9`), optionally with `:port`. IPv4, up to 4,096 addresses.
 - **The port.** The one you typed, or the standard port of the protocol chosen
   (RDP 3389, SSH 22, VNC 5900, HTTP 80, HTTPS 443, SQL Server 1433, PostgreSQL 5432,
-  Oracle 1521, MySQL 3306).
+  Oracle 1521, MySQL 3306, SMB 445).
 - **Polite.** Each address gets a plain TCP connection, closed at once. Nothing is sent, no
   credentials are tried and no privileges are needed.
 - **Results.**
@@ -443,6 +445,48 @@ drop on a folder's row goes into that folder. Tab keeps its meaning: Tab Tab ope
 Not included: viewing or editing files, changing permissions, FTP, SCP, and keeping folders in
 sync.
 
+## SMB file shares
+
+<p align="center">
+  <img src="docs/media/smb-copy.gif" alt="A NAS's Projects share on the left and a server over SFTP on the right; F5 copies a 46 MB release from the share to the server through this computer" width="85%">
+</p>
+
+An **SMB** connection opens Windows shares, Samba servers and NAS boxes in the same two-pane
+[file manager](#file-manager-sftp-in-two-panes), with the same keys and the same careful
+transfers. Either pane can show it, next to this computer, an SSH server or another share, so a
+release goes from the NAS to a server in one F5, through this computer.
+
+- **Shares as folders.** The top of an SMB pane lists the server's shares (the hidden `$`
+  ones left out) and each opens like a folder. A connection can start in a share and a folder
+  in it, set in the editor, where **List shares…** asks the server for them, or typed in
+  Quick Connect: `smb://nas-01/Projects/2026` or
+  `\\nas-01\Projects`.
+- **Encrypted, or refused.** Ony speaks SMB 2 and 3 and always signs. By default it
+  **requires SMB 3 encryption** and will not open a share that is not encrypted, as many home
+  NAS boxes are not. *Prefer* opens it anyway and says so in the pane's footer, *Not
+  encrypted*; *Off* asks for nothing.
+- **Signing in.** User name, password and domain, from the file or from a
+  [password manager](#password-managers), as for any connection. A password the file lacks is
+  asked in the tab. Guest and anonymous access are refused, so a server that would let anyone
+  in is not mistaken for one that knows you.
+- **What SMB does not prove.** It signs in with NTLM, which does not prove who the server is:
+  whoever answers at the address receives a response that can be attacked offline for the
+  password. The editor says so; use SMB only with servers and networks you trust.
+- **Names.** Names that Windows cannot hold, such as `a:b` or `what?`, are sent in the
+  private-use characters macOS uses for them, which a Mac and a Samba server set up for Macs
+  show as they were.
+- **No helper.** SMB is spoken in Rust, by the [smb2](https://crates.io/crates/smb2) library;
+  nothing is mounted, and no `smbclient` or system share is needed.
+
+<p align="center">
+  <img src="docs/media/smb-panes.png" alt="The Projects share of nas-01 in the left pane and web-01's home folder over SFTP in the right" width="49%">
+  <img src="docs/media/smb-editor.png" alt="The editor on an SMB connection: host, port, share, folder, List shares…, the Encryption picker set to Required, and the note on NTLM" width="49%">
+</p>
+
+The scanner finds SMB servers on port 445 like any other (see
+[Network scanning](#network-scanning)). Not included: SMB 1, Kerberos sign-in, DFS links to
+other servers, and mounting a share in the system.
+
 ## Remote desktops: RDP and VNC
 
 - **RDP** runs on FreeRDP 3, through the engine mRemoteNXT uses.
@@ -484,11 +528,12 @@ sums this up, with the number of Tabs that opens the connection switcher.
 1. **The protocol.** Ony asks which protocol to use, starting on the one a standard port points
    to (`:5432` is PostgreSQL), the one used for that address before, or the last one. A scheme
    skips the question: `ssh`, `rdp`, `vnc`, `http`, `https`, `mssql`, `postgres`, `mysql` (or
-   `mariadb`) and `oracle`. A path names the database.
+   `mariadb`), `oracle` and `smb` (or `cifs`). A path names the database, or for SMB the share
+   and folder; a Windows path, `\\nas-01\Projects`, is SMB as it stands.
 2. **Signing in.** The fields that protocol signs in with: user and password; the domain for
-   RDP; the database for SQL Server, PostgreSQL, Oracle and MySQL; for SSH, how it signs in
-   (automatic, password, key file or agent) and the key file. **Advanced** has the port and
-   the settings people change most: colours and the clipboard for RDP, view only for VNC, TLS
+   RDP and SMB, and the share for SMB; the database for SQL Server, PostgreSQL, Oracle and
+   MySQL; for SSH, how it signs in (automatic, password, key file or agent) and the key file.
+   **Advanced** has the port and the settings people change most: colours and the clipboard for RDP, view only for VNC, TLS
    and trusting the server's certificate for databases. **Password from** takes the password
    from a [password manager](#password-managers) entry instead of typing it.
 3. **Connect or Save and Connect.** Connect keeps the connection outside your file. Save and
@@ -534,6 +579,7 @@ in the selected folder and opens the editor to name it.
 | RDP | ✓ | ✓, no clipboard yet | ✓ |
 | VNC | ✓ | Untested | ✓ |
 | HTTP/HTTPS | ✓ WKWebView | Not yet | ✓ WebView2 |
+| SMB file shares | ✓ | Untested | Untested |
 | Touch ID, screen-lock detection | ✓ | — | — |
 | Updates | Sparkle | Package manager | WinSparkle |
 
@@ -570,7 +616,7 @@ clipboard and screen captures, and locks itself.
 
 | App | Systems | Protocols | Licence | Corporate support |
 |---|---|---|---|---|
-| **Ony** | Win, Mac, Linux | SSH, SFTP, RDP, VNC, SQL, HTTP | GPL-2.0-or-later | **Yes** (Sceptive) |
+| **Ony** | Win, Mac, Linux | SSH, SFTP, SMB, RDP, VNC, SQL, HTTP | GPL-2.0-or-later | **Yes** (Sceptive) |
 | Remote Desktop Manager | Win, Mac, Linux, Phone | RDP, SSH, VNC, HTTP, SFTP, K8s | Closed | Yes (Devolutions) |
 | Royal TS / TSX | Win, Mac, Phone | RDP, SSH, Telnet, VNC, HTTP, SFTP | Closed | Yes (Royal Apps) |
 | Termius | Win, Mac, Linux, Phone | SSH, SFTP, Telnet | Closed | Yes (Termius Corporation) |

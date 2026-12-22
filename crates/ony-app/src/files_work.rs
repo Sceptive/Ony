@@ -85,7 +85,7 @@ pub(super) struct Line {
     name: SharedString,
     link: Option<Arc<Link>>,
     /// Once ssh has logged on: the session, and what names its server in an interrupted copy.
-    up: Option<(Arc<Session>, String)>,
+    up: Option<(Server, String)>,
     _starting: Option<Task<()>>,
 }
 
@@ -232,7 +232,7 @@ impl FilesView {
         self.lines.retain(|l| l.to != server || l.up.as_ref().is_none_or(|(s, _)| s.alive()));
         if let Some(line) = self.lines.iter().find(|l| l.to == server) {
             let (session, address) = line.up.clone()?;
-            return Some(Reached { place: Arc::new(Remote::new(session)), link: line.link.clone(), address });
+            return Some(Reached { place: session.place(), link: line.link.clone(), address });
         }
         let id = self.next_id();
         let name = if spec.from == at { spec.from_name.clone() } else { spec.to_name.clone() };
@@ -242,7 +242,7 @@ impl FilesView {
             let session = ony_sftp::test_server::connect(root, faults.clone()).expect("a test server");
             let address = root.display().to_string();
             if let Some(line) = self.lines.last_mut() {
-                line.up = Some((Arc::new(session), address));
+                line.up = Some((Server::Ssh(Arc::new(session)), address));
             }
             return self.reach(spec, at, cx);
         }

@@ -22,7 +22,9 @@ use ony_core::model::{
     default_port, DATABASE_PROTOCOLS, DB_CERTIFICATE_ATTRIBUTE, DB_NAME_ATTRIBUTE, DB_READ_ONLY_ATTRIBUTE,
     DB_TLS_ATTRIBUTE, DB_TRUST_CERT_ATTRIBUTE, ICON_COLOR_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE,
     INHERIT_DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE,
-    INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
+    INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE, INHERIT_SMB_ENCRYPT_ATTRIBUTE,
+    INHERIT_SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
+    SMB_ENCRYPT_ATTRIBUTE, SMB_FOLDER_ATTRIBUTE, SMB_SHARE_ATTRIBUTE,
 };
 use ony_core::{ConfCons, Document, NodeId};
 use ony_ssh::auth::{AUTH_ATTRIBUTE, IDENTITY_FILE_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE};
@@ -36,8 +38,21 @@ use crate::workspace::Workspace;
 /// Telnet is not here: Ony does not open it. A connection that has it keeps it, and the
 /// picker shows it as the protocol this connection uses, as it does any other value.
 /// Then Ony's database protocols.
-const PROTOCOLS: [&str; 12] =
-    ["RDP", "SSH2", "SSH1", "VNC", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "MySQL", "SQLite"];
+const PROTOCOLS: [&str; 13] = [
+    "RDP",
+    "SSH2",
+    "SSH1",
+    "VNC",
+    "HTTP",
+    "HTTPS",
+    "SMB",
+    "IntApp",
+    "SQLServer",
+    "PostgreSQL",
+    "Oracle",
+    "MySQL",
+    "SQLite",
+];
 pub(crate) const SSH_AUTH_MODES: [&str; 4] = ["auto", "password", "key", "agent"];
 const LABEL_WIDTH: f32 = 130.;
 
@@ -84,7 +99,7 @@ struct Field {
     inherit: Option<&'static str>,
 }
 
-const FIELDS: [Field; 10] = [
+const FIELDS: [Field; 12] = [
     Field { key: "Name", inherit: None },
     Field { key: "Descr", inherit: Some("InheritDescription") },
     Field { key: "Panel", inherit: Some("InheritPanel") },
@@ -96,6 +111,8 @@ const FIELDS: [Field; 10] = [
     Field { key: IDENTITY_FILE_ATTRIBUTE, inherit: Some(INHERIT_IDENTITY_FILE_ATTRIBUTE) },
     Field { key: DB_NAME_ATTRIBUTE, inherit: Some(INHERIT_DB_NAME_ATTRIBUTE) },
     Field { key: DB_CERTIFICATE_ATTRIBUTE, inherit: None },
+    Field { key: SMB_SHARE_ATTRIBUTE, inherit: Some(INHERIT_SMB_SHARE_ATTRIBUTE) },
+    Field { key: SMB_FOLDER_ATTRIBUTE, inherit: Some(INHERIT_SMB_FOLDER_ATTRIBUTE) },
 ];
 
 /// mRemoteNG's default `Icon` value: its own app icon. Ony shows the protocol's icon.
@@ -135,6 +152,10 @@ pub struct Editor {
     port_note: Option<String>,
     /// What Generate key or Copy public key last did.
     key_note: Option<String>,
+    /// What List shares found, or why it could not; `None` before it is pressed.
+    shares: Option<Result<Vec<String>, String>>,
+    /// List shares is waiting for the server.
+    listing: bool,
 }
 
 impl Editor {
@@ -223,6 +244,8 @@ impl Editor {
             icon_color,
             port_note: None,
             key_note: None,
+            shares: None,
+            listing: false,
         };
         let values: Vec<String> = editor.inputs.iter().map(|(f, _)| Self::shown(doc.cons(), node, *f)).collect();
         for ((_, input), value) in editor.inputs.iter().zip(values) {
@@ -629,6 +652,9 @@ struct Snap {
     db_tls: String,
     db_trust_cert: bool,
     db_read_only: bool,
+    /// An SMB connection, which has the Share rows.
+    smb: bool,
+    smb_encrypt: String,
     /// The VNC settings, as the file has them through the folders.
     vnc: ony_core::vnc::Settings,
     /// The RDP display and local resources, through the folders.
@@ -728,6 +754,9 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         INHERIT_DB_TLS_ATTRIBUTE,
         INHERIT_DB_TRUST_CERT_ATTRIBUTE,
         INHERIT_DB_READ_ONLY_ATTRIBUTE,
+        INHERIT_SMB_SHARE_ATTRIBUTE,
+        INHERIT_SMB_FOLDER_ATTRIBUTE,
+        INHERIT_SMB_ENCRYPT_ATTRIBUTE,
         "InheritVNCAuthMode",
         "InheritVNCSmartSizeMode",
         "InheritVNCColors",
@@ -798,9 +827,9 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         has_parent: cons.parent(n).is_some(),
         ssh: !node.is_container() && ssh(n),
         tunnel: !node.is_container() && crate::connect::tunnellable(cons.protocol_type(n)),
-        // Domain is for Windows sign-ins: RDP, VNC with Windows logon and the external
+        // Domain is for Windows sign-ins: RDP, VNC with Windows logon, SMB and the external
         // tools. A folder can hold any of them.
-        has_domain: node.is_container() || ["RDP", "VNC", "IntApp"].contains(&protocol.as_str()),
+        has_domain: node.is_container() || ["RDP", "VNC", "SMB", "IntApp"].contains(&protocol.as_str()),
         protocol,
         inherits,
         auth: cons.resolved(n, AUTH_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE).unwrap_or("auto").to_owned(),
@@ -829,6 +858,8 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         db_tls: cons.db_tls(n).to_owned(),
         db_trust_cert: cons.db_trust_cert(n),
         db_read_only: cons.db_read_only(n),
+        smb: !node.is_container() && cons.protocol_type(n) == "SMB",
+        smb_encrypt: cons.smb_encrypt(n).to_owned(),
         vnc: ony_core::vnc::settings(cons, n),
         rdp: RdpSnap {
             resolution: cons.resolution(n).to_owned(),
@@ -1177,6 +1208,9 @@ impl Editor {
         if s.db || s.container {
             rows.extend(self.database_rows(s, cx));
         }
+        if s.smb || s.container {
+            rows.extend(self.smb_rows(s, cx));
+        }
         if s.ssh || s.tunnel {
             rows.push(section(t("Editor.Route"), cx));
             let mut options = vec![(String::new(), t("Editor.JumpHost.Direct").to_owned())];
@@ -1191,6 +1225,143 @@ impl Editor {
             rows.push(self.row(s, t("Editor.Field.JumpHost"), None, picker, vec![s.jump_hint.clone()], cx));
         }
         rows
+    }
+
+    /// The Share section of an SMB connection: where a pane starts, and whether the
+    /// connection must be encrypted.
+    fn smb_rows(&self, s: &Snap, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![section(t("Ony.Editor.Smb"), cx)];
+        rows.push(self.share_row(s, cx));
+        let inheriting = s.inherits.get(INHERIT_SMB_FOLDER_ATTRIBUTE).is_some_and(|(on, _)| *on);
+        let input = Input::new(&self.input(SMB_FOLDER_ATTRIBUTE)).disabled(inheriting).into_any_element();
+        rows.push(self.row(
+            s,
+            t("Ony.Editor.Smb.Folder"),
+            Some((SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_FOLDER_ATTRIBUTE)),
+            input,
+            vec![t("Ony.Editor.Smb.FolderHint").to_owned()],
+            cx,
+        ));
+        let options: Vec<(String, String)> = ["require", "prefer", "off"]
+            .iter()
+            .map(|v| (v.to_string(), t(&format!("Ony.Editor.Smb.Encrypt.{v}")).to_owned()))
+            .collect();
+        let shown = options.iter().find(|(v, _)| *v == s.smb_encrypt).map(|(_, l)| l.clone()).unwrap_or_default();
+        let picker = self.menu_button(
+            "smb-encrypt",
+            shown,
+            options,
+            s.smb_encrypt.clone(),
+            |e, v, _, cx| e.pick_value(SMB_ENCRYPT_ATTRIBUTE, INHERIT_SMB_ENCRYPT_ATTRIBUTE, v, cx),
+            cx,
+        );
+        rows.push(self.row(
+            s,
+            t("Ony.Editor.Smb.Encrypt"),
+            Some((SMB_ENCRYPT_ATTRIBUTE, INHERIT_SMB_ENCRYPT_ATTRIBUTE)),
+            picker,
+            vec![t("Ony.Editor.Smb.EncryptHint").to_owned(), t("Ony.Editor.Smb.NtlmNote").to_owned()],
+            cx,
+        ));
+        rows
+    }
+
+    /// The Share row: the field, List shares, and what that found, each a button that fills
+    /// the field.
+    fn share_row(&self, s: &Snap, cx: &mut Context<Self>) -> AnyElement {
+        let inheriting = s.inherits.get(INHERIT_SMB_SHARE_ATTRIBUTE).is_some_and(|(on, _)| *on);
+        let input = Input::new(&self.input(SMB_SHARE_ATTRIBUTE)).disabled(inheriting);
+        let list = Button::new("smb-list-shares")
+            .small()
+            .label(t("Ony.Editor.Smb.ListShares"))
+            .loading(self.listing)
+            .disabled(self.listing || inheriting)
+            .on_click(cx.listener(|this, _, window, cx| this.list_shares(window, cx)));
+        let found = match &self.shares {
+            Some(Ok(names)) if names.is_empty() => {
+                Some(div().text_sm().text_color(cx.theme().muted_foreground).child(t("Ony.Editor.Smb.NoShares")))
+            }
+            Some(Ok(names)) => {
+                Some(div().flex().flex_wrap().gap_1().children(names.iter().enumerate().map(|(i, name)| {
+                    let picked = name.clone();
+                    Button::new(("smb-share", i))
+                        .small()
+                        .ghost()
+                        .label(name.clone())
+                        .on_click(cx.listener(move |this, _, window, cx| this.pick_share(&picked, window, cx)))
+                })))
+            }
+            Some(Err(why)) => {
+                Some(div().text_sm().text_color(cx.theme().danger).whitespace_normal().child(why.clone()))
+            }
+            None => None,
+        };
+        let control = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().flex().items_center().gap_2().child(div().flex_1().child(input)).child(list))
+            .children(found)
+            .into_any_element();
+        self.row(
+            s,
+            t("Ony.Editor.Smb.Share"),
+            Some((SMB_SHARE_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE)),
+            control,
+            vec![t("Ony.Editor.Smb.ShareHint").to_owned()],
+            cx,
+        )
+    }
+
+    /// A share List shares found, put in the Share field.
+    pub(crate) fn pick_share(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_value(SMB_SHARE_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE, name.to_owned(), cx);
+        self.reload(SMB_SHARE_ATTRIBUTE, window, cx);
+    }
+
+    /// What List shares found, for the tests: `None` while it waits or before it is pressed.
+    #[cfg(test)]
+    pub(crate) fn shares_found(&self) -> Option<Result<Vec<String>, String>> {
+        if self.listing {
+            None
+        } else {
+            self.shares.clone()
+        }
+    }
+
+    /// Signs in to the server as the connection says, as it stands in the editor, and lists
+    /// its shares. Nothing is kept: the connection goes when the list is read.
+    pub(crate) fn list_shares(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut config) = self.with_doc(cx, |doc| crate::connect::smb_config(doc, self.node)) else { return };
+        let missing = if config.host.is_empty() {
+            Some("Ony.Editor.Smb.NeedsHost")
+        } else if config.password.is_empty() && !config.username.is_empty() {
+            Some("Ony.Editor.Smb.NeedsPassword")
+        } else {
+            None
+        };
+        if let Some(key) = missing {
+            self.shares = Some(Err(t(key).to_owned()));
+            cx.notify();
+            return;
+        }
+        config.timeout = std::time::Duration::from_secs(10);
+        self.listing = true;
+        self.shares = None;
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let smb = ony_smb::Smb::connect(&config).map_err(|e| crate::files_view::smb_why(&e))?;
+            smb.shares().map_err(|e| e.to_string())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |editor, cx| {
+                editor.listing = false;
+                editor.shares = Some(found);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The Database section: what to open, how to encrypt, and whether it only reads.

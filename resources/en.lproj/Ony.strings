@@ -663,3 +663,27 @@
 "Ony.Editor.UsernameFromManager" = "Left empty, the user name of the password manager's entry is used, read with its password each time the connection opens.";
 "Ony.Editor.OnePasswordHint" = "The password, and the user name when the connection gives none, are read through 1Password's command line tool, op, each time the connection opens; 1Password asks you to allow it. The item is found by its id, so renaming or moving it keeps the connection's password.";
 "Ony.Editor.KeePassHint" = "The password, and the user name when the connection gives none, are read from the file's KeePass database (File › Password Managers) each time the connection opens. The entry is found by its id, so renaming or moving it keeps the connection's password.";
+
+/* SMB file shares: the editor's Share section, Quick Connect and the file manager's panes. */
+"Ony.Editor.Smb" = "Share";
+"Ony.Editor.Smb.Share" = "Share";
+"Ony.Editor.Smb.ShareHint" = "Where the files open. Empty: the list of the server's shares, every one of which can be browsed.";
+"Ony.Editor.Smb.Folder" = "Folder";
+"Ony.Editor.Smb.FolderHint" = "A folder in that share to start in, such as Projects/2026.";
+"Ony.Editor.Smb.Encrypt" = "Encryption";
+"Ony.Editor.Smb.Encrypt.require" = "Required";
+"Ony.Editor.Smb.Encrypt.prefer" = "When the server can";
+"Ony.Editor.Smb.Encrypt.off" = "As the server decides";
+"Ony.Editor.Smb.EncryptHint" = "Required refuses a server without SMB 3 encryption, as many home NAS boxes are. Signing is always required.";
+"Ony.Editor.Smb.ListShares" = "List shares…";
+"Ony.Editor.Smb.NoShares" = "The server lists no shares this account can open.";
+"Ony.Editor.Smb.NeedsHost" = "Type the host first.";
+"Ony.Editor.Smb.NeedsPassword" = "Type the password on the Credentials page first.";
+"Ony.Editor.Smb.NtlmNote" = "SMB signs in with NTLM, which does not prove who the server is: whoever answers at this address receives a response that can be attacked offline to find the password. Connect only to servers you trust, on networks you trust.";
+"Ony.Files.Smb.PasswordFor" = "Password for %@:";
+"Ony.Files.Smb.NoUser" = "SMB needs a user name: Ony does not sign in as a guest. Set one in the connection's Credentials.";
+"Ony.Files.Smb.SignIn" = "The server did not accept the user name or password.";
+"Ony.Files.Smb.Guest" = "The server signed in as a guest instead of this account, which is what a wrong password looks like on some servers, or someone in between. Refused.";
+"Ony.Files.Smb.Encryption" = "The server cannot encrypt the connection (it has no SMB 3 encryption, as many NAS boxes and older servers), and this connection requires it. To allow it, set Encryption to \"When the server can\" for this connection or its folder.";
+"Ony.Files.Smb.Unreachable" = "The server could not be reached: %@";
+"Ony.Files.Smb.Unencrypted" = "Not encrypted: %@";

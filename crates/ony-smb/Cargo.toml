@@ -1,0 +1,19 @@
+[package]
+name = "ony-smb"
+description = "Ony's SMB: Windows shares, Samba and NAS boxes (SMB 2 and 3), behind ony-sftp's Place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ony-sftp.workspace = true
+thiserror = "2"
+# Pure Rust, MIT OR Apache-2.0, pinned exactly: before 1.0 it changes between releases. A
+# change here is a deps/... pull request of its own (docs/ONY_SMB_PLAN.md).
+smb2 = { version = "=0.44.0", default-features = false, features = ["tokio"] }
+# smb2's own runtime, one worker thread per connection, never GPUI's executor.
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "time", "sync"] }
+
+[dev-dependencies]
+ony-sftp = { workspace = true, features = ["test-server"] }

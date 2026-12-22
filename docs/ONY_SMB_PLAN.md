@@ -236,3 +236,39 @@ On 2026-12-21:
 3. **Kerberos comes later** (step 7). The first release signs in with NTLM.
 4. **SMB is in the network scan** from the step that adds the connection type (step 3), on
    port 445.
+
+## As built
+
+Steps 1 to 6 were built together, on 2026-12-22. What changed from the design above:
+
+- **The runtime:** each connection has a Tokio runtime of its own, multi-threaded with one
+  worker, so `smb2`'s background reader keeps running while a pane's thread waits on it.
+- **List shares…** signs in with the connection as the editor has it, lists the shares (the
+  `$` ones left out) as buttons under the field, and one pressed becomes `OnySmbShare`.
+  Without a host or a password it says which to fill in, and keeps nothing.
+- **An unencrypted share** opened with `prefer` is named in the pane's footer, *Not encrypted:
+  share*, rather than in a bar of its own.
+- **A password the file lacks** is asked in the tab's question bar, as ssh's questions are.
+- **The GPUI tests run against Samba**, not an in-memory place: `files_tests.rs` opens an SMB
+  tab, copies both ways with this computer, shows the shares above the start folder, and asks
+  for a missing password. Like the Samba tests, they are skipped without the server. The other
+  editor's fields have no view test; the `.ony` round trip and the v0.1.2-beta check cover
+  the attributes, and `the_editor_lists_an_smb_servers_shares_and_one_picked_is_the_share`
+  covers List shares.
+- **Drops:** `a_copy_cut_off_by_the_server_goes_on_where_it_was` kills the `smbd` process of
+  its own connection (a `drop` share no other test uses) after 20 of 120 MB. The job ends as
+  lost with the `.ony-part` kept, and the try again on a new connection carries under 110 MB
+  and gives the whole file.
+- **Speed**, on this Mac against Samba 4.23 in Docker, 256 MiB and 2,000 files of 4 KB:
+
+  | | Up | Down |
+  |---|---|---|
+  | Samba's default (`strict sync = yes`) | 38 MB/s, 31 files/s | 830 MB/s, 2,400 files/s |
+  | `strict sync = no` | 614 MB/s, 1,100 files/s | 833 MB/s, 2,200 files/s |
+
+  Ony flushes each file before renaming it into place, and with `strict sync` Samba turns a
+  flush into an fsync, which Docker's disk on a Mac makes slow. On a NAS, uploads go as fast
+  as its disk syncs. The 1 GB and 10,000-file runs of the plan were not made; these two are
+  enough to show where the time goes.
+- **Not yet tried by hand:** macOS's own file sharing, a Windows share and a NAS; the Linux and
+  Windows builds.

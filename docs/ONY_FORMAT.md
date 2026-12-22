@@ -139,6 +139,22 @@ Each has its `Inherit…` partner (`InheritOnyDbName` and so on), so a folder ca
 everything in it. `Hostname`, `Port`, `Username` and `Password` are used as for any connection;
 the default ports are 1433, 5432, 1521 and 3306, and a SQLite connection uses none of them.
 
+### SMB file shares
+
+`SMB` is one more value of `Protocol`: Windows shares, Samba and NAS boxes, opened in the file
+manager. Releases before it keep the connection as text and show it as unsupported; saving
+there keeps every attribute below (tested with v0.1.2-beta's code).
+
+| Attribute | Meaning | Default |
+|---|---|---|
+| `OnySmbShare` | The share a pane starts in | none: the list of the server's shares |
+| `OnySmbFolder` | A folder in that share to start in, `/` or `\` between its parts | the share's top |
+| `OnySmbEncrypt` | `require`, `prefer` or `off`; anything else reads as the default | `require` |
+
+Each has its `Inherit…` partner, so a folder of NAS connections can set them once.
+`Hostname`, `Port` (445 by default), `Username`, `Domain` and `Password` are used as for RDP,
+and a password manager fills `Username` and `Password` as for any connection.
+
 ### Passwords from a KeePass database
 
 A connection can take its password from a KeePass database (`.kdbx`) instead of `Password`. It

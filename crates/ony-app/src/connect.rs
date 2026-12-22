@@ -15,7 +15,7 @@ use ony_ssh::session::{kind, plan, Kind, Plan};
 use ony_ssh::tunnel::{self, Tunnel};
 use ony_ssh::{auth::home_dir, Prompt};
 
-use crate::files_view::Opened;
+use crate::files_view::{How, Opened};
 
 /// Where the app keeps its own files.
 pub struct Paths {
@@ -144,7 +144,51 @@ pub fn sftp(
     let way: Vec<String> =
         p.hops.iter().chain([&p.target]).map(|e| format!("{}:{}", e.destination(), e.port)).collect();
     let starting = ony_sftp::Starting::spawn(&launch, &extra)?;
-    Ok(Opened { starting, broker, address: way.join(" "), folder: None })
+    Ok(Opened { how: How::Ssh { starting, broker }, address: way.join(" "), folder: None })
+}
+
+/// What a file manager's pane opens for `node`: SFTP over ssh, or an SMB connection.
+pub fn files(
+    doc: &Document,
+    node: NodeId,
+    paths: &Paths,
+    ask: impl Fn(Ask) + Send + Sync + 'static,
+) -> Result<Opened, ConnectError> {
+    if is_smb(doc.cons(), node) {
+        return Ok(smb(doc, node, ask));
+    }
+    sftp(doc, node, paths, ask)
+}
+
+/// Whether `node` is an SMB connection, which the file manager opens.
+pub fn is_smb(cons: &ony_core::ConfCons, node: NodeId) -> bool {
+    cons.get(node).is_some_and(|n| !n.is_container()) && cons.protocol_type(node) == "SMB"
+}
+
+/// An SMB connection to `node`, with the password the file or its password manager has; signing
+/// in is the pane's, off the window's thread.
+pub fn smb(doc: &Document, node: NodeId, ask: impl Fn(Ask) + Send + Sync + 'static) -> Opened {
+    let config = smb_config(doc, node);
+    let address = format!("smb://{}@{}:{}", config.username, config.host, config.port);
+    Opened { how: How::Smb { config, ask: Box::new(ask) }, address, folder: None }
+}
+
+/// What an SMB connection signs in with, its password included when the file or a password
+/// manager has it.
+pub fn smb_config(doc: &Document, node: NodeId) -> ony_smb::Config {
+    let cons = doc.cons();
+    let port = u16::try_from(cons.port(node)).ok().filter(|p| *p > 0).unwrap_or(ony_smb::PORT);
+    ony_smb::Config {
+        host: cons.hostname(node).trim().to_owned(),
+        port,
+        username: crate::vault::username(doc, node),
+        password: crate::vault::password(doc, node),
+        domain: cons.domain(node).trim().to_owned(),
+        encrypt: ony_smb::Encrypt::from_attr(cons.smb_encrypt(node)),
+        share: Some(cons.smb_share(node).to_owned()).filter(|s| !s.is_empty()),
+        folder: Some(cons.smb_folder(node).to_owned()).filter(|s| !s.is_empty()),
+        timeout: std::time::Duration::ZERO,
+    }
 }
 
 /// Whether a connection opens through an SSH tunnel: one that is not SSH, that Ony can tunnel

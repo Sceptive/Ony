@@ -112,6 +112,7 @@ icons of one's own); it shows a picture for it only if its own Icons folder has 
 | protocol-other | `mdi:lan-connect` |
 | protocol-rdp | `mdi:remote-desktop` |
 | protocol-sftp | `mdi:folder-key-network` |
+| protocol-smb | `mdi:folder-network` |
 | protocol-ssh | `mdi:console` |
 | protocol-telnet | `mdi:console-network` |
 | protocol-vnc | `mdi:monitor-share` |

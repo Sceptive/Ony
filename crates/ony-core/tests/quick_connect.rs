@@ -101,6 +101,7 @@ fn standard_ports() {
         ("SQLServer", 1433),
         ("PostgreSQL", 5432),
         ("Oracle", 1521),
+        ("SMB", 445),
     ] {
         assert_eq!(protocol_for_port(port), Some(proto));
     }
@@ -174,4 +175,32 @@ fn databases_by_scheme_port_and_path() {
     assert_eq!(database_in("postgres://db.example.com/"), None);
     assert_eq!(database_in("postgres://db.example.com"), None);
     assert_eq!(database_in("db.example.com"), None);
+}
+
+#[test]
+fn smb_by_scheme_port_and_windows_path_with_its_share_and_folder() {
+    for (text, user, host, port) in [
+        ("smb://nas.example.test", "", "nas.example.test", None),
+        ("SMB://me@nas:4450/Media", "me", "nas", Some(4450)),
+        ("cifs://nas/Media", "", "nas", None),
+        ("smb://CORP;me@files01/Projects/2026", "CORP;me", "files01", None),
+        ("\\\\files01\\Projects\\2026", "", "files01", None),
+        ("\\\\me@files01", "me", "files01", None),
+    ] {
+        assert_eq!(parse(text), Some(addr(Some("SMB"), user, host, port)), "{text}");
+    }
+    assert_eq!(protocol_to_connect("nas.example.test:445", &[], "RDP").as_deref(), Some("SMB"));
+
+    let at = |t: &str| smb_path_in(t);
+    assert_eq!(at("smb://nas/Media/Films/2026"), ("Media".into(), "Films/2026".into()));
+    assert_eq!(at("\\\\nas\\Media\\Films"), ("Media".into(), "Films".into()));
+    assert_eq!(at("smb://nas/Media/"), ("Media".into(), String::new()));
+    assert_eq!(at("smb://nas/../x/./y"), ("x".into(), "y".into()));
+    assert_eq!(at("smb://nas"), (String::new(), String::new()));
+    assert_eq!(at("nas.example.test"), (String::new(), String::new()));
+
+    // DOMAIN;user, as SMB URLs write it, becomes the domain and the user.
+    let node = parse("smb://CORP;me@files01").unwrap().make_connection("SMB");
+    assert_eq!((node.attr("Domain"), node.attr("Username")), (Some("CORP"), Some("me")));
+    assert_eq!((node.attr("Port"), node.attr("Icon")), (Some("445"), Some("File Server")));
 }

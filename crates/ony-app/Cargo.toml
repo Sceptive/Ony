@@ -24,6 +24,7 @@ ony-platform.workspace = true
 ony-scan.workspace = true
 ony-ssh.workspace = true
 ony-sftp.workspace = true
+ony-smb.workspace = true
 ony-term.workspace = true
 ony-rdp.workspace = true
 ony-vnc.workspace = true
