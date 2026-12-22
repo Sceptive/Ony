@@ -183,7 +183,13 @@ someone hands you, should not be able to take more than the one password meant f
   itself with the master password, as Bitwarden's apps do: nothing to install, no Bitwarden
   app or command line tool running. Set the account up once (File › Password Managers), then
   pick each connection's item from a searchable list of the vault's logins. Organization items
-  are included. Passbolt and Proton Pass follow.
+  are included.
+- **And in Passbolt.** Ony signs in to your Passbolt server with your OpenPGP key (the recovery
+  kit Passbolt had you download) and decrypts the passwords itself with its passphrase, as
+  Passbolt's browser extension does: nothing to install. Passbolt 4's resources and Passbolt 5's,
+  whose names are encrypted too, personal and shared alike. Set the account up once
+  (File › Password Managers), then pick each connection's resource from a searchable list.
+  Proton Pass follows.
 - **Copied passwords stay on this Mac.** What is on the clipboard marked as a password, by Ony
   or by a password manager such as 1Password, is not offered to RDP and VNC sessions. While a
   window is locked, its RDP sessions are offered nothing from the clipboard at all.

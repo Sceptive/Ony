@@ -11,7 +11,7 @@
 #   scripts/test-servers.sh stop --started      remove only those the last start had to start
 #   scripts/test-servers.sh check               exit 1 if Docker cannot be used
 #
-# Names: pg mysql mssql oracle vnc ssh bitwarden (default: all; mysql is MySQL and MariaDB). To run the
+# Names: pg mysql mssql oracle vnc ssh bitwarden passbolt (default: all; mysql is MySQL and MariaDB). To run the
 # tests by hand against them:
 #
 #   scripts/test-servers.sh && . target/test-servers/env && cargo test --workspace
@@ -22,7 +22,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 dir="$PWD/target/test-servers"
-all=(pg mysql mssql oracle vnc ssh bitwarden)
+all=(pg mysql mssql oracle vnc ssh bitwarden passbolt)
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -30,6 +30,7 @@ die() { echo "error: $*" >&2; exit 1; }
 containers() {
     case "$1" in
         mysql) echo "ony-mysql-test ony-mariadb-test" ;;
+        passbolt) echo "ony-passbolt-test ony-passbolt-test-db" ;;
         *) echo "ony-$1-test" ;;
     esac
 }

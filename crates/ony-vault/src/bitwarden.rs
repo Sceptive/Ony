@@ -12,8 +12,6 @@
 //! is still what decrypts the vault, and it never leaves this machine.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -30,8 +28,6 @@ pub const CLOUD_EU: &str = "https://vault.bitwarden.eu";
 /// What Bitwarden's servers want to know of a client: the crypto it supports depends on it.
 const CLIENT_NAME: &str = "cli";
 const CLIENT_VERSION: &str = "2026.11.2";
-/// How long one request may take.
-const TIMEOUT: Duration = Duration::from_secs(60);
 /// The largest vault Ony downloads.
 const MOST: u64 = 200 * 1024 * 1024;
 
@@ -99,18 +95,10 @@ pub fn endpoints(server: &str) -> Result<(String, String), Error> {
             return Ok((format!("https://identity.bitwarden.{region}"), format!("https://api.bitwarden.{region}")));
         }
     }
-    let local = |rest: &str| {
-        let host = rest.split('/').next().unwrap_or("");
-        let host =
-            host.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
-        matches!(host, "127.0.0.1" | "localhost" | "[::1]")
-    };
-    match lower.split_once("://") {
-        Some(("https", rest)) if !rest.is_empty() => {}
-        Some(("http", rest)) if local(rest) => {}
-        Some(("http", _)) => return Err(Error::Insecure(base.to_owned())),
-        _ => return Err(Error::BadServer(base.to_owned())),
-    }
+    let base = crate::http::base(base).map_err(|r| match r {
+        crate::http::Refused::Insecure => Error::Insecure(base.to_owned()),
+        crate::http::Refused::Bad => Error::BadServer(base.to_owned()),
+    })?;
     Ok((format!("{base}/identity"), format!("{base}/api")))
 }
 
@@ -441,30 +429,10 @@ impl Opened {
 
 // --- The server ------------------------------------------------------------------------------
 
-static EXTRA_ROOT: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
-
-/// For tests: trust this certificate (PEM) instead of the system's, for a test server's own.
-#[doc(hidden)]
-pub fn trust_only(pem: Option<Vec<u8>>) {
-    *EXTRA_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = pem;
-}
+pub use crate::http::trust_only;
 
 fn agent() -> Result<ureq::Agent, Error> {
-    use ureq::tls::{Certificate, RootCerts, TlsConfig};
-    let roots = match EXTRA_ROOT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
-        Some(pem) => RootCerts::Specific(Arc::new(vec![
-            Certificate::from_pem(pem).map_err(|e| Error::Unreachable(e.to_string()))?
-        ])),
-        None => RootCerts::PlatformVerifier,
-    };
-    Ok(ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(TIMEOUT))
-        .max_redirects(0)
-        .user_agent(format!("Ony/{}", env!("CARGO_PKG_VERSION")))
-        .tls_config(TlsConfig::builder().root_certs(roots).build())
-        .build()
-        .into())
+    crate::http::agent().map_err(Error::Unreachable)
 }
 
 /// The status and the JSON of an answer.

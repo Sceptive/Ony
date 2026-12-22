@@ -19,7 +19,7 @@ use ony_core::model::NodeId;
 use ony_core::{ConfCons, Document};
 use ony_vault::entries::{self, Entry};
 use ony_vault::keepass::{self, Details};
-use ony_vault::{bitwarden, onepassword};
+use ony_vault::{bitwarden, onepassword, passbolt};
 use ony_vault::{Provider, Reference, Secret};
 
 use crate::strings::{t, tf};
@@ -53,6 +53,8 @@ pub(crate) enum VaultError {
     OnePassword { machine: String, error: onepassword::Error },
     /// The Bitwarden vault did not open, or has no such item.
     Bitwarden { machine: String, error: bitwarden::Error },
+    /// The Passbolt vault did not open, or has no such resource.
+    Passbolt { machine: String, error: passbolt::Error },
 }
 
 impl VaultError {
@@ -62,6 +64,7 @@ impl VaultError {
             VaultError::KeePass { .. } => Provider::KeePassXc,
             VaultError::OnePassword { .. } => Provider::OnePassword,
             VaultError::Bitwarden { .. } => Provider::Bitwarden,
+            VaultError::Passbolt { .. } => Provider::Passbolt,
         }
     }
 
@@ -78,6 +81,7 @@ impl VaultError {
             VaultError::KeePass { machine, error } => keepass_message(error, machine),
             VaultError::OnePassword { machine, error } => onepassword_message(error, machine),
             VaultError::Bitwarden { machine, error } => crate::vault_bitwarden::message(error, machine),
+            VaultError::Passbolt { machine, error } => crate::vault_passbolt::message(error, machine),
         }
     }
 }
@@ -119,15 +123,16 @@ pub(crate) struct Wanted {
     reference: Reference,
 }
 
-/// What connecting needs read: the KeePass database and the Bitwarden account, when one of
-/// its machines reads from them, and the machines.
+/// What connecting needs read: the KeePass database and the Bitwarden and Passbolt accounts,
+/// when one of its machines reads from them, and the machines.
 pub(crate) struct Needed {
     keepass: Option<Details>,
     bitwarden: Option<bitwarden::Details>,
+    passbolt: Option<passbolt::Details>,
     wanted: Vec<Wanted>,
 }
 
-use ony_core::secrets::{BITWARDEN_ATTRIBUTE, KEEPASS_ATTRIBUTE};
+use ony_core::secrets::{BITWARDEN_ATTRIBUTE, KEEPASS_ATTRIBUTE, PASSBOLT_ATTRIBUTE};
 
 /// The sealed attribute that keeps how to open `provider`'s vault, for the managers Ony opens
 /// itself.
@@ -135,6 +140,7 @@ pub(crate) fn kept_in(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::KeePassXc => Some(KEEPASS_ATTRIBUTE),
         Provider::Bitwarden => Some(BITWARDEN_ATTRIBUTE),
+        Provider::Passbolt => Some(PASSBOLT_ATTRIBUTE),
         _ => None,
     }
 }
@@ -239,7 +245,16 @@ pub(crate) fn needed(doc: &Document, node: NodeId) -> Result<Option<Needed>, Vau
     } else {
         None
     };
-    Ok(Some(Needed { keepass, bitwarden, wanted: out }))
+    let passbolt = if reads(Provider::Passbolt) {
+        Some(
+            kept_of(doc, node, PASSBOLT_ATTRIBUTE, passbolt::Details::from_text)
+                .or_else(|| kept(doc, PASSBOLT_ATTRIBUTE, passbolt::Details::from_text))
+                .ok_or(VaultError::NotConnected { provider: Provider::Passbolt })?,
+        )
+    } else {
+        None
+    };
+    Ok(Some(Needed { keepass, bitwarden, passbolt, wanted: out }))
 }
 
 impl Needed {
@@ -248,6 +263,8 @@ impl Needed {
         if let Some(d) = &self.keepass {
             (d.database_name(), t("Ony.Vault.ReadingBody").to_owned())
         } else if let Some(d) = &self.bitwarden {
+            (d.server_name(), t("Ony.Vault.ReadingBody").to_owned())
+        } else if let Some(d) = &self.passbolt {
             (d.server_name(), t("Ony.Vault.ReadingBody").to_owned())
         } else {
             (Provider::OnePassword.name().to_owned(), t("Ony.Vault.OnePassword.ReadingBody").to_owned())
@@ -261,6 +278,7 @@ pub(crate) fn fetch(needed: &Needed, cancelled: &dyn Fn() -> bool) -> Result<Vec
     let (details, wanted) = (needed.keepass.as_ref(), &needed.wanted);
     let mut db = None;
     let mut vault: Option<bitwarden::Opened> = None;
+    let mut passbolt_vault: Option<passbolt::Opened> = None;
     let mut out = Vec::new();
     for w in wanted {
         let login = match &w.reference {
@@ -288,6 +306,19 @@ pub(crate) fn fetch(needed: &Needed, cancelled: &dyn Fn() -> bool) -> Result<Vec
                     .as_ref()
                     .map(|v| v.login(id))
                     .unwrap_or(Err(bitwarden::Error::NoEntry(id.clone())))
+                    .map_err(failed)?
+            }
+            Reference::Passbolt { id, .. } => {
+                let failed = |error| VaultError::Passbolt { machine: w.machine.clone(), error };
+                if passbolt_vault.is_none() {
+                    let d =
+                        needed.passbolt.as_ref().ok_or(VaultError::NotConnected { provider: Provider::Passbolt })?;
+                    passbolt_vault = Some(passbolt::open(d, cancelled).map_err(failed)?);
+                }
+                passbolt_vault
+                    .as_ref()
+                    .map(|v| v.login(id))
+                    .unwrap_or(Err(passbolt::Error::NoEntry(id.clone())))
                     .map_err(failed)?
             }
         };
@@ -480,15 +511,21 @@ impl Workspace {
                 let _ = ws.update(cx, |w, cx| w.ask_keepass(window, cx));
             })
         };
-        let bitwarden = Choice::new(t("Ony.Vault.Managers.Bitwarden"), Style::Plain, move |window, cx| {
-            let _ = ws.update(cx, |w, cx| w.ask_bitwarden(window, cx));
+        let bitwarden = {
+            let ws = ws.clone();
+            Choice::new(t("Ony.Vault.Managers.Bitwarden"), Style::Plain, move |window, cx| {
+                let _ = ws.update(cx, |w, cx| w.ask_bitwarden(window, cx));
+            })
+        };
+        let passbolt = Choice::new(t("Ony.Vault.Managers.Passbolt"), Style::Plain, move |window, cx| {
+            let _ = ws.update(cx, |w, cx| w.ask_passbolt(window, cx));
         });
         dialogs::ask(
             window,
             cx,
             t("Ony.Vault.Managers.Title"),
             t("Ony.Vault.Managers.Which"),
-            vec![keepass, bitwarden, Choice::cancel(t("Ony.Vault.Cancel"))],
+            vec![keepass, bitwarden, passbolt, Choice::cancel(t("Ony.Vault.Cancel"))],
         );
     }
 
@@ -600,6 +637,7 @@ impl Workspace {
             Some(Provider::KeePassXc) => self.choose_keepass_entry(node, window, cx),
             Some(Provider::OnePassword) => self.choose_onepassword_item(node, window, cx),
             Some(Provider::Bitwarden) => self.choose_bitwarden_item(node, window, cx),
+            Some(Provider::Passbolt) => self.choose_passbolt_resource(node, window, cx),
             _ => {}
         }
     }
@@ -650,6 +688,7 @@ impl Workspace {
         match provider {
             Provider::KeePassXc => self.tag_keepass_entry(node, entry, cx),
             Provider::Bitwarden => self.tag_bitwarden_item(node, entry, cx),
+            Provider::Passbolt => self.tag_passbolt_resource(node, entry, cx),
             Provider::OnePassword => {
                 let (reference, label) = (entry.id.clone(), entry_label(entry));
                 self.change(

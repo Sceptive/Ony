@@ -27,6 +27,8 @@ hkdf = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 argon2 = "0.5"
 rsa = { version = "0.9", features = ["sha1"] }
+# Passbolt: OpenPGP, to sign in and to decrypt its secrets and metadata. MIT or Apache-2.0.
+pgp = "0.16"
 
 [features]
 # Writing small KeePass databases, for tests here and in ony-app.

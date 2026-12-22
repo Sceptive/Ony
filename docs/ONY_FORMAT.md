@@ -187,6 +187,20 @@ a Bitwarden vault, which Ony downloads and decrypts itself each time the connect
 `OnyBitwarden` is kept, found and converted as `OnyKeePass` is: on the connections that read
 from Bitwarden or a folder above them, else on the first top-level node.
 
+### Passwords from Passbolt
+
+A connection can take its password, and its user name when it has none, from a resource in
+Passbolt, which Ony downloads and decrypts itself each time the connection opens.
+
+| Attribute | Meaning |
+|---|---|
+| `ExternalCredentialProvider` | `Passbolt` |
+| `UserViaAPI` | `passbolt://<resource id>/<name>`: the resource's id, which finds it, and for people reading the file only, its name. |
+| `OnyPassbolt` | The account: JSON `{"server": …, "privateKey": …, "passphrase": …}`, sealed like `Password` and resealed with it. `privateKey` is the person's armored OpenPGP private key, still locked with `passphrase`. |
+
+`OnyPassbolt` is kept, found and converted as `OnyKeePass` is: on the connections that read
+from Passbolt or a folder above them, else on the first top-level node.
+
 ## Scalars
 
 **Every value is a string.** The reader does not interpret types, so `Port: 22` reads as `"22"`

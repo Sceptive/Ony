@@ -38,6 +38,7 @@ mod theme;
 mod tools;
 mod vault;
 mod vault_bitwarden;
+mod vault_passbolt;
 mod vnc_view;
 mod web_view;
 mod workspace;
@@ -48,6 +49,8 @@ mod files_tests;
 mod ui_tests;
 #[cfg(test)]
 mod vault_bitwarden_tests;
+#[cfg(test)]
+mod vault_passbolt_tests;
 #[cfg(test)]
 mod vault_tests;
 

@@ -10,13 +10,14 @@ use crate::model::{ConfCons, NodeId};
 
 /// The node attributes mRemoteNG keeps encrypted (the four its deserializer decrypts).
 /// Re-encrypting a document has to take all of them.
-pub const ENCRYPTED_ATTRIBUTES: [&str; 6] = [
+pub const ENCRYPTED_ATTRIBUTES: [&str; 7] = [
     "Password",
     "RDGatewayPassword",
     "VNCProxyPassword",
     "RDGatewayAccessToken",
     KEEPASS_ATTRIBUTE,
     BITWARDEN_ATTRIBUTE,
+    PASSBOLT_ATTRIBUTE,
 ];
 
 /// Ony's own: the KeePass database a connection reads its password from, its key file and
@@ -27,6 +28,10 @@ pub const KEEPASS_ATTRIBUTE: &str = "OnyKeePass";
 /// Ony's own, the same for a Bitwarden account: its server, email, API key and master password
 /// (ony-vault's `bitwarden::Details`).
 pub const BITWARDEN_ATTRIBUTE: &str = "OnyBitwarden";
+
+/// Ony's own, the same for a Passbolt account: its server, the person's OpenPGP private key and
+/// its passphrase (ony-vault's `passbolt::Details`).
+pub const PASSBOLT_ATTRIBUTE: &str = "OnyPassbolt";
 
 /// One stored secret, sealed again; see [`ConfCons::reseal_secrets`].
 #[derive(Clone, Debug)]

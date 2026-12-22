@@ -10,12 +10,15 @@
 //! opened by Ony itself with their master password ([`keepass`]); 1Password, through its
 //! command line tool and the 1Password app's sign-in ([`onepassword`]); Bitwarden, whose vault
 //! Ony downloads and decrypts itself with the API key and master password ([`bitwarden`]);
-//! Passbolt and Proton Pass follow.
+//! Passbolt, whose resources Ony decrypts itself with the person's OpenPGP key
+//! ([`passbolt`]); Proton Pass follows.
 
 pub mod bitwarden;
 pub mod entries;
+mod http;
 pub mod keepass;
 pub mod onepassword;
+pub mod passbolt;
 
 use std::fmt;
 
@@ -74,7 +77,7 @@ impl Provider {
 
     /// Whether Ony can read from it yet.
     pub fn supported(self) -> bool {
-        matches!(self, Provider::KeePassXc | Provider::OnePassword | Provider::Bitwarden)
+        matches!(self, Provider::KeePassXc | Provider::OnePassword | Provider::Bitwarden | Provider::Passbolt)
     }
 }
 
@@ -105,6 +108,9 @@ pub enum Reference {
     /// `bitwarden://<item id>[/<name>]`: the item with that id in the file's Bitwarden vault;
     /// the name is only for people reading the file.
     Bitwarden { id: String, name: String },
+    /// `passbolt://<resource id>[/<name>]`: the resource with that id on the file's Passbolt
+    /// server; the name is only for people reading the file.
+    Passbolt { id: String, name: String },
 }
 
 impl Reference {
@@ -134,6 +140,15 @@ impl Reference {
                 }
                 Ok(Reference::Bitwarden { id, name: name.to_owned() })
             }
+            Provider::Passbolt => {
+                let rest = text.strip_prefix(passbolt::SCHEME).ok_or_else(malformed)?;
+                let (id, name) = rest.split_once('/').unwrap_or((rest, ""));
+                let id = keepass::normal_uuid(id).map(|_| id.to_ascii_lowercase()).ok_or_else(malformed)?;
+                if name.chars().any(char::is_control) {
+                    return Err(malformed());
+                }
+                Ok(Reference::Passbolt { id, name: name.to_owned() })
+            }
             Provider::OnePassword => {
                 onepassword::ItemRef::parse(text).map(Reference::OnePassword).ok_or_else(malformed)
             }
@@ -155,11 +170,19 @@ impl Reference {
         Some(Reference::Bitwarden { id: id.trim().to_ascii_lowercase(), name })
     }
 
+    /// The reference to a Passbolt resource, its name cleaned of what a reference cannot hold.
+    pub fn passbolt(id: &str, name: &str) -> Option<Reference> {
+        keepass::normal_uuid(id)?;
+        let name = name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_owned();
+        Some(Reference::Passbolt { id: id.trim().to_ascii_lowercase(), name })
+    }
+
     pub fn provider(&self) -> Provider {
         match self {
             Reference::KeePass { .. } => Provider::KeePassXc,
             Reference::OnePassword(_) => Provider::OnePassword,
             Reference::Bitwarden { .. } => Provider::Bitwarden,
+            Reference::Passbolt { .. } => Provider::Passbolt,
         }
     }
 
@@ -167,7 +190,7 @@ impl Reference {
     pub fn label(&self) -> String {
         match self {
             Reference::KeePass { title, .. } if !title.is_empty() => title.clone(),
-            Reference::Bitwarden { name, .. } if !name.is_empty() => name.clone(),
+            Reference::Bitwarden { name, .. } | Reference::Passbolt { name, .. } if !name.is_empty() => name.clone(),
             _ => self.to_string(),
         }
     }
@@ -182,6 +205,8 @@ impl fmt::Display for Reference {
             Reference::OnePassword(item) => write!(f, "{item}"),
             Reference::Bitwarden { id, name } if name.is_empty() => write!(f, "{}{id}", bitwarden::SCHEME),
             Reference::Bitwarden { id, name } => write!(f, "{}{id}/{name}", bitwarden::SCHEME),
+            Reference::Passbolt { id, name } if name.is_empty() => write!(f, "{}{id}", passbolt::SCHEME),
+            Reference::Passbolt { id, name } => write!(f, "{}{id}/{name}", passbolt::SCHEME),
         }
     }
 }
@@ -200,6 +225,15 @@ mod tests {
         for p in Provider::ALL {
             assert_eq!(Provider::from_attribute(p.attribute_value()), Some(p));
         }
+    }
+
+    #[test]
+    fn a_passbolt_reference_reads_back_as_written() {
+        let r = Reference::parse(Provider::Passbolt, "passbolt://E4A82DE9-655c-4320-8374-f9eab0790ecd/db-01").unwrap();
+        assert_eq!(r, Reference::Passbolt { id: "e4a82de9-655c-4320-8374-f9eab0790ecd".into(), name: "db-01".into() });
+        assert_eq!(Reference::parse(Provider::Passbolt, &r.to_string()).unwrap(), r);
+        assert_eq!(r.label(), "db-01");
+        assert!(Reference::parse(Provider::Passbolt, "passbolt://nope").is_err());
     }
 
     #[test]
