@@ -184,13 +184,13 @@ A connection can take its password from a password manager instead of the file, 
 name too when it has none of its own. It is read when the connection opens and let go once the
 connection has started; the file keeps only which entry to read.
 
-| | Manager | How Ony reads it | What to install |
-|---|---|---|---|
-| <img src="https://cdn.simpleicons.org/keepassxc" alt="KeePassXC" width="20" height="20"> | **KeePass** (`.kdbx`, as KeePassXC, KeePass and Strongbox keep it) | Opens the database itself, read-only; nothing has to be running | Nothing |
-| <img src="https://cdn.simpleicons.org/1password" alt="1Password" width="20" height="20"> | **1Password** | Through 1Password's command line tool, `op`; 1Password asks to allow Ony with Touch ID | `brew install 1password-cli`, then Settings › Developer › Integrate with 1Password CLI in the 1Password app |
-| <img src="https://cdn.simpleicons.org/bitwarden" alt="Bitwarden" width="20" height="20"> | **Bitwarden** (bitwarden.com, bitwarden.eu, your own server, Vaultwarden) | Signs in with the account's personal API key and decrypts the vault itself with the master password, as Bitwarden's apps do; organization items included | Nothing |
-| <img src="https://cdn.simpleicons.org/passbolt" alt="Passbolt" width="20" height="20"> | **Passbolt** (4 and 5) | Signs in to your server with your OpenPGP key (the recovery kit Passbolt had you download) and decrypts with its passphrase, as Passbolt's extension does; personal and shared resources | Nothing |
-| <img src="https://cdn.simpleicons.org/proton" alt="Proton" width="20" height="20"> | **Proton Pass** | Through Proton's command line tool, pass-cli, since Proton's sign-in cannot be done by another program directly | `brew install proton-pass-cli`, then `pass-cli login` once |
+| Manager | How Ony reads it | What to install |
+|---|---|---|
+| <img src="https://cdn.simpleicons.org/keepassxc" alt="KeePassXC" width="40" height="40"><br>**KeePass** (`.kdbx`, as KeePassXC, KeePass and Strongbox keep it) | Opens the database itself, read-only; nothing has to be running | Nothing |
+| <img src="https://cdn.simpleicons.org/1password" alt="1Password" width="40" height="40"><br>**1Password** | Through 1Password's command line tool, `op`; 1Password asks to allow Ony with Touch ID | `brew install 1password-cli`, then Settings › Developer › Integrate with 1Password CLI in the 1Password app |
+| <img src="https://cdn.simpleicons.org/bitwarden" alt="Bitwarden" width="40" height="40"><br>**Bitwarden** (bitwarden.com, bitwarden.eu, your own server, Vaultwarden) | Signs in with the account's personal API key and decrypts the vault itself with the master password, as Bitwarden's apps do; organization items included | Nothing |
+| <img src="https://cdn.simpleicons.org/passbolt" alt="Passbolt" width="40" height="40"><br>**Passbolt** (4 and 5) | Signs in to your server with your OpenPGP key (the recovery kit Passbolt had you download) and decrypts with its passphrase, as Passbolt's extension does; personal and shared resources | Nothing |
+| <img src="https://cdn.simpleicons.org/proton" alt="Proton" width="40" height="40"><br>**Proton Pass** | Through Proton's command line tool, pass-cli, since Proton's sign-in cannot be done by another program directly | `brew install proton-pass-cli`, then `pass-cli login` once |
 
 **Using one**
 
@@ -498,22 +498,48 @@ still missing is in [docs/LINUX_SUPPORT.md](docs/LINUX_SUPPORT.md).
 
 ## How Ony compares
 
-| App | Documented vault | Databases | Defence against hostile servers | Systems | Protocols | Licence | Corporate support |
-|---|---|---|---|---|---|---|---|
-| **Ony** | **Yes:** Argon2id with AES-256-GCM or ChaCha20-Poly1305, whole-file encryption, signed saves | **Yes:** SQL Server, PostgreSQL, MySQL, MariaDB, Oracle, SQLite | **Yes:** host-key and certificate pinning, macros never run as shell text, clipboard and screen-capture hiding, auto-lock | Windows, macOS, Linux | SSH, SFTP, RDP, VNC, SQL, HTTP | GPL-2.0-or-later | **Yes** (Sceptive) |
-| Remote Desktop Manager | Yes | No | Not stated | Windows, macOS, Linux, phone | RDP, SSH, VNC, HTTP, SFTP, Kubernetes | Closed | Yes (Devolutions) |
-| Royal TS / TSX | Partly | No | Not stated | Windows, macOS, phone | RDP, SSH, Telnet, VNC, HTTP, SFTP | Closed | Yes (Royal Apps) |
-| Termius | Yes | No | Not stated | Windows, macOS, Linux, phone | SSH, SFTP, Telnet | Closed | Yes (Termius Corporation) |
-| mRemoteNG | No | No | Not stated | Windows | RDP, VNC, SSH, Telnet, HTTP | GPL-2.0 | No (community) |
-| MobaXterm | No | No | Not stated | Windows | SSH, SFTP, Telnet, RDP, VNC | Closed | Yes (Mobatek) |
-| SecureCRT | No | No | Not stated | Windows, macOS, Linux | SSH, Telnet, SFTP, RDP | Closed | Yes (VanDyke Software) |
-| XPipe | Yes | No | Not stated | Windows, macOS, Linux | SSH, RDP, VNC, Kubernetes | Open core, Apache-2.0 | Yes (XPipe UG) |
-| Electerm | No | No | Not stated | Windows, macOS, Linux, phone, web | SSH, SFTP, Telnet, RDP, VNC, HTTP | MIT | No (community) |
-| Remmina | No | No | SSH host-key checks | Linux | RDP, VNC, SSH, SFTP, HTTP | GPL-2.0-or-later | No (community) |
-| 1Remote | No: passwords only obfuscated | No | Not stated | Windows | RDP, SSH, VNC, Telnet, SFTP | GPL-3.0 | No (community) |
-| Tabby | No | No | Not stated | Windows, macOS, Linux, web | SSH, SFTP, Telnet | MIT | No (community) |
-| Apache Guacamole | Server-side | No | Not stated | Web (self-hosted server) | RDP, VNC, SSH, Telnet, Kubernetes, SFTP | Apache-2.0 | No (community) |
-| Teleport | Stores no secrets | Yes, as an access platform | Short-lived certificates | Windows, macOS, Linux, web | SSH, RDP, Kubernetes, SQL, HTTP | AGPL-3.0 source, commercial binaries | Yes (Gravitational) |
+Ony's vault is Argon2id with AES-256-GCM or ChaCha20-Poly1305, with whole-file encryption and
+signed saves; it opens SQL Server, PostgreSQL, MySQL, MariaDB, Oracle and SQLite; and against
+hostile servers it pins host keys and certificates, never runs macros as shell text, hides the
+clipboard and screen captures, and locks itself.
+
+**Security**
+
+| App | Documented vault | Databases | Defence against hostile servers |
+|---|---|---|---|
+| **Ony** | **Yes** | **Yes:** 6 engines | **Yes** |
+| Remote Desktop Manager | Yes | No | Not stated |
+| Royal TS / TSX | Partly | No | Not stated |
+| Termius | Yes | No | Not stated |
+| mRemoteNG | No | No | Not stated |
+| MobaXterm | No | No | Not stated |
+| SecureCRT | No | No | Not stated |
+| XPipe | Yes | No | Not stated |
+| Electerm | No | No | Not stated |
+| Remmina | No | No | SSH host-key checks |
+| 1Remote | No: passwords only obfuscated | No | Not stated |
+| Tabby | No | No | Not stated |
+| Apache Guacamole | Server-side | No | Not stated |
+| Teleport | Stores no secrets | Yes, as an access platform | Short-lived certificates |
+
+**Reach**
+
+| App | Systems | Protocols | Licence | Corporate support |
+|---|---|---|---|---|
+| **Ony** | Win, Mac, Linux | SSH, SFTP, RDP, VNC, SQL, HTTP | GPL-2.0-or-later | **Yes** (Sceptive) |
+| Remote Desktop Manager | Win, Mac, Linux, Phone | RDP, SSH, VNC, HTTP, SFTP, K8s | Closed | Yes (Devolutions) |
+| Royal TS / TSX | Win, Mac, Phone | RDP, SSH, Telnet, VNC, HTTP, SFTP | Closed | Yes (Royal Apps) |
+| Termius | Win, Mac, Linux, Phone | SSH, SFTP, Telnet | Closed | Yes (Termius Corporation) |
+| mRemoteNG | Win | RDP, VNC, SSH, Telnet, HTTP | GPL-2.0 | No (community) |
+| MobaXterm | Win | SSH, SFTP, Telnet, RDP, VNC | Closed | Yes (Mobatek) |
+| SecureCRT | Win, Mac, Linux | SSH, Telnet, SFTP, RDP | Closed | Yes (VanDyke Software) |
+| XPipe | Win, Mac, Linux | SSH, RDP, VNC, K8s | Open core, Apache-2.0 | Yes (XPipe UG) |
+| Electerm | Win, Mac, Linux, Phone, Web | SSH, SFTP, Telnet, RDP, VNC, HTTP | MIT | No (community) |
+| Remmina | Linux | RDP, VNC, SSH, SFTP, HTTP | GPL-2.0-or-later | No (community) |
+| 1Remote | Win | RDP, SSH, VNC, Telnet, SFTP | GPL-3.0 | No (community) |
+| Tabby | Win, Mac, Linux, Web | SSH, SFTP, Telnet | MIT | No (community) |
+| Apache Guacamole | Web (self-hosted) | RDP, VNC, SSH, Telnet, K8s, SFTP | Apache-2.0 | No (community) |
+| Teleport | Win, Mac, Linux, Web | SSH, RDP, K8s, SQL, HTTP | AGPL-3.0 source, commercial binaries | Yes (Gravitational) |
 
 Each rival's row comes from its own site, documentation, pricing page or repository, read on
 18 December 2026. *Not stated* means those pages say nothing about it, not that the app has no
