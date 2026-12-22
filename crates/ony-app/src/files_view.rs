@@ -1065,7 +1065,7 @@ impl FilesView {
     // MARK: keys
 
     /// Whether the key was one of the panes'.
-    fn key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = &k.modifiers;
         let mac = cfg!(target_os = "macos");
         let side = self.active;
@@ -1093,6 +1093,11 @@ impl FilesView {
         }
         if m.control || m.platform {
             return false;
+        }
+        // Under the glass of a pane on its way somewhere, the list is not there to work on:
+        // Escape stops, F10 closes the tab, and the rest waits.
+        if self.waiting(side).is_some() && key != "escape" && key != "f10" {
+            return true;
         }
         // F6 with Shift, as in other file managers: in its folder, whatever the other pane shows.
         if key == "f6" && m.shift {
@@ -1292,10 +1297,57 @@ impl FilesView {
                     ),
             )
             .children(menu.map(|m| hanging(anchored().snap_to_window_with_margin(px(8.)).child(m))))
-            .child(self.render_columns(side, cx))
-            .children(self.render_state(side, cx))
-            .child(self.render_list(side, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_columns(side, cx))
+                    .children(self.render_state(side, cx))
+                    .child(self.render_list(side, cx))
+                    .children(self.render_waiting(side)),
+            )
             .child(self.render_footer(side, cx))
+    }
+
+    /// What a pane is waiting for, when it is on its way to a folder it does not show yet:
+    /// connecting, or reading one. A folder read again keeps its list in view meanwhile.
+    pub(crate) fn waiting(&self, side: usize) -> Option<String> {
+        let p = &self.panes[side];
+        if matches!(p.phase, Phase::Connecting) {
+            return Some(tf("Ony.Files.Connecting", &[&p.name]));
+        }
+        p.reading.as_ref().filter(|r| !r.again).map(|_| tf("Ony.Files.Reading", &[&p.list.count().to_string()]))
+    }
+
+    /// A dark glass over the list while the pane waits, with a spinner and what it waits for,
+    /// taking the mouse: what is under it is on its way out.
+    fn render_waiting(&self, side: usize) -> Option<AnyElement> {
+        let said = self.waiting(side)?;
+        let stops = self.panes[side].reading.is_some();
+        let light = gpui_kit::white();
+        Some(
+            div()
+                .id(("files-waiting", side))
+                .test_support()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(gpui_kit::black().opacity(0.45))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(ui::SM)
+                .child(spinner::Spinner::new().large().color(light))
+                .child(div().text_sm().text_color(light).child(said))
+                .when(stops, |d| {
+                    d.child(div().text_xs().text_color(light.opacity(0.7)).child(t("Ony.Files.EscapeStops")))
+                })
+                .into_any_element(),
+        )
     }
 
     fn render_columns(&self, side: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1344,12 +1396,8 @@ impl FilesView {
         let strip = || div().flex().flex_col().flex_none().items_start().gap_2().p(ui::SM).text_sm();
         match &p.phase {
             Phase::Up => None,
-            Phase::Connecting => Some(
-                strip()
-                    .text_color(theme.muted_foreground)
-                    .child(tf("Ony.Files.Connecting", &[&p.name]))
-                    .into_any_element(),
-            ),
+            // Said on the glass over the list.
+            Phase::Connecting => None,
             Phase::Down { why, changed } => {
                 let strip = strip().bg(theme.danger.opacity(0.15));
                 let Where::Server(to) = p.shows else { return Some(strip.child(why.clone()).into_any_element()) };
@@ -1854,6 +1902,11 @@ impl FilesView {
 
     pub fn folder(&self, side: usize) -> String {
         self.panes[side].folder.as_ref().map(|f| f.display()).unwrap_or_default()
+    }
+
+    /// What has been typed of a name to jump to.
+    pub fn typed_so_far(&self, side: usize) -> String {
+        self.panes[side].typed.clone()
     }
 
     /// The names shown, once nothing is being read.

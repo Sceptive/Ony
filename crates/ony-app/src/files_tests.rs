@@ -860,6 +860,21 @@ async fn an_smb_password_the_file_lacks_is_asked_for_in_the_tab(cx: &mut TestApp
     wait_until(cx, s.window, 10, |cx| s.ws.read(cx).pending.first().is_some_and(|p| p.ask.pane.is_some()));
     let prompt = cx.update(|cx| s.ws.read(cx).pending[0].ask.prompt.clone());
     assert!(prompt.contains(&config.username) && prompt.contains(&config.host), "{prompt}");
+    // Meanwhile the pane is under glass, saying what it waits for, and its keys wait too.
+    let waiting = |cx: &mut TestAppContext| {
+        cx.update_window(s.window, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find(("files-waiting", 0usize)).is_some()
+        })
+        .unwrap()
+    };
+    assert!(waiting(cx), "the glass over the pane");
+    assert_eq!(s.read(cx, |v| v.waiting(0)), Some(ony_i18n::tf("Ony.Files.Connecting", &["Box"])));
+    // Straight to the pane: the keyboard is in the question meanwhile.
+    s.update(cx, |v, window, cx| {
+        let _ = v.key(&gpui_kit::Keystroke::parse("x").unwrap(), window, cx);
+    });
+    assert_eq!(s.read(cx, |v| v.typed_so_far(0)), "", "no name to jump to in a list on its way out");
     let password = config.password.clone();
     cx.update_window(s.window, |_, window, cx| {
         s.ws.update(cx, |w, cx| {
@@ -869,6 +884,7 @@ async fn an_smb_password_the_file_lacks_is_asked_for_in_the_tab(cx: &mut TestApp
     })
     .unwrap();
     s.names(cx, 0, &["from-smb.txt"]);
+    assert!(!waiting(cx) && s.read(cx, |v| v.waiting(0)).is_none(), "the glass goes with the wait");
 
     use ony_sftp::Place;
     let _ = smb.remove_file(&ony_sftp::PlacePath::new(&format!("/enc/{folder}/from-smb.txt")));
@@ -946,4 +962,34 @@ async fn the_editor_lists_an_smb_servers_shares_and_one_picked_is_the_share(cx: 
         assert_eq!(c.smb_share(node), "enc");
         assert_eq!(c.get(node).unwrap().attr(SMB_SHARE_ATTRIBUTE), Some("enc"));
     });
+}
+
+/// A folder that takes a while to list: its pane is under dark glass meanwhile, with a spinner
+/// and what it reads, and its keys wait, Escape aside; the glass goes when the folder is there.
+#[gpui_kit::test]
+async fn a_pane_reading_a_folder_is_under_glass_until_it_is_read(cx: &mut TestAppContext) {
+    let (left, right) = (tree("glass-left"), tree("glass-right"));
+    let slow = Faults { list_delay: Some(Duration::from_millis(700)), ..Faults::default() };
+    let s = Shown::new(cx, "files-glass.ony", &left, slow, &right).await;
+    let glass = |cx: &mut TestAppContext| {
+        cx.update_window(s.window, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find(("files-waiting", 0usize)).is_some()
+        })
+        .unwrap()
+    };
+    assert!(!glass(cx) && s.read(cx, |v| v.waiting(0)).is_none(), "a pane that shows its folder");
+
+    s.press(cx, "a enter");
+    assert!(glass(cx), "the glass while assets is read");
+    assert!(s.read(cx, |v| v.waiting(0)).is_some_and(|w| w.starts_with("Reading")));
+    // `l` would go to logs in the list under the glass.
+    s.update(cx, |v, window, cx| {
+        let _ = v.key(&gpui_kit::Keystroke::parse("l").unwrap(), window, cx);
+    });
+    assert_eq!(s.read(cx, |v| v.typed_so_far(0)), "", "keys wait");
+
+    s.names(cx, 0, &["deep", "logo.svg"]);
+    assert!(!glass(cx) && s.read(cx, |v| v.waiting(0)).is_none(), "the glass goes with the reading");
+    s.close(cx);
 }

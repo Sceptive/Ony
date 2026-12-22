@@ -37,6 +37,8 @@ pub struct Faults {
     /// Each WRITE is answered this much later, as over a network: on a fast machine a
     /// pipe to this server takes a large file in less time than a progress report.
     pub write_delay: Option<Duration>,
+    /// Each READDIR is answered this much later: a folder that takes a while to list.
+    pub list_delay: Option<Duration>,
 }
 
 /// A session with a server of its own over `root`, which it shows as `/`.
@@ -239,6 +241,9 @@ impl Server {
                 return Ok(self.opened(id, Open::Folder(Some(names))));
             }
             p::READDIR => {
+                if let Some(delay) = self.faults.list_delay {
+                    std::thread::sleep(delay);
+                }
                 let Some(Open::Folder(names)) = self.open.get_mut(&first) else {
                     return fail(io::ErrorKind::InvalidInput);
                 };
