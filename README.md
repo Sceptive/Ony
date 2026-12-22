@@ -58,6 +58,7 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 
 - [The window](#the-window)
 - [Security](#security)
+- [Password managers](#password-managers)
 - [Tab Tab: the connection switcher](#tab-tab-the-connection-switcher)
 - [SQL databases](#sql-databases)
 - [Network scanning](#network-scanning)
@@ -164,37 +165,9 @@ someone hands you, should not be able to take more than the one password meant f
   could take them. Ony refuses it unless the connection goes through an SSH jump host, and
   says why. A server with a certificate (X509) is checked against its own name, through a
   tunnel too.
-- **Passwords can stay in KeePass.** A connection can take its password, and its user name
-  when it has none of its own, from a KeePass database (`.kdbx`, as KeePassXC, KeePass and
-  Strongbox keep it) instead of the file. Choose the database and its master password once
-  (File › Password Managers), then the connection's entry in its Credentials: a searchable list
-  of the whole database, the entries that fit the connection's host or name first, so the
-  entries need no URL that matches. Ony opens the database itself, so nothing has to be
-  running, only reads it, and lets the password and user name go once the connection has
-  started.
-- **And in 1Password.** A connection can read its password and user name from a 1Password item
-  through 1Password's command line tool, `op` (`brew install 1password-cli`, then Settings ›
-  Developer › Integrate with 1Password CLI in the 1Password app). Pick the item from a
-  searchable list of every account's items; 1Password asks you to allow Ony with Touch ID when
-  the connection opens. Ony stores nothing of 1Password's, and names the item in the form
-  mRemoteNG uses, so the same file works in both.
-- **And in Bitwarden.** Ony signs in to Bitwarden (bitwarden.com, bitwarden.eu, or your own
-  server, Vaultwarden included) with the account's personal API key, and decrypts the vault
-  itself with the master password, as Bitwarden's apps do: nothing to install, no Bitwarden
-  app or command line tool running. Set the account up once (File › Password Managers), then
-  pick each connection's item from a searchable list of the vault's logins. Organization items
-  are included.
-- **And in Passbolt.** Ony signs in to your Passbolt server with your OpenPGP key (the recovery
-  kit Passbolt had you download) and decrypts the passwords itself with its passphrase, as
-  Passbolt's browser extension does: nothing to install. Passbolt 4's resources and Passbolt 5's,
-  whose names are encrypted too, personal and shared alike. Set the account up once
-  (File › Password Managers), then pick each connection's resource from a searchable list.
-- **And in Proton Pass.** Through Proton's own command line tool, pass-cli
-  (`brew install proton-pass-cli`), signed in once with `pass-cli login`: pick each
-  connection's item from a searchable list of every vault's logins, and Ony asks pass-cli for
-  it when the connection opens. Ony keeps nothing of Proton's in the file. Proton Pass's
-  sign-in cannot be done by another program directly, so this is the one manager Ony reads
-  through a tool, like 1Password.
+- **Passwords can stay in a password manager.** A connection can read its password, and its
+  user name, from KeePass, 1Password, Bitwarden, Passbolt or Proton Pass instead of the file,
+  and lets them go once it has started (see [Password managers](#password-managers)).
 - **Copied passwords stay on this Mac.** What is on the clipboard marked as a password, by Ony
   or by a password manager such as 1Password, is not offered to RDP and VNC sessions. While a
   window is locked, its RDP sessions are offered nothing from the clipboard at all.
@@ -203,6 +176,39 @@ someone hands you, should not be able to take more than the one password meant f
   <img src="docs/media/hostkey.png" alt="Ony asks before trusting a machine's first SSH host key" width="49%">
   <img src="docs/media/security.png" alt="Settings, Security page" width="40%">
 </p>
+
+## Password managers
+
+A connection can take its password from a password manager instead of the file, and its user
+name too when it has none of its own. It is read when the connection opens and let go once the
+connection has started; the file keeps only which entry to read.
+
+| | Manager | How Ony reads it | What to install |
+|---|---|---|---|
+| <img src="https://cdn.simpleicons.org/keepassxc" alt="KeePassXC" width="20" height="20"> | **KeePass** (`.kdbx`, as KeePassXC, KeePass and Strongbox keep it) | Opens the database itself, read-only; nothing has to be running | Nothing |
+| <img src="https://cdn.simpleicons.org/1password" alt="1Password" width="20" height="20"> | **1Password** | Through 1Password's command line tool, `op`; 1Password asks to allow Ony with Touch ID | `brew install 1password-cli`, then Settings › Developer › Integrate with 1Password CLI in the 1Password app |
+| <img src="https://cdn.simpleicons.org/bitwarden" alt="Bitwarden" width="20" height="20"> | **Bitwarden** (bitwarden.com, bitwarden.eu, your own server, Vaultwarden) | Signs in with the account's personal API key and decrypts the vault itself with the master password, as Bitwarden's apps do; organization items included | Nothing |
+| <img src="https://cdn.simpleicons.org/passbolt" alt="Passbolt" width="20" height="20"> | **Passbolt** (4 and 5) | Signs in to your server with your OpenPGP key (the recovery kit Passbolt had you download) and decrypts with its passphrase, as Passbolt's extension does; personal and shared resources | Nothing |
+| <img src="https://cdn.simpleicons.org/proton" alt="Proton" width="20" height="20"> | **Proton Pass** | Through Proton's command line tool, pass-cli, since Proton's sign-in cannot be done by another program directly | `brew install proton-pass-cli`, then `pass-cli login` once |
+
+**Using one**
+
+1. **Set up the account, once per file** (KeePass, Bitwarden and Passbolt): *File › Password
+   Managers*, then the database and its master password, or the account and how it signs in.
+   The file keeps them sealed with its own key. 1Password and Proton Pass need no setup in Ony:
+   sign in to their tool, and Ony keeps nothing of theirs in the file.
+2. **Pick the entry for a connection:** in the editor, *Credentials › Password from*, choose the
+   manager, then *Choose…*. The list is searchable and starts with the entries that fit the
+   connection's host or name, so entries need no URL that matches.
+3. **Or in Quick Connect:** on the sign-in step, *Password from* picks an entry the same way,
+   for Connect and for Save and Connect.
+4. **Connect.** The password, and the user name when the connection has none, come from the
+   entry. If the manager cannot be read, Ony says why and offers to try again or connect
+   without it.
+
+1Password references are written the way mRemoteNG writes them, so the same file works in
+both. The logos above are their owners' trademarks, shown to name the managers Ony works with
+([Simple Icons](https://simpleicons.org)); Ony is not affiliated with any of them.
 
 ## Tab Tab: the connection switcher
 
@@ -439,7 +445,7 @@ sums this up, with the number of Tabs that opens the connection switcher.
    (automatic, password, key file or agent) and the key file. **Advanced** has the port and
    the settings people change most: colours and the clipboard for RDP, view only for VNC, TLS
    and trusting the server's certificate for databases. **Password from** takes the password
-   from a password manager entry instead of typing it.
+   from a [password manager](#password-managers) entry instead of typing it.
 3. **Connect or Save and Connect.** Connect keeps the connection outside your file. Save and
    Connect puts it in the selected folder first, password included, and opens it from there;
    it needs a file that can be changed.
