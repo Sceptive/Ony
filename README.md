@@ -70,6 +70,7 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 - [Organising connections](#organising-connections)
 - [Speed and memory](#speed-and-memory)
 - [Platforms](#platforms)
+- [How Ony compares](#how-ony-compares)
 - [Coming from mRemoteNG or mRemoteNXT](#coming-from-mremoteng-or-mremotenxt)
 - [The connection file](#the-connection-file)
 - [Build and test](#build-and-test)
@@ -494,6 +495,30 @@ in the selected folder and opens the editor to name it.
 
 The macOS build needs macOS 26 or newer on Apple silicon. On Linux, what works and what is
 still missing is in [docs/LINUX_SUPPORT.md](docs/LINUX_SUPPORT.md).
+
+## How Ony compares
+
+| App | Documented vault | Databases | Defence against hostile servers | Systems | Protocols | Licence | Corporate support |
+|---|---|---|---|---|---|---|---|
+| **Ony** | **Yes:** Argon2id with AES-256-GCM or ChaCha20-Poly1305, whole-file encryption, signed saves | **Yes:** SQL Server, PostgreSQL, MySQL, MariaDB, Oracle, SQLite | **Yes:** host-key and certificate pinning, macros never run as shell text, clipboard and screen-capture hiding, auto-lock | Windows, macOS, Linux | SSH, SFTP, RDP, VNC, SQL, HTTP | GPL-2.0-or-later | **Yes** (Sceptive) |
+| Remote Desktop Manager | Yes | No | Not stated | Windows, macOS, Linux, phone | RDP, SSH, VNC, HTTP, SFTP, Kubernetes | Closed | Yes (Devolutions) |
+| Royal TS / TSX | Partly | No | Not stated | Windows, macOS, phone | RDP, SSH, Telnet, VNC, HTTP, SFTP | Closed | Yes (Royal Apps) |
+| Termius | Yes | No | Not stated | Windows, macOS, Linux, phone | SSH, SFTP, Telnet | Closed | Yes (Termius Corporation) |
+| mRemoteNG | No | No | Not stated | Windows | RDP, VNC, SSH, Telnet, HTTP | GPL-2.0 | No (community) |
+| MobaXterm | No | No | Not stated | Windows | SSH, SFTP, Telnet, RDP, VNC | Closed | Yes (Mobatek) |
+| SecureCRT | No | No | Not stated | Windows, macOS, Linux | SSH, Telnet, SFTP, RDP | Closed | Yes (VanDyke Software) |
+| XPipe | Yes | No | Not stated | Windows, macOS, Linux | SSH, RDP, VNC, Kubernetes | Open core, Apache-2.0 | Yes (XPipe UG) |
+| Electerm | No | No | Not stated | Windows, macOS, Linux, phone, web | SSH, SFTP, Telnet, RDP, VNC, HTTP | MIT | No (community) |
+| Remmina | No | No | SSH host-key checks | Linux | RDP, VNC, SSH, SFTP, HTTP | GPL-2.0-or-later | No (community) |
+| 1Remote | No: passwords only obfuscated | No | Not stated | Windows | RDP, SSH, VNC, Telnet, SFTP | GPL-3.0 | No (community) |
+| Tabby | No | No | Not stated | Windows, macOS, Linux, web | SSH, SFTP, Telnet | MIT | No (community) |
+| Apache Guacamole | Server-side | No | Not stated | Web (self-hosted server) | RDP, VNC, SSH, Telnet, Kubernetes, SFTP | Apache-2.0 | No (community) |
+| Teleport | Stores no secrets | Yes, as an access platform | Short-lived certificates | Windows, macOS, Linux, web | SSH, RDP, Kubernetes, SQL, HTTP | AGPL-3.0 source, commercial binaries | Yes (Gravitational) |
+
+Each rival's row comes from its own site, documentation, pricing page or repository, read on
+18 December 2026. *Not stated* means those pages say nothing about it, not that the app has no
+such defence. *Corporate support* means a company makes and sells the app. Where Ony trails:
+there is no phone app, no sync or team vault, and no Telnet or serial.
 
 ## Coming from mRemoteNG or mRemoteNXT
 
