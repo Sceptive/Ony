@@ -44,7 +44,6 @@ use crate::editor::Editor;
 use crate::prefs::{Prefs, SavedItem, SavedSessions};
 use crate::startup::{self, Created, Loaded};
 use crate::strings::{t, tf};
-use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::theme::ui;
 use crate::tools;
 
@@ -72,7 +71,8 @@ pub(crate) fn protocol_label(protocol: &str) -> String {
 pub(crate) const DEFAULT_PANEL: &str = "General";
 
 pub(crate) enum Body {
-    Terminal(Entity<TerminalView>),
+    /// Terminals: nested tabs of split panes, one session each.
+    Terminal(crate::terminal_deck::Deck),
     Rdp(Entity<crate::rdp_view::RdpView>),
     Vnc(Entity<crate::vnc_view::VncView>),
     /// An HTTP or HTTPS page.
@@ -136,6 +136,16 @@ pub(crate) struct OpenTab {
 }
 
 impl OpenTab {
+    /// The host key ssh refused for this tab: its pane's, the focused pane first.
+    pub(crate) fn host_key(&self, _cx: &App) -> Option<(Option<u64>, ony_ssh::host_keys::Changed)> {
+        if let Body::Terminal(deck) = &self.body {
+            let focused = deck.focused();
+            let found = std::iter::once(focused).chain(deck.panes.iter()).find(|p| p.host_key_changed.is_some())?;
+            return Some((Some(found.id), found.host_key_changed.clone()?));
+        }
+        self.host_key_changed.clone().map(|c| (None, c))
+    }
+
     fn files(&self) -> Option<&Entity<crate::files_view::FilesView>> {
         match &self.body {
             Body::Files(view) => Some(view),
@@ -212,6 +222,10 @@ pub struct Workspace {
     pub(crate) tabs: Vec<OpenTab>,
     pub(crate) active: Option<u64>,
     next_tab: u64,
+    /// Terminal panes' ids, apart from the tabs' so that those stay as they were.
+    pub(crate) next_pane: std::cell::Cell<u64>,
+    /// Saved layouts of tabs being reopened, by connection: applied as each opens.
+    pub(crate) restoring: HashMap<NodeId, crate::prefs::SavedLayout>,
     /// The tab each panel was last showing.
     last_in_panel: HashMap<String, u64>,
     /// The tabs by when they were last shown, the latest first, for the switcher.
@@ -229,8 +243,8 @@ pub struct Workspace {
     pub(crate) last_input: Instant,
     pub(crate) lock_watch: Option<Task<()>>,
 
-    paths: Arc<Paths>,
-    asks: mpsc::UnboundedSender<(Ask, u64)>,
+    pub(crate) paths: Arc<Paths>,
+    pub(crate) asks: mpsc::UnboundedSender<(Ask, u64)>,
     pub(crate) pending: Vec<Pending>,
     pub(crate) answer: Entity<InputState>,
     answer_masked: bool,
@@ -270,7 +284,9 @@ pub struct Workspace {
     certificate_names: Vec<Task<()>>,
 
     title_shown: String,
-    _subscriptions: Vec<Subscription>,
+    pub(crate) _subscriptions: Vec<Subscription>,
+    /// Where the active tab's terminals were last drawn, for moving between them.
+    pub(crate) deck_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Writes where the window is once it has stopped moving; replaced by each move.
     frame_save: Option<Task<()>>,
     /// How wide the connections list is: dragged by its edge, and kept for the next window.
@@ -423,6 +439,8 @@ impl Workspace {
             tabs: Vec::new(),
             active: None,
             next_tab: 1,
+            next_pane: std::cell::Cell::new(1 << 32),
+            restoring: HashMap::new(),
             last_in_panel: HashMap::new(),
             recent: Vec::new(),
             switcher: None,
@@ -454,6 +472,7 @@ impl Workspace {
             saving_quick: None,
             title_shown: String::new(),
             _subscriptions: subs,
+            deck_bounds: Default::default(),
             frame_save: None,
             sidebar_width: px(Prefs::global(cx).sidebar_width()),
             sidebar_save: None,
@@ -838,7 +857,11 @@ impl Workspace {
             .iter()
             .filter_map(|t| match (t.source, &t.kind) {
                 (Source::File(n), Kind::Connection { sftp }) => {
-                    Some(SavedItem { node_id: id(n)?, sftp: *sftp, panel: t.panel.clone() })
+                    let layout = match &t.body {
+                        Body::Terminal(deck) => deck.saved(),
+                        _ => None,
+                    };
+                    Some(SavedItem { node_id: id(n)?, sftp: *sftp, panel: t.panel.clone(), layout })
                 }
                 _ => None,
             })
@@ -866,14 +889,17 @@ impl Workspace {
         }
         let Some(state) = Prefs::global(cx).saved_sessions(&path) else { return };
         let Some(doc) = &self.doc else { return };
-        let wanted: Vec<(NodeId, bool)> = state
+        let wanted: Vec<(NodeId, bool, Option<crate::prefs::SavedLayout>)> = state
             .items
             .iter()
-            .filter_map(|i| Some((doc.cons().find_by_id(&i.node_id)?, i.sftp)))
-            .filter(|(n, _)| doc.cons().get(*n).is_some_and(|x| !x.is_container()))
+            .filter_map(|i| Some((doc.cons().find_by_id(&i.node_id)?, i.sftp, i.layout.clone())))
+            .filter(|(n, ..)| doc.cons().get(*n).is_some_and(|x| !x.is_container()))
             .collect();
         let mut selected = None;
-        for (node, sftp) in wanted {
+        for (node, sftp, layout) in wanted {
+            if let Some(layout) = layout.filter(|_| !sftp) {
+                self.restoring.insert(node, layout);
+            }
             self.open(node, sftp, window, cx);
             let is_selected = state.selected_node_id.as_deref() == doc_id(self.doc.as_ref(), node).as_deref()
                 && sftp == state.selected_sftp;
@@ -1152,6 +1178,13 @@ impl Workspace {
         let Some((name, panel, body, started)) = self.start(source, sftp, tab, window, cx) else { return };
         let id = self.next_tab;
         self.push_tab(name, panel, source, Kind::Connection { sftp }, body, started, window, cx);
+        // A tab reopened with its splits: the other panes start now, while the passwords
+        // from managers are still at hand.
+        if let Source::File(node) = source {
+            if let Some(layout) = self.restoring.remove(&node).filter(|_| !sftp) {
+                self.apply_layout(id, &layout, window, cx);
+            }
+        }
         self.watch_tab(id, window, cx);
     }
 
@@ -1208,17 +1241,9 @@ impl Workspace {
             let view = cx.new(|cx| crate::files_view::FilesView::new(source, title, here, window, cx));
             return Some((name, panel, Body::Files(view), None));
         }
-        let asks = self.asks.clone();
-        let started = connect::start(doc, node, &self.paths, move |ask| {
-            let _ = asks.unbounded_send((ask, tab));
-        });
-        Some(match started {
-            Ok(mut started) => {
-                let command = std::mem::take(&mut started.command);
-                let view = cx.new(|cx| TerminalView::new(command, cx));
-                (name, panel, Body::Terminal(view), Some(started))
-            }
-            Err(e) => (name, panel, Body::Message(e.to_string()), None),
+        Some(match self.start_terminal(tab, source, &Kind::Connection { sftp }, cx) {
+            Ok(pane) => (name, panel, Body::Terminal(crate::terminal_deck::Deck::new(pane)), None),
+            Err(e) => (name, panel, Body::Message(e), None),
         })
     }
 
@@ -1418,22 +1443,11 @@ impl Workspace {
             ));
             return;
         }
-        let Some(Body::Terminal(view)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) else { return };
-        let view = view.clone();
-        self._subscriptions.push(cx.subscribe(&view, move |w, view, event: &TerminalEvent, cx| match event {
-            TerminalEvent::Exited => {
-                // A refused host key is said in the tab, which stays open to say it.
-                let changed = view.read(cx).screen().and_then(|s| ony_ssh::host_keys::changed(&s.text()));
-                if let Some(tab) = w.tabs.iter_mut().find(|t| t.id == id) {
-                    tab.host_key_changed = changed.clone();
-                }
-                if changed.is_none() && Prefs::global(cx).close_tab_on_disconnect() {
-                    w.close_id(id, cx);
-                }
-                cx.notify();
-            }
-            TerminalEvent::Title => cx.notify(),
-        }));
+        let Some(Body::Terminal(deck)) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.body) else { return };
+        let panes: Vec<_> = deck.panes.iter().map(|p| (p.id, p.view.clone())).collect();
+        for (pane, view) in panes {
+            self.watch_pane(id, pane, &view, window, cx);
+        }
     }
 
     /// What a file manager's tab cannot do itself, for want of the connection file: say which
@@ -1623,17 +1637,24 @@ impl Workspace {
 
     fn reconnect_now(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
+        // Several terminals, with the same settings: only the one with the keyboard, in its
+        // place. Changed settings start all of them again, as a new tab would.
+        if let (Body::Terminal(deck), false) = (&tab.body, tab.stale) {
+            if deck.panes.len() > 1 {
+                let pane = deck.focused().id;
+                return self.restart_panes(id, &[pane], window, cx);
+            }
+        }
         let (source, kind) = (tab.source, tab.kind.clone());
         let fresh = match &kind {
             Kind::Connection { sftp } => self.start(source, *sftp, id, window, cx).map(|(_, _, b, s)| (b, s)),
-            Kind::Tool { line, values } => {
-                let password = self.password_of(source);
-                Some((
-                    Body::Terminal(cx.new(|cx| TerminalView::new(tools::command(line, values, &password), cx))),
-                    None,
-                ))
-            }
-            Kind::Shell => Some((Body::Terminal(cx.new(|cx| TerminalView::new(shell_command(), cx))), None)),
+            other => Some((
+                match self.start_terminal(id, source, other, cx) {
+                    Ok(pane) => Body::Terminal(crate::terminal_deck::Deck::new(pane)),
+                    Err(e) => Body::Message(e),
+                },
+                None,
+            )),
         };
         let Some((body, started)) = fresh else { return };
         self.pending.retain(|p| p.tab != id);
@@ -1652,7 +1673,7 @@ impl Workspace {
     /// Takes the key ssh refused out of Ony's known_hosts and connects again, so that ssh asks
     /// about the key the machine offers now.
     pub(crate) fn forget_host_key(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(changed) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.host_key_changed.clone()) else {
+        let Some((pane, changed)) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.host_key(cx)) else {
             return;
         };
         if let Err(e) = ony_ssh::host_keys::forget(&self.paths.data.join("known_hosts"), &changed.host) {
@@ -1660,7 +1681,10 @@ impl Workspace {
             cx.notify();
             return;
         }
-        self.reconnect(id, window, cx);
+        match pane {
+            Some(pane) => self.restart_panes_gated(id, vec![pane], window, cx),
+            None => self.reconnect(id, window, cx),
+        }
     }
 
     /// Whether a password may be on screen: the new master password's notice, a dialog (the
@@ -1688,14 +1712,14 @@ impl Workspace {
 
     /// Opens a local shell, for trying the terminal without a file.
     pub fn open_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| TerminalView::new(shell_command(), cx));
         let id = self.next_tab;
+        let Ok(pane) = self.start_terminal(id, Source::Local, &Kind::Shell, cx) else { return };
         self.push_tab(
             "Shell".into(),
             DEFAULT_PANEL.into(),
             Source::Local,
             Kind::Shell,
-            Body::Terminal(view),
+            Body::Terminal(crate::terminal_deck::Deck::new(pane)),
             None,
             window,
             cx,
@@ -1703,7 +1727,7 @@ impl Workspace {
         self.watch_tab(id, window, cx);
     }
 
-    fn password_of(&self, source: Source) -> String {
+    pub(crate) fn password_of(&self, source: Source) -> String {
         let (doc, node) = match source {
             Source::File(n) => (self.doc.as_ref(), n),
             Source::Quick(n) => (self.quick_doc.as_ref(), n),
@@ -1739,22 +1763,16 @@ impl Workspace {
         let Some(doc) = &self.doc else { return };
         let line = tools::substitute(&tool.command_line);
         let values = tools::Macros::of(doc, node);
-        let password = self.password_of(Source::File(node));
         let name =
             title.unwrap_or_else(|| format!("{}: {}", tool.name, doc.cons().get(node).map(|n| n.name()).unwrap_or("")));
         let panel = panel_of(doc.cons(), node);
-        let view = cx.new(|cx| TerminalView::new(tools::command(&line, &values, &password), cx));
         let id = self.next_tab;
-        self.push_tab(
-            name,
-            panel,
-            Source::File(node),
-            Kind::Tool { line, values },
-            Body::Terminal(view),
-            None,
-            window,
-            cx,
-        );
+        let kind = Kind::Tool { line, values };
+        let body = match self.start_terminal(id, Source::File(node), &kind, cx) {
+            Ok(pane) => Body::Terminal(crate::terminal_deck::Deck::new(pane)),
+            Err(e) => Body::Message(e),
+        };
+        self.push_tab(name, panel, Source::File(node), kind, body, None, window, cx);
         self.watch_tab(id, window, cx);
     }
 
@@ -2172,8 +2190,8 @@ impl Workspace {
         self.recent.retain(|r| *r != id);
         self.recent.insert(0, id);
         match &tab.body {
-            Body::Terminal(view) => {
-                let focus = view.read(cx).focus_handle().clone();
+            Body::Terminal(deck) => {
+                let focus = deck.focused().view.read(cx).focus_handle().clone();
                 window.focus(&focus, cx);
             }
             Body::Rdp(view) => {
@@ -2346,8 +2364,8 @@ impl Workspace {
     /// What a tab shows: its name, or the terminal's own title with it when the setting is on.
     pub(crate) fn tab_label(&self, tab: &OpenTab, cx: &App) -> SharedString {
         if Prefs::global(cx).update_tab_title_from_terminal() {
-            if let Body::Terminal(v) = &tab.body {
-                if let Some(title) = v.read(cx).title().filter(|t| !t.trim().is_empty()) {
+            if let Body::Terminal(deck) = &tab.body {
+                if let Some(title) = deck.focused().view.read(cx).title().filter(|t| !t.trim().is_empty()) {
                     if title.contains(tab.name.as_ref()) {
                         return title.to_owned().into();
                     }
@@ -2422,7 +2440,7 @@ impl Workspace {
             return self.close_window(&CloseWindow, window, cx);
         }
         if let Some(id) = self.active {
-            self.close_asking(id, window, cx);
+            self.close_focused(id, window, cx);
         }
     }
 
@@ -2447,6 +2465,12 @@ impl Workspace {
     fn on_ask(&mut self, ask: Ask, tab: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.iter().any(|t| t.id == tab) {
             self.active = Some(tab);
+        }
+        // Several terminals in the tab: the one whose ssh asks is shown.
+        if let Some((pane, _)) = &ask.pane {
+            if let Some(Body::Terminal(deck)) = self.tabs.iter_mut().find(|t| t.id == tab).map(|t| &mut t.body) {
+                deck.focus(*pane);
+            }
         }
         self.remember_answer = false;
         self.pending.push(Pending { ask, tab });
@@ -2542,8 +2566,11 @@ impl Workspace {
             // In the file manager only the pane: the other one may be at work.
             if let Some((pane, _)) = p.ask.pane {
                 self.pending.retain(|q| q.tab != p.tab || q.ask.pane.as_ref().map(|(id, _)| *id) != Some(pane));
-                if let Some(Body::Files(view)) = self.tabs.iter().find(|t| t.id == p.tab).map(|t| &t.body) {
-                    view.clone().update(cx, |v, cx| v.give_up(pane, cx));
+                match self.tabs.iter().find(|t| t.id == p.tab).map(|t| &t.body) {
+                    Some(Body::Files(view)) => view.clone().update(cx, |v, cx| v.give_up(pane, cx)),
+                    // A terminal's: that pane goes, and the tab with its last one.
+                    Some(Body::Terminal(_)) => self.close_pane(p.tab, pane, window, cx),
+                    _ => {}
                 }
             } else {
                 self.close_id(p.tab, cx);
@@ -2560,8 +2587,8 @@ impl Workspace {
         if !self.pending.is_empty() {
             // Another question waits (the next hop's password, say): it gets the keyboard.
             self.answer.update(cx, |s, cx| s.focus(window, cx));
-        } else if let Some(Body::Terminal(view)) = self.active_tab().map(|t| &t.body) {
-            let focus = view.read(cx).focus_handle().clone();
+        } else if let Some(Body::Terminal(deck)) = self.active_tab().map(|t| &t.body) {
+            let focus = deck.focused().view.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         } else if let Some(Body::Files(view)) = self.active_tab().map(|t| &t.body) {
             let focus = view.read(cx).focus_handle().clone();
@@ -2585,8 +2612,8 @@ impl Workspace {
     /// Types into the active tab's terminal. For the screenshot tool and tests.
     #[allow(dead_code)]
     pub fn type_into_active(&self, text: &str, cx: &mut Context<Self>) {
-        if let Some(OpenTab { body: Body::Terminal(v), .. }) = self.active_tab() {
-            v.read(cx).type_text(text);
+        if let Some(OpenTab { body: Body::Terminal(deck), .. }) = self.active_tab() {
+            deck.focused().view.read(cx).type_text(text);
         }
     }
 
@@ -3212,7 +3239,7 @@ impl Workspace {
             return self.render_lock_pane(cx);
         }
         let body = self.render_body(cx);
-        if let Some((id, changed)) = self.active_tab().and_then(|t| Some((t.id, t.host_key_changed.clone()?))) {
+        if let Some((id, changed)) = self.active_tab().and_then(|t| Some((t.id, t.host_key(cx)?.1))) {
             return div()
                 .size_full()
                 .flex()
@@ -3278,26 +3305,7 @@ impl Workspace {
 
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         match self.active_tab() {
-            Some(OpenTab { body: Body::Terminal(view), id, .. }) => {
-                let id = *id;
-                let ended = view.read(cx).exited();
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(div().flex_1().overflow_hidden().child(view.clone()))
-                    .when(ended, |d| {
-                        d.child(
-                            div().flex().justify_end().px_2().py_1().child(
-                                Button::new("reconnect")
-                                    .small()
-                                    .label(t("Ony.Tab.Reconnect"))
-                                    .on_click(cx.listener(move |w, _, window, cx| w.reconnect(id, window, cx))),
-                            ),
-                        )
-                    })
-                    .into_any_element()
-            }
+            Some(OpenTab { body: Body::Terminal(deck), id, .. }) => self.render_deck(*id, deck, cx),
             Some(OpenTab { body: Body::Rdp(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
             Some(OpenTab { body: Body::Vnc(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
             Some(OpenTab { body: Body::Web(view), .. }) => div().size_full().child(view.clone()).into_any_element(),
@@ -3432,7 +3440,17 @@ fn tilde(dir: &Path) -> String {
     }
 }
 
-fn shell_command() -> ony_term::Command {
+#[cfg(test)]
+thread_local! {
+    /// What a local shell runs in a test, in place of the person's shell.
+    pub(crate) static TEST_SHELL: std::cell::RefCell<Option<ony_term::Command>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn shell_command() -> ony_term::Command {
+    #[cfg(test)]
+    if let Some(command) = TEST_SHELL.with(|s| s.borrow().clone()) {
+        return command;
+    }
     let shell = if cfg!(windows) {
         std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())
     } else {
@@ -3473,6 +3491,24 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::save_as))
             .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(|w, _: &crate::app::NewTerminalTab, window, cx| w.new_nested_tab(window, cx)))
+            .on_action(cx.listener(|w, _: &crate::app::SplitLeft, window, cx| {
+                w.split_active(ony_term::layout::Side::Left, window, cx)
+            }))
+            .on_action(cx.listener(|w, _: &crate::app::SplitRight, window, cx| {
+                w.split_active(ony_term::layout::Side::Right, window, cx)
+            }))
+            .on_action(cx.listener(|w, _: &crate::app::SplitUp, window, cx| {
+                w.split_active(ony_term::layout::Side::Up, window, cx)
+            }))
+            .on_action(cx.listener(|w, _: &crate::app::SplitDown, window, cx| {
+                w.split_active(ony_term::layout::Side::Down, window, cx)
+            }))
+            .on_action(cx.listener(|w, _: &crate::app::ClosePane, window, cx| {
+                if let Some(id) = w.active_deck().map(|(id, _)| id) {
+                    w.close_focused(id, window, cx);
+                }
+            }))
             .on_action(cx.listener(|w, _: &SaveTabAsConnection, window, cx| {
                 if let Some(id) = w.active {
                     w.save_tab_as_connection(id, window, cx);

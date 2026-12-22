@@ -33,6 +33,7 @@ mod ssh_import;
 mod startup;
 mod strings;
 mod switcher;
+mod terminal_deck;
 mod terminal_view;
 mod theme;
 mod tools;
@@ -46,6 +47,8 @@ mod workspace;
 
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod terminal_deck_tests;
 #[cfg(test)]
 mod ui_tests;
 #[cfg(test)]

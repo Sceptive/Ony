@@ -320,6 +320,7 @@ file.
 - **The terminal.** Alacritty's engine, with:
   - selection by word and by line, copy on select, bracketed paste, and a right-click menu
     with Copy and Paste;
+  - nested tabs and split panes (see [Terminal tabs and splits](#terminal-tabs-and-splits));
   - mouse reporting and IME;
   - 10,000 lines of scrollback and zoom;
   - six colour themes.
@@ -327,6 +328,49 @@ file.
   public keys for you.
 - **Importing SSH config.** *File › Import SSH Configuration* turns `~/.ssh/config` (with its
   `Include`s) into connections. Keys come along, and `ProxyJump` becomes a jump-host chain.
+
+### Terminal tabs and splits
+
+<p align="center">
+  <img src="docs/media/terminal-split.gif" alt="A shell tab split right, then down, then given a second nested tab" width="85%">
+</p>
+
+A terminal tab (a local shell, an SSH connection or an external tool) holds more than one
+terminal:
+
+- **New Terminal Tab** adds a tab nested under it, in a second row of tabs. The row appears
+  once there are two, with **+** for another.
+- **Split Left, Right, Up and Down** give half of the terminal with the keyboard to a new one
+  on that side. A split can be split again, in any direction.
+- **Each new terminal is a session of its own,** running what the tab runs: another shell, or
+  another login to the same connection, with its password or password manager read again.
+  When ssh asks something, the question names the connection and the pane that asks comes to
+  the front. Cancel ends only that pane.
+- **Drag a divider** to resize, double-click it to share the space equally again. Click a pane,
+  or move between panes with the keyboard, to give it the keyboard; it is outlined.
+- **Closing.** The Close Tab shortcut closes the pane with the keyboard first, then the nested
+  tab with its last pane, then the window's tab with its last terminal. Reconnect starts again
+  only the pane that ended.
+- **Restored.** Reopened tabs come back with their nested tabs and splits. Releases before
+  this one reopen them as one terminal.
+- At most 16 terminals per tab.
+
+| | macOS | Linux and Windows |
+|---|---|---|
+| New Terminal Tab | ⌘T | Ctrl+Shift+T |
+| Split Right | ⌘D | Ctrl+Shift+D |
+| Split Down | ⇧⌘D | Ctrl+Shift+E |
+| Split Left, Split Up | menu only | menu only |
+| Move to the pane left, right, above, below | ⌥⌘ and the arrows | Ctrl+Alt and the arrows |
+| Next and previous terminal tab | ⌃Tab, ⌃⇧Tab | Ctrl+Alt+PageDown, Ctrl+Alt+PageUp |
+| Close Pane | the Close Tab shortcut | the Close Tab shortcut |
+
+The commands are also in **View** and in the terminal's right-click menu, and every shortcut
+can be changed in **Settings › General**.
+
+<p align="center">
+  <img src="docs/media/terminal-split.png" alt="A shell tab with two nested tabs: a deploy log on the left, a server list top right and a file listing bottom right" width="85%">
+</p>
 
 ## File manager: SFTP in two panes
 

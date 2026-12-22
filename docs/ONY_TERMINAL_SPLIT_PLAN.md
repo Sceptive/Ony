@@ -1,6 +1,7 @@
 # Terminal tabs and split panes: the plan
 
-Written 2026-12-21. Not started.
+Written 2026-12-21. Built on 2026-12-21 (branch `feat/term-split`): see
+[As built](#as-built) for where the build differs from this plan.
 
 ## What it is
 
@@ -188,3 +189,22 @@ On 2026-12-21:
 4. **Typing into every pane at once** is not part of this plan.
 5. **A split runs the same connection** as the pane it came from. Splitting into a different
    connection is not wanted.
+
+## As built
+
+What changed from the design above while it was built:
+
+- **Closing a pane does not ask first.** Closing a terminal tab never asked (only the file
+  manager asks, for transfers that would stop), so neither do Close Pane and the Close Tab
+  shortcut; the "closing asks" test was not written.
+- **ssh's questions stay in the tab's bar**, which names the connection, and the pane that
+  asks takes the keyboard. Cancel ends only that pane (`Ask::pane`). There is no per-pane bar.
+- **The commands are in View** and in the terminal's right-click menu; Ony has no Shell menu,
+  and the window's tab has no menu of its own yet.
+- **Keys off macOS:** Split Down is Ctrl-Shift-E, and the nested tabs are Ctrl-Alt-PageDown and
+  Ctrl-Alt-PageUp (Ctrl-Tab is the switcher there). Split Left and Split Up have no key by
+  default. All of them can be changed in Settings, like the other shortcuts.
+- **Saved:** `SavedItem.layout`, optional, with each nested tab's tree as text (`p`,
+  `r0.500(p,p)`, `c…`). Older releases skip it and reopen one terminal; this release reads
+  older preferences as one terminal.
+

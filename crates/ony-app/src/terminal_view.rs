@@ -643,7 +643,7 @@ impl Render for TerminalView {
 }
 
 /// The menu of a right click (or Shift-F10): Copy, when something is selected, and Paste, when
-/// the clipboard holds text. A program that takes the mouse (htop, vim) gets the right click
+/// the clipboard holds text; then the nested tab and the splits. A program that takes the mouse (htop, vim) gets the right click
 /// instead, unless Shift is held, as for selecting.
 fn context_menu(
     view: WeakEntity<TerminalView>,
@@ -655,9 +655,18 @@ fn context_menu(
             .and_then(|v| v.read(cx).session.as_ref().and_then(Session::selection_text))
             .is_some_and(|t| !t.is_empty());
         let pastable = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
+        // The splits go to the workspace, which knows the tab this terminal is in.
         menu.action_context(focus.clone())
             .menu_with_disabled(t("Ony.Menu.Copy"), Box::new(Copy), !selected)
             .menu_with_disabled(t("Ony.Menu.Paste"), Box::new(Paste), !pastable)
+            .separator()
+            .menu(t("Ony.Terminal.NewTab"), Box::new(crate::app::NewTerminalTab))
+            .menu(t("Ony.Terminal.SplitLeft"), Box::new(crate::app::SplitLeft))
+            .menu(t("Ony.Terminal.SplitRight"), Box::new(crate::app::SplitRight))
+            .menu(t("Ony.Terminal.SplitUp"), Box::new(crate::app::SplitUp))
+            .menu(t("Ony.Terminal.SplitDown"), Box::new(crate::app::SplitDown))
+            .separator()
+            .menu(t("Ony.Terminal.ClosePane"), Box::new(crate::app::ClosePane))
     }
 }
 

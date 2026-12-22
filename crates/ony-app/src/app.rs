@@ -48,6 +48,12 @@ actions!(
         SendCtrlAltDel,
         ToggleVncScale,
         ToggleVncViewOnly,
+        NewTerminalTab,
+        SplitLeft,
+        SplitRight,
+        SplitUp,
+        SplitDown,
+        ClosePane,
     ]
 );
 
@@ -260,6 +266,14 @@ pub fn set_menus(cx: &mut App) {
                 // A VNC tab with the keyboard: for the open tab only.
                 MenuItem::action(t("Context.VNCScale"), ToggleVncScale),
                 MenuItem::action(t("Context.VNCViewOnly"), ToggleVncViewOnly),
+                MenuItem::separator(),
+                // A terminal tab: its nested tabs and splits.
+                MenuItem::action(t("Ony.Terminal.NewTab"), NewTerminalTab),
+                MenuItem::action(t("Ony.Terminal.SplitLeft"), SplitLeft),
+                MenuItem::action(t("Ony.Terminal.SplitRight"), SplitRight),
+                MenuItem::action(t("Ony.Terminal.SplitUp"), SplitUp),
+                MenuItem::action(t("Ony.Terminal.SplitDown"), SplitDown),
+                MenuItem::action(t("Ony.Terminal.ClosePane"), ClosePane),
             ],
             disabled: false,
         },

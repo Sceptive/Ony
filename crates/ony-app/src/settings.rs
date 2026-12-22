@@ -241,6 +241,31 @@ impl SettingsView {
         true
     }
 
+    /// The terminals' nested tabs and splits: one row each, the note on the first.
+    fn terminal_shortcut_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        use crate::shortcuts::*;
+        let rows: [(&str, &'static Shortcut); 11] = [
+            ("Ony.Terminal.NewTab", &NEW_TERMINAL_TAB),
+            ("Ony.Terminal.SplitLeft", &SPLIT_LEFT),
+            ("Ony.Terminal.SplitRight", &SPLIT_RIGHT),
+            ("Ony.Terminal.SplitUp", &SPLIT_UP),
+            ("Ony.Terminal.SplitDown", &SPLIT_DOWN),
+            ("Ony.Terminal.FocusLeft", &FOCUS_LEFT),
+            ("Ony.Terminal.FocusRight", &FOCUS_RIGHT),
+            ("Ony.Terminal.FocusUp", &FOCUS_UP),
+            ("Ony.Terminal.FocusDown", &FOCUS_DOWN),
+            ("Ony.Terminal.NextTab", &NEXT_NESTED),
+            ("Ony.Terminal.PreviousTab", &PREVIOUS_NESTED),
+        ];
+        rows.into_iter()
+            .enumerate()
+            .map(|(i, (label, shortcut))| {
+                let note = if i == 0 { t("Ony.Settings.TerminalShortcutsNote") } else { "" };
+                self.shortcut_row(t(label), shortcut, note, cx)
+            })
+            .collect()
+    }
+
     /// A shortcut's row: what it is now (a click records a new one) and Default.
     fn shortcut_row(
         &self,
@@ -274,7 +299,7 @@ impl SettingsView {
                         })),
                 )
             });
-        row(label.to_owned(), control, Some(note), cx)
+        row(label.to_owned(), control, Some(note).filter(|n| !n.is_empty()), cx)
     }
 
     fn add_row(&mut self, tool: ExternalTool, window: &mut Window, cx: &mut Context<Self>) {
@@ -458,6 +483,7 @@ impl SettingsView {
                 t("Ony.Settings.ReconnectShortcutNote"),
                 cx,
             ))
+            .children(self.terminal_shortcut_rows(cx))
             .child(row(
                 "",
                 toggle("save-db-queries", t("Ony.Settings.SaveDbQueries"), "saveDbQueries", true, cx),
