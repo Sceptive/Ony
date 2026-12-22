@@ -1,0 +1,997 @@
+{
+ "folders": [
+  {
+   "created": "2026-12-22T01:21:02+00:00",
+   "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "folder_parent_id": null,
+   "id": "b21d1b77-f51f-4f6a-9659-191639829d15",
+   "modified": "2026-12-22T01:21:02+00:00",
+   "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "name": "Servers",
+   "personal": true
+  }
+ ],
+ "metadata_keys": [
+  {
+   "armored_key": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQGNBGsp0H0BDAC4dTu6oyJbzGLG/oH+jAQc9XLQMV8wIvoz9M1N/OkHk005wRtH\nKw9H4zaSDZe8DHdC6wHZZNpJlvVoMsTziCv4hTElC4bcU8+WdyMrUF08FHLTwyed\ny0nfx4zAHrmp0GAr2a9eM+ra50PusEInol+9EYSyOz/wkAPFU5eadmDhYq6m7xBO\nqbF9GcMvNQcJqSNwc6mGIlcXq8rNo/E8r3BppJBmE16KsRp337LQcXYUsp3sLOXe\ngFwqf+V9oGomO+Lc/CyBgkH71vCwMtYgr52G8giUxpZdDoTrZn2Aj5BUGc2wxBsi\nXXVVKuFQeQXNE9gBTd9OQChof0ygBFUv+zHxWV53umH8//CjSXsmVfWi5lF7Rr6o\nluKg/XLzQQa8bnOfaAvFJxGw2z4BY5eL8BIxlsv++BQFVik/47bYpi7i5BP2VpM4\ncY1a7RQV7CBWS8mj2u4/Gw/orSawKdxFg8AdkzhsvyZSxadMDYaY/OwD/4fR96AR\na/+5JENu/yfFSDkAEQEAAbQtUGFzc2JvbHQgTWV0YWRhdGEgS2V5IDxuby1yZXBs\neUBwYXNzYm9sdC5jb20+iQHmBBMBCABQFiEENzPUK9RINWMOTi22DjL8JoyYTUYF\nAmsp0H0bFIAAAAAABAAObWFudTIsMi41KzEuMTIsMCwzAhsPBAsJCAcDFQoIBBYC\nAQACHgUCF4AACgkQDjL8JoyYTUbRFAv/TnZirqSJcsAoYQnrfW9OsmNm8sDPZzn+\noMKhpjKFrcjwdXMarm/nE+NnFyw9SX7IVfGg7NlIfNuEbbs0VVrTV4hD1mkIALr1\n9bYB4inzso3nV2CM5/1b84NoQ139FqBLfNwy/DbAPpqUV6Wj20yC7t0lFvLfdWhY\nnVm43FlYXEOb4XRWujE+DxniWuY9HMcY1siXJCnFTTzDRp5EYkmFmrSD3QZCQV4s\n45dFiYX2SpYwRjWEfJPLBRaJGkGVlMOE1qSsRI74o1p2Ird1J4MPE5NXbGBgYKlo\nOyEQpAfrYjnmOlNSJm2NJYaQV8Cgp5P35VeLwJJqIdD3IruXByC6ArnQnu3P9s4A\nuHo2SkCKEcBn7rR6YQC4L2SLVpV2zIBSMVW3FMXs9/NDtcyx9JAlit+oIYFTYMR7\nxDIbQWqcKrXWlwobzKaHhJ6OrSltEVTRiK5uFJHDxyi88Lw3EnaXKr/LwizRq5l6\nC2aOSOXF2sPeGdUnlPung3Us5y8hYLmY\n=HK/C\n-----END PGP PUBLIC KEY BLOCK-----\n",
+   "created": "2026-12-22T01:21:02+00:00",
+   "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "deleted": null,
+   "expired": null,
+   "fingerprint": "3733D42BD44835630E4E2DB60E32FC268C984D46",
+   "id": "11a6b0c8-ef2d-4305-87ed-115111a63350",
+   "metadata_private_keys": [
+    {
+     "created": "2026-12-22T01:21:02+00:00",
+     "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "data": "-----BEGIN PGP MESSAGE-----\n\nhQGMA7HsKvgWVbLQAQv/fV+wJDGqNR/cwZCPbO/veSFptRIjWCtKxdvkM+W5PyWD\nMv0AI/uVTN7/SkOpF+mzSm3S8XerIjVxZtDoISytrPPplm0ZSPo7KaRDChBZVfya\nR1Q2CBJNOQV9de2kYzAx3jI6cCShJic35S9XvxXHvEeJ4hUpF+44OyO90p3hLTRn\ncVxJv+x+XyR+y7i8EtbDCp8ybCfGthumwUbzXqVDVvfEZOGIXkqLO03NcA8T2A6p\n0NTj7YdMs+lboh6GW9ysMIRy5zypok4L8SXJsO5dbdIKC4xblhEcxLHa6H+sRWIZ\nm6eXAZCEr+K2o8t40sLAdPWsBpWQliABffMw9Rqg1r5UN+gcEZ5zhewoHpmEIFBA\njFFqgBvVSUaChwk6Et/6XF4NV4M1b7/+Iz45e9XiOgHRAPo0HuNM7iktj77702Qh\n1isAL7pzmrit7xTUIaJJSaiH5nCPb8YfmNzAUP9t0ygXav1e4DlY8So8CIt0nUhk\nN+ZtMjlSnpuk5tSyyLuU0uoBMat+NGMDHSidFckKprbbYZmJPPNdUv6JrbRh7+Xt\nqsoNmZJhnO1GolzSy2VULLYvFD8WZwZbYZB4evhzeO2xdpa2wUtOVW/gSTNlZfIw\n/yIm16gfU2ghtdw7V2wV08WDooeDLaNR8p3O5X3xRuqJOywehL/ukVvVpgz82xaJ\nniOWomDxN4KB2m/Dw/fpENi/LZvX0n8cs54J1OvV8Sp2hIBXMGKVEtEI8NZqDcK/\nHAK5yttI6rlPJGmmw4aYflQyTsXYDCIsgcnM/dcesi7U2ZdVV/xP+3DqebRx6bRK\nEFlvHr7VEYaopTjR8YBtAA0Hgi6kqAasIFaSHGvmZSSpApinlS2fKFsaoA4Rognp\n91xabw8KIgz62vExjXZpDtPH81niCuMgsY9AgaNYloMsAZOo003RCdgVqpyR7usV\nUdLNyyvu+0AW0olbamKktrAdaGW0i5j2ELuQpEAgO3tHG28Ni6wupHdNZwxCMC1u\nDG/pKwPXfJxIxSvNgp53SJGxyFtU1D8Mu/RuiySMStI0d9gP9MMQ/hdGb4M6kr/I\nnXA6JhQ7BvP3EAVCMXsH37/EJQ7h9nhRcxa5Si3fD2gm89sHX6QixvjtXQvkpwy2\nDWV0Qxq8HnWgX4y1iHHw1XxtBOLHiI06evRBpR/4U9raDEyxkcL5UO5fyQHOwCmP\nzUXZou9aLUrBPGRE8j7sBzmsqgyMcm6gZP3py0cUQ7jz04cSNATA5l9q1H3TZpne\nSh/ChcFzcu3JTSEjGsb1yHOBDBTh7ny0T2wvIzqqerBpJ/1bCg5qzeseQs4fCIkB\n8m8WgMsIOqPe71OTmvtZhNktL4HlexMRf9ihHDbN5rknBN6ao94IqI4zyX8me/Vo\nSyXfnuue5GisrzdnJJjWL7deDcmq2k1PVpNH75Sr0r5E3sB0mkbDo9TEHb6ubfiq\ntHBkvwBiBlzM2esoKqn6blryuEK4Aimoiu3GfPUymLnkGWusKFG5aQWYEvmjDUJn\nYHke/LKlev06U163dGYImZ60wZQsdWN9XQ4Dp7Vjx7vvWTMVlAXCgaH6hARaVPME\nem/lsC5HvJbXa6FsJTqvFoqCMuRqgN7cHhvPzgx+QqKbmi2ni9/d9WvDuMA68lwm\nkS5V0qVmaaaQaq2z2xMLsmPGUA1me1uM/5UOVoJD1eurRV9HiBkti0MoHVH8cZ5u\nPIkCkVeCRzMnL5U/gjV1MsW0gvO5mY86BS/Y5I1X1NKYa146S6D9NzcQSmrESfl8\nPta6ouQnTAV6P3OLjMRug32sOeZpd2cyZEp6aw37GU9IEksFDzM+ln3U3lhQoERs\nOFAShgDC+nRTtKw015WcDdJZ/DRtsi0D6T/iV+vD0oY86htAlIkz4dd6xa6J/J3D\ndfXAuvEMtMFAn+E6ZdtAy5sgcVF/k5iQKBgIz3UT7/O6M/Qkg5VXGy/ax9ktRAmB\nGFpTKgUDLascNlRdtkBPAb1QtsSxO1CafnThm9AIgBNxIKGXMkXjFnh6VTSBuhn4\nGvXjCtIRuWWUv0Fv/5JD02OIjMK+G1iBUDXdLerXzZvOiPF64O8je9An3e4eTMrH\nmwK8sOwRQvb0zqjIl4F+So7CiOZU7UCuUDI+jjp+sUqdGhSMQNbNbaZLjFN0EAI3\nrAclutb+x/kjcudy7/zFN42nhIisg/WTxP6rywQZ/45mQsBhnQPRSfiaJz8xYliU\nqBAUxTEylryLuhbQRic8njw9BT/3SvQdmqdWmVvZ2GLaJBB0K4Yvjd/R5hFOpPs9\nBHExai+9zam1JpDkc8kxeMfbkdb1PcAbH5Ndwis+WLpSknW6BiQruds9nUuuYa12\nfVgGNjjff9xx1NLVPGEhRmFSVn5HIW8ouKk6f/LLrEAzd3uTVCF4kMi7w567Kpbx\n/h45Ll65oo6MSlSiqAPUvZEkD2bhvxh9/aWD5Ec30YdQyPGNU8lAYC3lwx7ojzXf\ncFTONwQ/lv8I8aiRl66TACq5wZIuUSX7dp3ac5lGQnFTUY42rtakEXraqxBTkzCV\npDxtsJd0tVMRf3ifgoHhStzKHpNKq0rilTxLJjV2e1lpqmiHcHXJzk+4xp588+4C\nJRoqVDdA688el7Zs9OdN5MxZCeGlGDXdJ8Za2cX+yoGFWXtA34Mny4TtgyfkHuoR\nRLW4f/S1VsRn3MgSFlzPUU28FXNGeOMWKp/piPfGczLzYuDLtxZ+zbf/JfYDZZwi\nv34dz8i5oR3iIEI49lMsN0LlTY6uG4mSjbHr1xB52yo8e8cYRd9J/zLO7Cg4IvkD\nwYbcydqBls1lNd8nv/fQg3kH7Rq2cPeI2RtBfpwbZlx9It5P4G3M3zV+FF0Mw4eF\njodh5wxDcg0ixquW+yyH/qaBVPx9Icrh2kdybZhuJu4tMeWHfr7Hr9QpZMY2d5Au\nwltMWAA3KPwC+VdwavLZmw0CjTcpsIA3genw7B1VD6DUsgojaKV1pV2dpym78GbX\nhkBOS1NKc2jhdkwBDVz0L1lncq4J5tlEsYi8AEC5VHgFSmx+xJ+afYWb8O+qd4A/\nw9G++uy8TmYMJEW1eVNw47g9u1Z4ej5SDQURgAzINkd4GV5Vz5IYRPCtiB4tOURx\nWmXb4qgP5zjpdT+WFf+IFDPMs5HOVcYmXt7Xgqhu9iSrHTSTK5qZzacrKlB/1vPZ\nE5kuBZc22gtXhECakbbSRaH5iirQI4RA6PsnMJCoXSGRTLkD1OQDjFKu/zkKnvq+\n0ELpivM+FzRkXHfl0UseTL479C/VnkNP0FkttPsXEomqlrbrLfzcZXPICiFJNX30\n0uTQFz19dRX2flAoT6hS0CDJ56B7E1TW2aGzNUeNvqlNakB13tqUdoUKkNuOgH8G\nJ2S69MOBvP7j13zk7WPOx4TIbeDgiJYS/+jfsPAdbDwOHAXRTirXmLQcGKJXz9gf\n8lpAIQQl3q2jL2U+GZjcGjgcrNvLUo+s3z1itCfsCEfiOxvNsZHamRW8UGzC8L+B\n1D9YIvKVmb10n0GazSxszbdEu7kh9xLTf+UC+t0+8nkrcKsr+Gj6U1syKB3xdLN7\ntdsuQZjWPM5qGkjWiB72VFQK7e8d6JxgyxADsjMOjZKWZ/qx4tOVVaAMyoypPx/K\nRp+0n43GZwq0EjzrDgqJnecT1FzshwJp6vI1FcXwC+DgcwjnxZ8yxGaXIq8K0rTo\nE/D4MRIdhCFpHK3ogIDBxUViu380CbFaNAxGKDH2CujXf6yGOsZD3QTkGDjMf4kK\nujEayL2WGESjtsCbCbXhRy8z3tdGOmh1CILWYhmpP0ugCRjzXG7KLRHxMftVmWww\nyg7wG9MkLET4gmmslVg4EdiBFE0vr2rutwvOEjro8v68XwkdnMqVXIg5AWtN5RGa\nifgjekHsBd0o43tormsMAcloK8jZqot/vuiblyPGuYROOpTAyQVNu9zC5kJbaUO9\nXj6bG/rXG4RElHxav28qzxzg22ztHlGvFjfPivrL4QUTuNi/TcZi9w/ZcgE43B0G\nFPNlW5W9OURl+HcC5rkoqFcAXccYlG1vRycNOWppHnToe/HNzFZbVozY145lV+nA\nQY5mgonJURAI36ek/KWmlOcJd5Ce6FChOy9UqGYgfofGiFq2vm3OmJAGlcRmsWR5\nov9SpquOf13fvGvGBIEP6U24CImGVHZC9fN8gN8nWTVv4cIgYKQRhffgxogE0TBh\nmeunELsdTifPOaOID+YRmvukcPecSy+S1vUtanb4FrxZGe4Y1f80lMyADQPsfdL5\nf2zGGwZxrjRkm9eRqdfGfiRR70Rn9zq/8yDBwLSI6EBM5yQXAgzY2pXPNpm3DOVs\nfWC0wdB1A2Bp9uRmQhTSRVdmcwslLKPvw/t8TuN2oUJ1K4B9z9B9L2nuPCSsr2Cd\nbNvIX0upsbklneDtJzig1YozklrQy47zM3XHal0aPqO5+h7uHnhQO+pGnPQvQA==\n=CG7c\n-----END PGP MESSAGE-----\n",
+     "id": "63727f9e-a961-4189-a64c-2ca8ff01f0e6",
+     "metadata_key_id": "11a6b0c8-ef2d-4305-87ed-115111a63350",
+     "modified": "2026-12-22T01:21:02+00:00",
+     "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "user_id": "3e5e31d8-ca11-4bb5-854d-2736cec396cb"
+    }
+   ],
+   "modified": "2026-12-22T01:21:02+00:00",
+   "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb"
+  }
+ ],
+ "resources": [
+  {
+   "created": "2026-12-22T01:21:03+00:00",
+   "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "deleted": false,
+   "expired": null,
+   "folder_parent_id": null,
+   "id": "3381bb8c-219e-4c0c-9f27-144ca815fdb8",
+   "metadata": "-----BEGIN PGP MESSAGE-----\n\nhQGMA7HsKvgWVbLQAQv/QVvQf8qLd8zvBO7PWg+DYb9mrkmKTQcEQ9OY5diUXonw\ndlg253o+/yClmVEPCk9KhqX7xTA0pngARd27X/pOJc3vmy+4k/kajw9Lmypiv7gK\noWYWa/qzmXrE6KgX1OuBxuM9EdViBNKn0d7DJ9ZziLeEX68qg4a6j801h+vQ3Qm8\nRlDwV9++on3pL7TSXMo+HueASao08VrxAIXSpeFbfI+VMfiHUjENHlP6RiN4aa6Q\nvQmGY5p5dz7M49Qo+/SMQl19SzW7ilehcdfolf9NYQy2MQL/OuzqCSioQIBOl7ep\nVQ3EFz9yq0skpQYjDbEDufDhMnk6W1q6bHqLsMj5kS/LDiAjnoWsWaegDKtzqJix\nkxRll6P7lOB31oq04EMk4p/2A2pNoCrSBkp1MZWXThnTr8EHj40Wg3qEz45cpcK3\n6mzR4KdRHdD7dcyOZnCrOafmTUKEvHUoRS6YXb2vak+NXZZ1nkFOdK+q8h3qUXkh\n4H69OiP+w7JbeFtjZdg90ukBcs90RMEBdTVoS5B164St9bJkFscXUpAcsBtlHw25\nEds3kVqcGVjZhMcXtM4OfNxq1s6ZooZWqGmfOTZzNnwR98WyZkod/G0dx7LhKKip\n7JJCT4HSKKJ7eFGICI2wl4BpDPfuOMdzbi26JolQ+U8I2rL2lMYKVihA/+ubLvhv\n5h31JMNyjp9KDOX/31toIaUc83TvO1NT8X6A8yO5vrM61bckobYrVoMwCfDtZxHP\n2sMPkpXeHlZ0E5kNoENUeN4k5AlMQvTxX6sM2vREFVXqdSTrww33r3ivqvaJ5rs1\nGtHBi+0SaesalCAUo04+l26H1Ngkx83dYQCwOWfxiGxB9Y4v31fVzCPWLLGZJ/Zw\n4wvlbUfFAEEPG5vlH8iFor2MhuQ4eP3MdLuQaXEGRJjhA3Ljl1vMzQitO7XDpOGC\n5L7k02pt7AefpzJg3MC99UHlpBb8DxELyi4tcPtxBHYaQqw72QKUT+3WXKsn/82y\nqnaR9Ybqfnf/U3hmIrkBAoQZIGyvpo3C7/C5uDndx7LczOF2JDx0gFaOl6p2oNhk\nyzIepS+XsFrM48iXhyvY+NPRCMQfAoosTiG1p67o1zCKewKxAT3eon71iMAvLCy3\nq/bYMoImJXmf3+37FhVYNFrqBRLFfdzxHGXigpFKLleTA2k6KNZEF8TiK1R4LYi2\nuMAZF/jYMRzgmU0cPwsorH0MJ7ZP5E6jxAE28Mm6uO8pTpC6GtAPc1zw/SqMgtDH\nCb9nPiedGLYWsiN1JK+lby3RN39xAvu51S9HEzTrCFeuPkJhOrnP75fi+1Ao2HD9\nv57QijfrlHWiF0heecwltMy3Du+j2HcbkFyuikeolvt25wiHLN/0h7mm57Z1zc6Q\nfH95uUZkRA4ZXor+BP0qPEULFrOaRAThku78GqSQrmZr8JrxEZqRI9ykYmu6avMM\nKnJDc7txEw4Hby4N3/IOZxq24AEeC9omC7dDfw==\n=kgP6\n-----END PGP MESSAGE-----\n",
+   "metadata_key_id": "233e76f3-4273-4781-82dd-8b01345942ff",
+   "metadata_key_type": "user_key",
+   "modified": "2026-12-22T01:21:03+00:00",
+   "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "personal": true,
+   "resource_type": {
+    "created": "2026-12-22T01:20:49+00:00",
+    "definition": {
+     "resource": {
+      "properties": {
+       "custom_fields": {
+        "items": {
+         "properties": {
+          "id": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "metadata_key": {
+           "anyOf": [
+            {
+             "maxLength": 255,
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "metadata_value": {
+           "anyOf": [
+            {
+             "maxLength": 20000,
+             "type": "string"
+            },
+            {
+             "type": "number"
+            },
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "type": {
+           "enum": [
+            "text",
+            "password",
+            "boolean",
+            "number",
+            "uri"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "type"
+         ],
+         "type": "object"
+        },
+        "maxItems": 128,
+        "type": "array"
+       },
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 10000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "icon": {
+        "properties": {
+         "background_color": {
+          "anyOf": [
+           {
+            "pattern": "^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "type": {
+          "enum": [
+           "keepass-icon-set",
+           "passbolt-icon-set"
+          ],
+          "type": "string"
+         },
+         "value": {
+          "minimum": 0,
+          "type": "integer"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       "name": {
+        "maxLength": 255,
+        "type": "string"
+       },
+       "uris": {
+        "items": {
+         "anyOf": [
+          {
+           "maxLength": 1024,
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "maxItems": 32,
+        "type": "array"
+       },
+       "username": {
+        "anyOf": [
+         {
+          "maxLength": 255,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     },
+     "secret": {
+      "properties": {
+       "custom_fields": {
+        "items": {
+         "properties": {
+          "id": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "secret_key": {
+           "anyOf": [
+            {
+             "maxLength": 255,
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "secret_value": {
+           "anyOf": [
+            {
+             "maxLength": 20000,
+             "type": "string"
+            },
+            {
+             "type": "number"
+            },
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "type": {
+           "enum": [
+            "text",
+            "password",
+            "boolean",
+            "number",
+            "uri"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "type"
+         ],
+         "type": "object"
+        },
+        "maxItems": 128,
+        "type": "array"
+       },
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 50000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "object_type": {
+        "enum": [
+         "PASSBOLT_SECRET_DATA"
+        ],
+        "type": "string"
+       },
+       "password": {
+        "maxLength": 4096,
+        "type": "string"
+       }
+      },
+      "required": [
+       "password"
+      ],
+      "type": "object"
+     }
+    },
+    "deleted": null,
+    "description": "The new default resource type introduced with v5.",
+    "id": "dd1f723d-0d1e-513f-8218-4055dc0530d0",
+    "modified": "2026-12-22T01:20:49+00:00",
+    "name": "Default resource type",
+    "slug": "v5-default"
+   },
+   "resource_type_id": "dd1f723d-0d1e-513f-8218-4055dc0530d0",
+   "secrets": [
+    {
+     "created": "2026-12-22T01:21:03+00:00",
+     "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "data": "-----BEGIN PGP MESSAGE-----\n\nhQGMA7HsKvgWVbLQAQv6A703WHS7QDZxv47Km2KU66wW9Ks33F/nQPxPBA1Q2Ni3\nZ6J/qvuHFmGqEImhpm1pj1pUIxMfO4boZrBQm/4Z+qUpLrhVYJb5BKfp+29r87n+\nYYZjnrosGWIezzW3Wdqd51dqnbufE5bHWMwIyUNvUVZJ/PY37H3PdVQDnOTY/lQC\nEaG7ScfGPCzTdHq7nzDe6S77FD4yvFD4SSd4DDPY9yvOxwmZaYPpXIx/SHZJunTV\nFxE4jPCuZVkQlcMpACeljBBgB3NHOHjhQT8YkD+GhUTOAr6Lya7w7iVeJH19ixa6\nkHpQ6k2USgYQs77Qt2M/GTZw73cOWizKR8KnF6HtN56kKakSIC130IRHEIs77DM7\n1nI9S6v+98ue/86tVEhq5FK2bEAEajoidoS4B70sKL3AWSED4EGvp+rNfC+6rQjZ\noVr5yfGfW843noKzJxCv+/WVTQzGGLmN+VxBtVNDtEwKB2G15x5DbIGPbQdIJY6U\n7R0wOs03UjJ466Xkio870ukB3q/r9reqVZepN3uYbZOW0bnPd52+pHjYQIMt0efd\no5tECNUU2M6xyOcdrwbB/DFczJhi8B7fQ+PuevQ1hIACDmvbRufOScX6oYeFJitq\nqA/nbSoel7o9LXTE0xxqgkr8NpmlAwoHvXpBWW4VDySl3Sv81Om0dN/uB08oqyGr\nVklbYKCwS9vkTeZpvFFvkWDW5s7GKiBwBtWC1BKokG1lkynFi9fvRdkaV91j+esL\neHbZprxzE8lrOT6QVPFs7gwZsSS8M+p4mwNfsCXCIvxv9n/72vpI0F2EcVGGX3AL\nne8gtequ12/98Yjcbx/3sDof8nOteWm2Uu+e8lhDETggtiE2w+K3XglubJtKoqCe\nwXP9iNCwHHUZvqX005yFDvTdWS6YjXIHpzRjM01IN3fBvmZlO45n3ymoVPbzyidE\nJaVSr+kJ0BbbUd7GiFLU3XZgsBnSsxdNdenf7mM58hT+vDpCV6pji11jkYgfYA60\nAI6y4E121it4n1+SJMleFVt4HaEnj+26prK4UHqmwVMtkzFf5bfNQl5Ao/KHDFxM\n64R1omI/2gxRj+7DAxjnbXjnZlmsMiNc4bdyf2/PEgX08/b+agbGAOlRic4UbkJE\nGQSKrhv2Nnj3duTz3KW2DW/XIYrPRi1jA1BAjF5oyEzNP6CRifjVSBsmN6PAfnZW\n/4fLRCkR/O5rDT14JbVTR5zr9xaOzdSa6cR726QvRU4p0jOkBwDzHUnlHYvoNJue\nZkSJzLCoVa8/dkYc+k/BjoqCN0yPfrJlr0bVhjs93KXPZFa+4TINfFjlu+ps4P3v\n8Jke0n4EeWSJMUyKutMbtTtWm7wSmyCrbj1tr4a50/K4/LUHrSZFMHQ=\n=NCcX\n-----END PGP MESSAGE-----\n",
+     "deleted": null,
+     "id": "44569b85-bb74-4f49-b72f-ddcaa601d81f",
+     "modified": "2026-12-22T01:21:03+00:00",
+     "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "resource_id": "3381bb8c-219e-4c0c-9f27-144ca815fdb8",
+     "secret_revision_id": "fe02d147-75f4-436e-9193-09c39dee4dd8",
+     "user_id": "3e5e31d8-ca11-4bb5-854d-2736cec396cb"
+    }
+   ]
+  },
+  {
+   "created": "2026-12-22T01:21:32+00:00",
+   "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "deleted": false,
+   "expired": null,
+   "folder_parent_id": null,
+   "id": "c5320ffc-53ea-4060-858b-45a71ab1a72f",
+   "metadata": "-----BEGIN PGP MESSAGE-----\n\nwcDMA7HsKvgWVbLQAQv+IjF3NBFUcrN/xPIPQEbNHBrkdDu9XnDEs5LQLfkomga/\ntNUqucHprEAgN1GcCQpQXlcySfVmrCNAUylfNcg2b90U0gbLSM8MzAB3mWKhioeu\nK1UtlKHO7K3l2Su0LBzzbwVHbifr9SPE3AlBk0szNrBPosUxNumr2XzQBhdJH0Gx\nurnMFXBEElzztEcNuIxq0uW7QA5TH3fqeM96F8xKFTcTViJLUN5k7FSL6uPAx0Jo\nxi5k5LNgiCtckCUOGinenQGW5Edu96fiiP2zWzmkiezS3YweYDEJzp9d9qlu8Tpc\nHMBh/frFiSfrU1wRXkls8Up9qlmYe8oBJD2eEB36AVeq5HU3eYwKL357eqHiNjFd\nvSg41N0xLrj54vm6P2605BJsPQq2q54ZrzgMjXQfqM36DpzwdUEsAPf9XoYvVHV5\nyk9h6YwBPq6NX094E4GV/raU727scgIVrTpn4nyFhcarE3Nx0x377aARnNqOHMql\nh9FaFZCeYrRaoddRIWXa0ukBpO+ZaqxRmhe93nFOyU29KC38fLzPZcXdWsBzjGza\nDKjzcXfrkaqrhxU39OqOyqp9OcRtqnkKmZnYW49X2mwarAdxzu2ojnjEgaZXrawa\n+xzJWPLrpZMnhXdKkJBu+UAEahsT6XZJUQUX5FULaL59BYhR8MZETLE30oD+Oc5Q\naQxlUOAisAYYkste+36msTDVJCoGAlqZ21kDHMZTL/IE63XlXWYycV9h47dfHi5R\n2BzCM/xFZCUXidofch7YML6h8Oq68bRQioc4A8WanAlgK4Ipx8eZfDphgrX6tJGL\nF97LICN5jBS7mu+w1AQHzhzUF+nz8wYZOzghDUTAu6hSCP0wENfND9ocqwsN8FM/\nvTphHiPd6sZa59gG/hAXpnAz4TS9QTBP9LDFMwJJiedufVTmY7wbRqIJ7e409404\no7723Mc3bAq8sQcCfmboUcw/NsNPnzUEwleAySiU2rZazMvCGRTcF1yv6wXb8bj9\n2rkfBaP8Wi8N1/xXnUd9MUlqj4oII7qZiqpHK8tUd2TVFKreeahJ18cDJ5u8pUml\nl93xn3IfnZUChueGL+DswJSGAG/RK4py53AvNt6wf2qMVE/cyAZfKTX12OjQVPOX\nOUL47VWA+6MDLPquIh2vcbSvJrin3hww3UQaqTsGHIxEK79l0a3HnuiFgb9qYMPD\n3cAy6jhA1t1MBMi2HfnllZIKQSAMN0pZEn9qfH782ajz9Na1E/avn+vzqw+u4hrL\nzwOFOulJlTWgQNAG9JmIWxBiusdnSCnliKRntECgVpTFdPGB8FO4RFKKbv4KeajR\nvKG9aKVyIKxjHTZA8yS5txWUig+TfZpOdGOw6RgDru/cwvNqOwVSG2Pf3oNJvGSC\n4R7tdi1+STmuT6z8tU6sIoQEVLlpBeBAcf5Bd4Wo8aCZnTbKrbpk3nzLoUREv4Ah\nXEnDqKf3pK0gIqhK7lEXDouL8K3E31rZxzFup3AO2HrjwMSUvtUPYsNp6fzvlDYO\nO05xh/s=\n=LUXW\n-----END PGP MESSAGE-----",
+   "metadata_key_id": "233e76f3-4273-4781-82dd-8b01345942ff",
+   "metadata_key_type": "user_key",
+   "modified": "2026-12-22T01:21:32+00:00",
+   "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "personal": true,
+   "resource_type": {
+    "created": "2026-12-22T01:20:49+00:00",
+    "definition": {
+     "resource": {
+      "properties": {
+       "custom_fields": {
+        "items": {
+         "properties": {
+          "id": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "metadata_key": {
+           "anyOf": [
+            {
+             "maxLength": 255,
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "metadata_value": {
+           "anyOf": [
+            {
+             "maxLength": 20000,
+             "type": "string"
+            },
+            {
+             "type": "number"
+            },
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "type": {
+           "enum": [
+            "text",
+            "password",
+            "boolean",
+            "number",
+            "uri"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "type"
+         ],
+         "type": "object"
+        },
+        "maxItems": 128,
+        "type": "array"
+       },
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 10000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "icon": {
+        "properties": {
+         "background_color": {
+          "anyOf": [
+           {
+            "pattern": "^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "type": {
+          "enum": [
+           "keepass-icon-set",
+           "passbolt-icon-set"
+          ],
+          "type": "string"
+         },
+         "value": {
+          "minimum": 0,
+          "type": "integer"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       "name": {
+        "maxLength": 255,
+        "type": "string"
+       },
+       "uris": {
+        "items": {
+         "anyOf": [
+          {
+           "maxLength": 1024,
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "maxItems": 32,
+        "type": "array"
+       },
+       "username": {
+        "anyOf": [
+         {
+          "maxLength": 255,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     },
+     "secret": {
+      "properties": {
+       "custom_fields": {
+        "items": {
+         "properties": {
+          "id": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "secret_key": {
+           "anyOf": [
+            {
+             "maxLength": 255,
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "secret_value": {
+           "anyOf": [
+            {
+             "maxLength": 20000,
+             "type": "string"
+            },
+            {
+             "type": "number"
+            },
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "type": {
+           "enum": [
+            "text",
+            "password",
+            "boolean",
+            "number",
+            "uri"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "type"
+         ],
+         "type": "object"
+        },
+        "maxItems": 128,
+        "type": "array"
+       },
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 50000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "object_type": {
+        "enum": [
+         "PASSBOLT_SECRET_DATA"
+        ],
+        "type": "string"
+       },
+       "password": {
+        "maxLength": 4096,
+        "type": "string"
+       }
+      },
+      "required": [
+       "password"
+      ],
+      "type": "object"
+     }
+    },
+    "deleted": null,
+    "description": "The new default resource type introduced with v5.",
+    "id": "dd1f723d-0d1e-513f-8218-4055dc0530d0",
+    "modified": "2026-12-22T01:20:49+00:00",
+    "name": "Default resource type",
+    "slug": "v5-default"
+   },
+   "resource_type_id": "dd1f723d-0d1e-513f-8218-4055dc0530d0",
+   "secrets": [
+    {
+     "created": "2026-12-22T01:21:32+00:00",
+     "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "data": "-----BEGIN PGP MESSAGE-----\n\nwcDMA7HsKvgWVbLQAQv/dXHsaOyZGU5kCcWSlt5zMJPC09nk7TAOGPD1oWuZuMTa\nkfLgHlVcwd47UUdtStLc3FglpvOB1CtdD6sTG5bTy3V4VnEI1CjlZ/fXgF0l88lG\nQEBNJ4MGOJ6i53PdMbaaWNl2arWv17XPOvjATZIaI2G6+gc5qeIzQ0fooSvXDGdZ\nzc4b6hQx4yxXzICep+6YV2BYvOaB2CQe7/r2aFzRmQ/YGQacnk//M7MaTj+s0POQ\nLzERpIjfuKWP5swB/pHPxKdp0CzKLEVxFkcwUBepeFoT6W09mYE9mJvi8FvTDZHP\nJ99WHTVWa72hxKzAczAuQsAQ32mhvhYHddj1Rf9szcWWEaj9ISOrFAulEp3L6TIo\ne+fNn+W2RAe9HHVd7mSNEGICaFGUTPYkXwpjiObUhbpphu++Dva+hYulUweKMPtS\nL9eOti0BPpENDgu/X4gaUCvZn00VwEevLp+oha1uuOR4uDRZAEaqXiwSPg6aptzT\nQ1KMBOK5WTfeyunK3aS40ukBcq5VRzZwrE5do3o+w+G3N1bbixcYBy38l4j67nc0\nUj7VtcokAhv684WOasccd80rzPME6nNYIsnxKVZrqSt1Wg1NvQp9xR1uojbjJxIW\nTqSvbHbUgEjyDtULldujGGv/rpHW2G45h6SlwGNmWcymHcSR0vN2s4/+ka3onFLe\nFfqRijEd3x6+8JzEhlcxdeAX9Pa5YwMtyHFyByfOAqDnkAZEhxqQOnxt+POmGe4R\nuqMeryZo2dgmb8Ku1atkMVV8pOz4rjviIanEkzCst6gN0O+hjMrcrtJ+lPIl9pVH\nvtIsRGEOxSzTjNvyb6Zza5+sA1h3woof6NNyrLGhYGdf0Xedve2hDwjZ2l4FXM5B\nItDkyF+8PZm1hMFltEb2ukhpM9aLNG6ZWAqic0El9xIsceYfqcaHPyGconI6R3kZ\npBOKjSktX9sJ8pQKm2x1zaAI21IsZ5N55n81tX0v1n2VwTAKCyFZfAx/TroKIMuW\nmFu97vuPA6pCaB8canKPcltT0Jsi9+RcBVXls4kZKx8+q+/v/ESYZOOUA8fYx19C\nvprLZhVnF0pMxM1Unc+8YOQJOoM7pR2EwDm2NnML3FgwOavTIE6520DOhkiBbCnG\n+08PrNVQRN353OGIqnsPGYaGgv6GuKlgrIE4SthqgqdiWAp3rGoVR28t7J3hX1KG\n1JXxdncTMgOuCAbSflaTRs+NhIncKnRsLKjgm67C0HmsSwaHPQVyI86/0nnXGShu\nVkmcMfdnm4BUAVOscMMVveGF7Av2bK92rR9srV5OIAjYNXUQOLvC8Z01iQUtWuUn\nhqIcIbirhnaCQyMwp/73E1IVKa/4Judr8bYP2vx8TqVgRaHqiNsARCLxHozAwP91\nir6U9tlHOw==\n=T0TY\n-----END PGP MESSAGE-----",
+     "deleted": null,
+     "id": "d6af6e9c-88f2-4a38-8b57-e808f5ce32a1",
+     "modified": "2026-12-22T01:21:32+00:00",
+     "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "resource_id": "c5320ffc-53ea-4060-858b-45a71ab1a72f",
+     "secret_revision_id": "7badd40a-8764-414b-b4ca-451bbd7543e3",
+     "user_id": "3e5e31d8-ca11-4bb5-854d-2736cec396cb"
+    }
+   ]
+  },
+  {
+   "created": "2026-12-22T01:21:04+00:00",
+   "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "deleted": false,
+   "expired": null,
+   "folder_parent_id": null,
+   "id": "f3982425-bed4-4a9b-9844-4998eba91c8f",
+   "metadata": "-----BEGIN PGP MESSAGE-----\n\nhQGMAw4y/CaMmE1GAQv/c0Q/wHAvaKgAxSeerm7bIoQMOW9AdG6TgcXhLVVXFJ0q\np+ky1iay5M4K5A0AMCX8yvXMGX/JkhVwLBY4GrDXB8A90VmGhurDTgp1v9J/sSmD\nMDEyqHI17ZWOrCJR43HkgY2AwVpNa4fryA4Yx/pV4CRIm8DuEEux+/lezLv71PvG\nJEe7QEVFX9dmnwcjEgGpEsQJeAed1B6ISVyCiPvQQjeifmI3tsNqKfP2CP2HflBh\n5aok1GeZY4Aq7aX3kKa1Epev0cjUbDSO8nuYGOoWQ3zTt8azrbWDIzLLmKhV7YzQ\niPpuVxy2hCAEALBQTznqJp7cqRjlFG3VjBJH5JGjPeZXGJ1zlsAjld+eXfSKvjUD\nMpXWQAg/DJffznC7d7xqW/z5XkvzSk8+zDCRWmmTa0xxdGKRYiY0E0lvSfI/zAuP\nJ5IxBLAn/53BrfK0XHpBur1MBy2LINIABVsV8wXcyN8gLlSkUKO5397psnmEMkSy\n/ukghGxGUv/UAoxJySSx0ukBDVkMFPVfgghfkl8ftYE71kPcZ3H9S6n+XxU5C7qv\nGDNrOh718mOb4N9wVjOLa/11v/TxRXqa1ywneRWQ2wNsCBgT6bjjDVtqjcGGE7fn\nfWzAF3M+Y95zIlHNymhTVIiU1Bu3IVoncLGCWoUWSAnpjfcGXpAZEMkhETmHmqdP\nri2hWQyNYD7OHGQJX/qgt+5wTbnYdgCsM1jNCQA/uCBddrpTkXGaL6s+d2JjeGb4\nhQTa5rW6vcCr5Kohywd7MviVAPExnpY7plVhV1DuCt/IS0nYxZ5KVxyP+IetwEWM\nqfMfF3dvnMHgNIfapwRbNi5ExUqx6nm2JfpoW9iVVUEbe2G20Syiu1w4zsDOdygw\nKzfB6z+Cl4jXMeiYPG0GGFGVNGPyBcjyoKWEVNcED6eHWwCMdbPcEjS5KqhZKEhy\nV8dSXUU9hROL44d8Us8nNmEXDPoREGNWKvDjd04CiI/TUCb7j+h9FFs2NURYXZKi\nP+figr4AdCqNerzXsYtLQyqs24yQS4wxk51r+1wGAHU1HJCV7X0EXIH1LKze3Hu0\nNlfUfDvVN590hYdn5tkKQYN/nhf2u641dAt/Ky9IQgA2DBeC/Udu6fgrmBi9Xr3a\nbIzO57Ei/4Uu9M0xZGOp4f3jEFYP+xtVQ+FhKiRwm11VmbuousfmFsdmR/PhQitI\n58Aiva3evFd95JQ4JAjmqyBVUCGL4y3i0WLjyr5pkqd/9UjDDLkrgmo7dIeyLXgs\nLi6RpnHWu8TQYs/NXyuFUcLxyK6jhWqUHTpm302TBY31Z2A1YUpCEzUDPvKKGGoP\nP1GfnDsPT343b0hZpQLIVtTaIW/0zbWcos7Rgjut9K5EzPpAA7cCfZjUk8ntz9Th\n+ML6WD3+aHWO0e4tyUOGmrxKNEND05tZg5WnTxtKwMPJA+pckcufoFtXcNSsroYF\nOjsCIV86qqjxSX4GVknKrRybZZASu2t5KpY+gaaWGz0QkM3zFw==\n=YZ9W\n-----END PGP MESSAGE-----\n",
+   "metadata_key_id": "11a6b0c8-ef2d-4305-87ed-115111a63350",
+   "metadata_key_type": "shared_key",
+   "modified": "2026-12-22T01:21:04+00:00",
+   "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "personal": true,
+   "resource_type": {
+    "created": "2026-12-22T01:20:49+00:00",
+    "definition": {
+     "resource": {
+      "properties": {
+       "custom_fields": {
+        "items": {
+         "properties": {
+          "id": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "metadata_key": {
+           "anyOf": [
+            {
+             "maxLength": 255,
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "metadata_value": {
+           "anyOf": [
+            {
+             "maxLength": 20000,
+             "type": "string"
+            },
+            {
+             "type": "number"
+            },
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "type": {
+           "enum": [
+            "text",
+            "password",
+            "boolean",
+            "number",
+            "uri"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "type"
+         ],
+         "type": "object"
+        },
+        "maxItems": 128,
+        "type": "array"
+       },
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 10000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "icon": {
+        "properties": {
+         "background_color": {
+          "anyOf": [
+           {
+            "pattern": "^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "type": {
+          "enum": [
+           "keepass-icon-set",
+           "passbolt-icon-set"
+          ],
+          "type": "string"
+         },
+         "value": {
+          "minimum": 0,
+          "type": "integer"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       "name": {
+        "maxLength": 255,
+        "type": "string"
+       },
+       "uris": {
+        "items": {
+         "anyOf": [
+          {
+           "maxLength": 1024,
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "maxItems": 32,
+        "type": "array"
+       },
+       "username": {
+        "anyOf": [
+         {
+          "maxLength": 255,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     },
+     "secret": {
+      "properties": {
+       "custom_fields": {
+        "items": {
+         "properties": {
+          "id": {
+           "format": "uuid",
+           "type": "string"
+          },
+          "secret_key": {
+           "anyOf": [
+            {
+             "maxLength": 255,
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "secret_value": {
+           "anyOf": [
+            {
+             "maxLength": 20000,
+             "type": "string"
+            },
+            {
+             "type": "number"
+            },
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "type": {
+           "enum": [
+            "text",
+            "password",
+            "boolean",
+            "number",
+            "uri"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "type"
+         ],
+         "type": "object"
+        },
+        "maxItems": 128,
+        "type": "array"
+       },
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 50000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "object_type": {
+        "enum": [
+         "PASSBOLT_SECRET_DATA"
+        ],
+        "type": "string"
+       },
+       "password": {
+        "maxLength": 4096,
+        "type": "string"
+       }
+      },
+      "required": [
+       "password"
+      ],
+      "type": "object"
+     }
+    },
+    "deleted": null,
+    "description": "The new default resource type introduced with v5.",
+    "id": "dd1f723d-0d1e-513f-8218-4055dc0530d0",
+    "modified": "2026-12-22T01:20:49+00:00",
+    "name": "Default resource type",
+    "slug": "v5-default"
+   },
+   "resource_type_id": "dd1f723d-0d1e-513f-8218-4055dc0530d0",
+   "secrets": [
+    {
+     "created": "2026-12-22T01:21:04+00:00",
+     "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "data": "-----BEGIN PGP MESSAGE-----\n\nhQGMA7HsKvgWVbLQAQv/WnRktAR7qEKqZ94P3HnbRIAk/8ZVZgWxalG61JdB0ov7\nA4kcGUJBQvB21RhKSOZTHylV/aU8/a4UeKR+9HbEzj+9SApSirMwjOUy58IGuB9d\nEC3y2cyjyZdNem51vlg/uV/SpvAC7Iixml+ntGyLG8F4POtsUFvNV0MpuHVAE+Eb\n762oB+GGGtvwcsLxDCcEbfGeGXicJyTM3Ka+Y45Pmx2ZeRpjGyYgsdU0qYOeOjXp\nfTugIe/WsECo4bORFxA9gDSoEbFiVIsDbRJ1km7pkwO8RHyNVXL8O6Hx01/I2vBo\n7vhka8E/nDa04+sIl1mU/tZO5Qc30KqcsGhT4WW9/amlWZxKvYTF3VgecBNlsFEA\nQdb8CHAAHEQqppIqguoMy+WooCRKJBDNalqMD62preXOuXhyBVk6wiMA861J2YIx\n3YRSo38v2E3vIc6+Chf/M3Pp33Did8GJiy1m3Yt3j8xD6korAmZdUbw8hBVSpRRU\nk0dui+L8uPrkCy6ivzPI0ukB93RWkDK/lw/6fese4rG/AgLsNuFLOvfZ/jXhAHTk\n1M0fZERmil2zO7bXau9HCUJZgCgOJlkvSKgbz8A+CfcPropCiO1HilVELwIVsmz/\ni9b/yvwNw/bNc9VqSMWHASLI48HVzAr8w4v9YC69VrdEuodltp7ppQaq/aBW/qd+\nkFydqis0snsGSHclK1Qe9JsoE65afvkkuRc03XNhIdn6HGWhUuiuyTawEG1sHipo\noPjT6E9T1vdKabr3p2Zo5d5uqIUouoPYXoH8m8Trp2tX1tunbIKIGfy5WdTzkemx\nkq3cGxw1wTszjXyqZwF7vFy/HxAY+pxbQd0tEDqIe9qp6xWnExhnLOltWgzn66Q8\nRMJ0VTWcGqvrfTsvdokFKtGdzE0X/N15jAl8pKe0fwir85ir1GJZa0/8jbqSKPlB\nheiiSaRFxOZDu4tkpBJ7X/NVr1c3CMa8zEWucqzzPi5wMcW5ID5VH4bqLSniaKhX\nsuK87lzJdR9rb9LucdpVgerCW+MoCsi+DbCaFxiic+y9Uk+kMRR4mATaWPRSR9c7\nAv8BCQUdkSqtSt8jGSockedjZzgBn98+MCYPnZyGDt6IpAnS+1EE3sUGGnhqEzuz\naqqPul8ip58Nom1M8e/rFCjrFtEQ0Tlq1dAvIMknJ0h2PH/z26GdKLlVKMFOQ4BZ\nj4sqaGn1Bqg2KTzvZU76HoWyIf0GpMPegsiOQFj1tr/Of8nEsEor74lAA3ofFgTd\nakHMsHWU/fo+nCY2+mibdSTu3aGz/gPpwMzr2SFVP9HEup4xKvtlJFUMCv+Ncvd7\nYNr18armeSmozQM1HHf4u9FgZ9+OeoKy5Ba8F118FhmdXeHFytW9svfYu63t\n=IGIY\n-----END PGP MESSAGE-----\n",
+     "deleted": null,
+     "id": "5f6daf29-f4d6-4ba1-8ccb-8c7c7877dd90",
+     "modified": "2026-12-22T01:21:04+00:00",
+     "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "resource_id": "f3982425-bed4-4a9b-9844-4998eba91c8f",
+     "secret_revision_id": "90338009-6562-4fba-965b-303971334c8b",
+     "user_id": "3e5e31d8-ca11-4bb5-854d-2736cec396cb"
+    }
+   ]
+  },
+  {
+   "created": "2026-12-22T01:21:03+00:00",
+   "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "deleted": false,
+   "description": null,
+   "expired": null,
+   "folder_parent_id": null,
+   "id": "de0deeb5-30cc-4d00-a7f8-ad3fec243820",
+   "modified": "2026-12-22T01:21:03+00:00",
+   "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "name": "The box",
+   "personal": true,
+   "resource_type": {
+    "created": "2026-12-22T01:20:15+00:00",
+    "definition": {
+     "resource": {
+      "properties": {
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 10000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "name": {
+        "maxLength": 255,
+        "type": "string"
+       },
+       "uri": {
+        "anyOf": [
+         {
+          "maxLength": 1024,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "username": {
+        "anyOf": [
+         {
+          "maxLength": 255,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     },
+     "secret": {
+      "maxLength": 4096,
+      "type": "string"
+     }
+    },
+    "deleted": null,
+    "description": "The original passbolt resource type, where the secret is a non empty string.",
+    "id": "669f8c64-242a-59fb-92fc-81f660975fd3",
+    "modified": "2026-12-22T01:20:15+00:00",
+    "name": "Simple password",
+    "slug": "password-string"
+   },
+   "resource_type_id": "669f8c64-242a-59fb-92fc-81f660975fd3",
+   "secrets": [
+    {
+     "created": "2026-12-22T01:21:03+00:00",
+     "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "data": "-----BEGIN PGP MESSAGE-----\n\nhQGMA7HsKvgWVbLQAQv+IFqm91J3zvcTErLLPVVG2gzU8/h9pbbEEw0tMku9bDHK\n3S+AlILFlAvB4mUK3bnwGEKEu8T1gvWfHvJrLVOi9G4xm7tH5CfcmGowRV3mPbZC\nwrnHH7URDLX9bisO2OvRb2ooWDkP8xgSxU0/tzmNOkA3UGl8633BSzaYfpTAfLjN\nHEI3YhZrQ2O+FU/sRwmUXM+9rgoEknFS74jLHsB6k1d8D3sgRM0IHX/wln9MpBrf\ngN/R89UIMRvi/McJgmHUDUSKoa7Q7KKsPESsbyBMSyMoSXwf+Z2C0326LB+9+cvs\nxa7HOjtI9fSRtZEl45N3VD4yESsbMwIEG7cjwFcOwXSJBSZGC0orxLIbnIbDM2tk\nlekMuF2kEWBCDBctdmI3C3Sa1a7ZL/Y+FgLOop2EzQ0UvzKeXqal2ztOZchX45pp\nYygAse/yExL7SpwSFdc4V1nz5zo89Me1ls6Me5vdNVdP1O18La11skManYk3pJnj\niz+X1LHe5UtXkT53Ch/M0ukBlGza/WRAL/nU4v/rJmJWsI36Pk1BxHetJd2Jlk59\ne9984MD3Sh4hP2W3IaOJi3EBdXiMJ/Za+alOBC4fRe+yHR5vg7xwNkOqnpvLNzWE\n6nj6pxRaC4MTm0K2aZYHlEsePVlPnm/ksYy0bBU9DJ1zf0THvSDus1AocHma2y/+\nIryy9Nf3j2tb1EgrxWmHOllctgR3dLcqEUPNmYowOQNyTxsnT/Ce0KOSJ6I6PXjJ\npfANyiG0DbGi/6j9YzThuc7cqTJ+tEKfB+OZTbQKRF2SK3jNl+aS+hVB6vXdbUEO\nxkbG+QO9vYm5UbTJ5Nb/rJd40wEDfJ2hN/uobEqfyr9d4g6WOSnsaPEhUxwTVNLs\nX61/39/5qkjAC44riVhKKZSSAhPu0OhULTND1hhw95Xh8dvQ1tSelr/Q/SuWOqBZ\nyN92/MzHzN82Rbvm4y1o7AoKv1D2xA20QUChHbeQanfjtAgK9aUQKTGukNI54FLz\nQdj9Sb8tztQzIa+yAK1Hi3djOQhm9ZG6f6JumDaB732C2HxIkvrGzF++cA7bLnnB\n476VTvnIHCRSpRJpcuGnKbfIjvilyEOVfwa0ONSMwmOZZ43oJAt/v0nH2Kk+fQ4I\nIBIpFIaKLASoxcH0uY6SqgG/bR3Bv8eRnr07FoA9NU58ckuqm1zb7essfW8BFEQs\noT0Zh9cVjzAG8lliJOm9ay1DAtlWDeGHKTp65xyXrhyMKlETt30ifnPqOVbSq7hq\nhLIWvtNFa62f03KwPs9p\n=2yMu\n-----END PGP MESSAGE-----\n",
+     "deleted": null,
+     "id": "699d5577-d17e-4851-af54-a1fff705efcf",
+     "modified": "2026-12-22T01:21:03+00:00",
+     "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "resource_id": "de0deeb5-30cc-4d00-a7f8-ad3fec243820",
+     "secret_revision_id": "31212783-6499-4168-9f57-65ce32b9e737",
+     "user_id": "3e5e31d8-ca11-4bb5-854d-2736cec396cb"
+    }
+   ],
+   "uri": "",
+   "username": "admin"
+  },
+  {
+   "created": "2026-12-22T01:21:03+00:00",
+   "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "deleted": false,
+   "description": null,
+   "expired": null,
+   "folder_parent_id": "b21d1b77-f51f-4f6a-9659-191639829d15",
+   "id": "d6643b5f-0d5c-42fe-a230-f5e7606957b9",
+   "modified": "2026-12-22T01:21:03+00:00",
+   "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+   "name": "web-01",
+   "personal": true,
+   "resource_type": {
+    "created": "2026-12-22T01:20:15+00:00",
+    "definition": {
+     "resource": {
+      "properties": {
+       "name": {
+        "maxLength": 255,
+        "type": "string"
+       },
+       "uri": {
+        "anyOf": [
+         {
+          "maxLength": 1024,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "username": {
+        "anyOf": [
+         {
+          "maxLength": 255,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     },
+     "secret": {
+      "properties": {
+       "description": {
+        "anyOf": [
+         {
+          "maxLength": 10000,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "password": {
+        "maxLength": 4096,
+        "type": "string"
+       }
+      },
+      "required": [
+       "password"
+      ],
+      "type": "object"
+     }
+    },
+    "deleted": null,
+    "description": "A resource with the password and the description encrypted.",
+    "id": "a28a04cd-6f53-518a-967c-9963bf9cec51",
+    "modified": "2026-12-22T01:20:15+00:00",
+    "name": "Password with description",
+    "slug": "password-and-description"
+   },
+   "resource_type_id": "a28a04cd-6f53-518a-967c-9963bf9cec51",
+   "secrets": [
+    {
+     "created": "2026-12-22T01:21:03+00:00",
+     "created_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "data": "-----BEGIN PGP MESSAGE-----\n\nhQGMA7HsKvgWVbLQAQwAqu+6P1Whjy5+HS4aFZjQ5E3r7FPGoqZoUAEKqwsT7ORG\nS5+ScKVk3BDuR1kRvWRQyBpZ+PaIA5vEa5Z1ZbgKCMaHqGxx/3ijO8CBTO5TiM4T\nCchYwvkzNtb19lRQG+vF+oeWiFfXLHBpeo0v/MIN2MTyKmlyF1hFjy02ijsQeajA\n1h7YLiB4LEf6YGoMhTEIxgZVYVLJr/htRsm4g5B4owtqBMSsyTrwxV9mnxfTu1f8\nKeymPSIPmXVlvrbVk5CGVL27PZxF2pvUFQOPDmKzc2Ix4pAThJZ19jZbdHJVonsk\nSQHV3XthXhLKZ3oTI15GH2TM7aSET+/ZTxuf4KxKrhU0c4uDx3OaCpySyQVJVm2D\nIMh8VEqHi1lQKkHLGf/faKsVFBqYf4SliC7fMMcddtIijU/qkeM2tlnD451cMrce\nq/1j9Q4ERvfK4Oi4liU4qZvsoojdRxJLQvDsnHsWiv2pJYMCBZ/xeTzR73uOLYUH\nmRHfwLruuRceacLTPDOQ0ukBk5HHjAgkmhSOViD7XfK0HXHZST/6CqJiI5i7PRKY\ngZRi1G3i2giqUTWUFm3DmHngfY/4gbrSsVaR12OfDbFWgbnYh7he0cmfjOZhM0gX\ntAGZN2OKVMtMOCaarjNoXn3xrAZrVQH7Qo3AZ7bOSwMjJzU+OC+TXMKpk2V1pLc8\nKymPyaZfxO9Ac4oAZHWRaODT+0C17IEfgkWthaBvzUsuYGbxUN8D0p6uD0tPYQ7e\nyHAfhSMGLxjiN2YaVuTLtmhPbBgRyUbeezHGfh8iBiObICKI4YdbDh9wA2q+nMF5\nbga/7K+lh9MmmiOP0taQV1hv8l6biBGIA2sXFqtgAiPienXSxf1ejX7QjI7AUNkl\n6nuR0Plwz9F7CU1DtxIFxK1+tDeaPeRbLg0zWkU0cIBVil/FvxfNv/2XPzV6+HeX\nltMG+HjuoKLpxDMv6YV/2VX71QSVNVg6Z9Bxd7hciui7wWADYYGn92T4eS2uw5Gr\nGRHw857rkpB+H4wVfreYaDBrsIfepzYibdT/2TngleMYL2RRbJUuMayJ1Rl2M4Ll\nMC9eJO1C82+3/EcZikPDNKliz8IDt9ovBSSPOhqkwPsobCdFSi0OYxHY4U1XWIWQ\nGqIHS8uV8EmzEGCMs6pckyRZ/rNsTL8R5ER/p/S4uiVS0QZP7gBPLvJoVgJKE2U6\nrncJNDRgIkHslGgUBOnj+2jwfHn8+03DrcYNPBrCrDJ3ey1R36ycxjHf5Lsr92Gu\nSHXC0VYU+BZlQ5kxKunBNtMcSPw/JWf57s42kNy8ARruo7q7mScLnb36Oq/BLsQy\nk59+zBhp5Wyi7B/ANOKBaaSKQC4ocFZhUg==\n=V5cZ\n-----END PGP MESSAGE-----\n",
+     "deleted": null,
+     "id": "6563841f-cc18-4a06-8f92-2d89eb60e0ff",
+     "modified": "2026-12-22T01:21:03+00:00",
+     "modified_by": "3e5e31d8-ca11-4bb5-854d-2736cec396cb",
+     "resource_id": "d6643b5f-0d5c-42fe-a230-f5e7606957b9",
+     "secret_revision_id": "11a5ba2b-dfab-4e34-8ed3-0e388c504b03",
+     "user_id": "3e5e31d8-ca11-4bb5-854d-2736cec396cb"
+    }
+   ],
+   "uri": "ssh://web-01.example.test",
+   "username": "ops"
+  }
+ ]
+}
