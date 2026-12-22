@@ -1276,6 +1276,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ccm"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0be9b34d99d395af800e996c5784f810f8400ccd64202f91859dc677825b5378"
+dependencies = [
+ "aead 0.6.1",
+ "cipher 0.5.2",
+ "ctr 0.10.1",
+ "ctutils",
+]
+
+[[package]]
 name = "cfb-mode"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1427,8 +1439,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8543454e3c3f5126effff9cd44d562af4e31fb8ce1cc0d3dcd8f084515dbc1aa"
 dependencies = [
  "cipher 0.4.4",
- "dbl",
+ "dbl 0.3.2",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "cmac"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac78aa94ce13e432b332a4d1bf2eff167d3a2520188ee05b337180a42fd2e62e"
+dependencies = [
+ "cipher 0.5.2",
+ "dbl 0.5.0",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -1854,7 +1877,9 @@ version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
+ "getrandom 0.4.4",
  "hybrid-array",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -1992,6 +2017,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bd2735a791158376708f9347fe8faba9667589d82427ef3aed6794a8981de3d9"
 dependencies = [
  "generic-array",
+]
+
+[[package]]
+name = "dbl"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0d7a944e61df464668c5f51f56cc667396a8821434273112948ea0b66e405d7"
+dependencies = [
+ "hybrid-array",
 ]
 
 [[package]]
@@ -2305,7 +2339,7 @@ checksum = "9954fabd903b82b9d7a68f65f97dc96dd9ad368e40ccc907a7c19d53e6bfac28"
 dependencies = [
  "aead 0.5.2",
  "cipher 0.4.4",
- "cmac",
+ "cmac 0.7.2",
  "ctr 0.9.2",
  "subtle",
 ]
@@ -5339,6 +5373,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4rip"
+version = "0.12.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c83e78442cc4f963b49b67b1813c791fa9b12f79c05acd9c66ecc7c731720c0f"
+dependencies = [
+ "lz4rip-core",
+ "lz4rip-decode",
+ "lz4rip-encode",
+]
+
+[[package]]
+name = "lz4rip-core"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c906b1ea9131b65d6f8140041729fd62cd6603fdac6ee72a3f57ff605afb28fc"
+
+[[package]]
+name = "lz4rip-decode"
+version = "0.11.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a80f3ca1fa2716bd8f8c329d8f4fae6d841a27af7424dd6d149a02c50d0c2f44"
+dependencies = [
+ "lz4rip-core",
+]
+
+[[package]]
+name = "lz4rip-encode"
+version = "0.10.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f9a418bf983a938378a3dada865206497596a18c2c63b99666d60f84eed2b45"
+dependencies = [
+ "lz4rip-core",
+]
+
+[[package]]
 name = "mac"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5436,6 +5505,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
 dependencies = [
  "cfg-if",
+ "digest 0.11.3",
+]
+
+[[package]]
+name = "md4"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd76fb0fd6b2e4be62a73f8e0858ca97f81babcb1af322dcaca196f735f17f80"
+dependencies = [
  "digest 0.11.3",
 ]
 
@@ -6392,6 +6470,7 @@ dependencies = [
  "ony-rdp",
  "ony-scan",
  "ony-sftp",
+ "ony-smb",
  "ony-ssh",
  "ony-term",
  "ony-update",
@@ -6511,6 +6590,16 @@ dependencies = [
  "ony-ssh",
  "thiserror 2.0.21",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "ony-smb"
+version = "0.1.2-beta"
+dependencies = [
+ "ony-sftp",
+ "smb2",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -8910,6 +8999,34 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "smb2"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cacd8c9ac6d0cbf088d607160ffca72733f11c158579f13a5075dad3e1d3fe0"
+dependencies = [
+ "aes 0.9.4",
+ "aes-gcm 0.11.1",
+ "async-trait",
+ "ccm",
+ "cmac 0.8.0",
+ "ctutils",
+ "digest 0.11.3",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hmac 0.13.0",
+ "log",
+ "lz4rip",
+ "md-5 0.11.0",
+ "md4",
+ "num_enum",
+ "pbkdf2 0.13.0",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
+]
 
 [[package]]
 name = "smol"

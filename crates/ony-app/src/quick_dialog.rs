@@ -54,7 +54,10 @@ pub(crate) struct QuickDialog {
     pub(crate) user: Entity<InputState>,
     pub(crate) password: Entity<InputState>,
     pub(crate) domain: Entity<InputState>,
+    /// The database, or for SMB the share.
     pub(crate) database: Entity<InputState>,
+    /// SMB: the folder in the share that the address named after it.
+    smb_folder: String,
     pub(crate) port: Entity<InputState>,
     pub(crate) key_file: Entity<InputState>,
     /// SSH: how it signs in (see `editor::SSH_AUTH_MODES`).
@@ -157,7 +160,8 @@ impl QuickDialog {
         if !PROTOCOLS.contains(&protocol.as_str()) {
             protocol = PROTOCOLS[0].to_owned();
         }
-        let database = quick_connect::database_in(text).unwrap_or_default();
+        let (smb_share, smb_folder) = quick_connect::smb_path_in(text);
+        let database = quick_connect::database_in(text).unwrap_or(smb_share);
         let user = field(cx, &user, false);
         let password = field(cx, "", true);
         let domain = field(cx, &domain, false);
@@ -193,6 +197,7 @@ impl QuickDialog {
             password,
             domain,
             database,
+            smb_folder,
             port,
             key_file,
             auth,
@@ -336,6 +341,14 @@ impl QuickDialog {
             "SSH2" => {
                 let key = if self.auth == "key" { value(&self.key_file) } else { String::new() };
                 crate::workspace::quick_connect_sign_in(&mut node, &self.auth, &key);
+            }
+            "SMB" => {
+                use ony_core::model::{INHERIT_SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE};
+                set("Domain", "InheritDomain", &value(&self.domain));
+                let share = value(&self.database);
+                set(ony_core::model::SMB_SHARE_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE, &share);
+                let folder = if share.is_empty() { "" } else { self.smb_folder.as_str() };
+                set(ony_core::model::SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_FOLDER_ATTRIBUTE, folder);
             }
             _ if self.is_database() => {
                 set(DB_NAME_ATTRIBUTE, ony_core::model::INHERIT_DB_NAME_ATTRIBUTE, &value(&self.database));
@@ -569,8 +582,11 @@ impl QuickDialog {
                 .into_any_element(),
             );
         }
-        if p == "RDP" {
+        if p == "RDP" || p == "SMB" {
             rows.push(row(t("Editor.Field.Domain"), field(&self.domain)).into_any_element());
+        }
+        if p == "SMB" {
+            rows.push(row(t("Ony.Editor.Smb.Share"), field(&self.database)).into_any_element());
         }
         if self.is_database() {
             rows.push(row(t("Ony.Editor.Database"), field(&self.database)).into_any_element());

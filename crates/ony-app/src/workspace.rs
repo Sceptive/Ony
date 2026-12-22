@@ -49,8 +49,21 @@ use crate::tools;
 
 /// The types offered for a new connection: the ones that open. The editor's own list is
 /// longer, for files that already have the others.
-pub(crate) const NEW_CONNECTION_TYPES: [&str; 12] =
-    ["RDP", "VNC", "SSH2", "Telnet", "HTTP", "HTTPS", "IntApp", "SQLServer", "PostgreSQL", "Oracle", "MySQL", "SQLite"];
+pub(crate) const NEW_CONNECTION_TYPES: [&str; 13] = [
+    "RDP",
+    "VNC",
+    "SSH2",
+    "Telnet",
+    "HTTP",
+    "HTTPS",
+    "SMB",
+    "IntApp",
+    "SQLServer",
+    "PostgreSQL",
+    "Oracle",
+    "MySQL",
+    "SQLite",
+];
 
 /// A protocol as menus name it: Oracle marked beta while its driver is one
 /// (docs/ONY_DB_PLAN.md); the others as they are written.
@@ -1235,7 +1248,8 @@ impl Workspace {
             let view = cx.new(|cx| crate::web_view::WebTab::new(target, window, cx));
             return Some((name, panel, Body::Web(view), None));
         }
-        if sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Ssh {
+        // SMB has no terminal: its files are what it opens.
+        if (sftp && ony_ssh::session::kind(c, node) == ony_ssh::session::Kind::Ssh) || connect::is_smb(c, node) {
             let title = c.get(node).map(|n| n.name().to_owned()).unwrap_or_default();
             let here = Prefs::global(cx).last_folder(None);
             let view = cx.new(|cx| crate::files_view::FilesView::new(source, title, here, window, cx));
@@ -1582,7 +1596,7 @@ impl Workspace {
                     Source::File(_) => doc_id(Some(doc), node).and_then(|id| Prefs::global(cx).last_folder(Some(&id))),
                     _ => None,
                 };
-                connect::sftp(doc, node, &self.paths, move |ask| {
+                connect::files(doc, node, &self.paths, move |ask| {
                     let _ = asks.unbounded_send((Ask { pane: Some((pane, name.clone())), ..ask }, tab));
                 })
                 .map(|opened| crate::files_view::Opened { folder, ..opened })
@@ -1592,12 +1606,13 @@ impl Workspace {
         view.update(cx, |v, cx| v.connecting(pane, opened, window, cx));
     }
 
-    /// The file's SSH connections, in the tree's order: the folders each is in, its name, and
-    /// where it is.
+    /// The file's SSH and SMB connections, the ones a file manager's pane can show, in the
+    /// tree's order: the folders each is in, its name, and where it is.
     fn ssh_connections(&self) -> Vec<(String, String, Source)> {
         let Some(c) = self.doc.as_ref().map(|d| d.cons()) else { return Vec::new() };
         let ssh = |n: &NodeId| {
-            c.get(*n).is_some_and(|x| !x.is_container()) && ony_ssh::session::kind(c, *n) == ony_ssh::session::Kind::Ssh
+            c.get(*n).is_some_and(|x| !x.is_container())
+                && (ony_ssh::session::kind(c, *n) == ony_ssh::session::Kind::Ssh || connect::is_smb(c, *n))
         };
         c.all_nodes()
             .into_iter()
@@ -1925,6 +1940,13 @@ impl Workspace {
         if ony_db::Engine::from_protocol(&protocol).is_some() {
             if let Some(database) = quick_connect::database_in(&text) {
                 made.set_attr(ony_core::model::DB_NAME_ATTRIBUTE, database);
+            }
+        }
+        if protocol == "SMB" {
+            let (share, folder) = quick_connect::smb_path_in(&text);
+            if !share.is_empty() {
+                made.set_attr(ony_core::model::SMB_SHARE_ATTRIBUTE, share);
+                made.set_attr(ony_core::model::SMB_FOLDER_ATTRIBUTE, folder);
             }
         }
         let entry = HistoryEntry::new(&address.without_protocol(), &protocol);

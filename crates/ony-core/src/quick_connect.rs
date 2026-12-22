@@ -23,9 +23,10 @@ use crate::model::{default_port, make_connection, swift_int, Node};
 /// The protocols Quick Connect offers, in the order its menu lists them. IntApp needs an
 /// External Tool to name, SSH1 is gone from OpenSSH, and Telnet is not opened any more, so
 /// none of the three is here. A Telnet connection already in a file keeps its attribute and
-/// its icon; it just does not open. Ony: the database servers it opens. SQLite is a file, with
-/// no host to type.
-pub const PROTOCOLS: [&str; 9] = ["RDP", "VNC", "SSH2", "HTTP", "HTTPS", "SQLServer", "PostgreSQL", "Oracle", "MySQL"];
+/// its icon; it just does not open. Ony: the database servers it opens, and SMB shares. SQLite
+/// is a file, with no host to type.
+pub const PROTOCOLS: [&str; 10] =
+    ["RDP", "VNC", "SSH2", "HTTP", "HTTPS", "SQLServer", "PostgreSQL", "Oracle", "MySQL", "SMB"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Address {
@@ -44,7 +45,13 @@ impl Address {
     pub fn parse(text: &str) -> Option<Address> {
         let mut rest = text.trim();
         let mut protocol = None;
-        if let Some(i) = rest.find("://") {
+        // `\\host\share\folder`, as Windows has it: SMB.
+        let unc;
+        if let Some(after) = rest.strip_prefix("\\\\") {
+            unc = after.replace('\\', "/");
+            rest = &unc;
+            protocol = Some("SMB".to_owned());
+        } else if let Some(i) = rest.find("://") {
             protocol = Some(protocol_for_scheme(&rest[..i])?.to_owned());
             rest = &rest[i + 3..];
         }
@@ -127,8 +134,8 @@ impl Address {
         node.set_attr("Port", port.to_string());
         // The protocol's picture, not the mRemoteNG icon every new connection starts with.
         node.set_attr("Icon", icon_name(protocol));
-        // DOMAIN\user, the way the editor splits it.
-        let (domain, name) = self.user.split_once('\\').unwrap_or(("", &self.user));
+        // DOMAIN\user, the way the editor splits it, or smb://DOMAIN;user@ as SMB URLs have it.
+        let (domain, name) = self.user.split_once(['\\', ';']).unwrap_or(("", &self.user));
         node.set_attr("Username", name);
         node.set_attr("Domain", domain);
         node
@@ -143,6 +150,7 @@ pub fn protocol_for_scheme(scheme: &str) -> Option<&'static str> {
         "postgres" | "postgresql" | "pg" => return Some("PostgreSQL"),
         "mssql" => return Some("SQLServer"),
         "mariadb" => return Some("MySQL"),
+        "cifs" => return Some("SMB"),
         _ => {}
     }
     PROTOCOLS.iter().copied().find(|p| p.to_lowercase() == s)
@@ -159,8 +167,24 @@ pub fn database_in(text: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// Ony: the share and the folder in it that an SMB address names after its host, as in
+/// `smb://nas/Media/Films` or `\\\\nas\\Media\\Films`. Empty where it names none.
+pub fn smb_path_in(text: &str) -> (String, String) {
+    let text = text.trim();
+    let text = match text.strip_prefix("\\\\") {
+        Some(unc) => format!("smb://{}", unc.replace('\\', "/")),
+        None => text.to_owned(),
+    };
+    let rest = text.find("://").map_or(text.as_str(), |i| &text[i + 3..]);
+    let Some(slash) = rest.find('/') else { return (String::new(), String::new()) };
+    let path = rest[slash + 1..].split(['?', '#']).next().unwrap_or("");
+    let mut parts = path.split('/').filter(|p| !p.is_empty() && *p != "." && *p != "..");
+    let share = parts.next().unwrap_or("").to_owned();
+    (share, parts.collect::<Vec<_>>().join("/"))
+}
+
 /// The protocol a standard port stands for: 3389 RDP, 5900 VNC, 22 SSH2, 80 HTTP,
-/// 443 HTTPS, 1433 SQLServer, 5432 PostgreSQL, 1521 Oracle, 3306 MySQL. None for any other port, 23
+/// 443 HTTPS, 1433 SQLServer, 5432 PostgreSQL, 1521 Oracle, 3306 MySQL, 445 SMB. None for any other port, 23
 /// included.
 pub fn protocol_for_port(port: u16) -> Option<&'static str> {
     PROTOCOLS.iter().copied().find(|p| default_port(p) == i64::from(port))
@@ -203,6 +227,7 @@ pub fn icon_name(protocol: &str) -> &'static str {
         "Telnet" => "Telnet",
         "HTTP" | "HTTPS" => "Web Server",
         "VNC" => "Workstation",
+        "SMB" => "File Server",
         _ => "mRemoteNG",
     }
 }

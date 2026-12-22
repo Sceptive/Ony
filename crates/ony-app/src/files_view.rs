@@ -53,14 +53,53 @@ const HIDDEN_PREF: &str = "filesShowHidden";
 /// How often a pane looks whether its server is still there, when nothing else would tell.
 const LOOK: Duration = Duration::from_secs(1);
 
-/// An ssh the workspace started, which has still to log on.
+/// A connection the workspace started for a pane, which has still to sign in.
 pub struct Opened {
-    pub starting: Starting,
-    pub broker: Broker,
+    pub how: How,
     /// What names the server, the same the next time: `user@host:port`, and the way there.
     pub address: String,
     /// The folder shown there last time.
     pub folder: Option<String>,
+}
+
+/// How a pane reaches its server.
+pub enum How {
+    /// ssh, running, with the broker that answers its questions.
+    Ssh { starting: Starting, broker: Broker },
+    /// SMB, signed in on a thread of its own. `ask` asks for the password when the file and
+    /// its password manager have none.
+    Smb { config: ony_smb::Config, ask: Box<dyn Fn(crate::connect::Ask) + Send> },
+}
+
+/// What keeps a pane on its server: an ssh session, or an SMB connection.
+#[derive(Clone)]
+pub(crate) enum Server {
+    Ssh(Arc<Session>),
+    Smb(Arc<ony_smb::Smb>),
+}
+
+impl Server {
+    fn alive(&self) -> bool {
+        match self {
+            Server::Ssh(s) => s.alive(),
+            Server::Smb(s) => s.alive(),
+        }
+    }
+
+    fn place(&self) -> Arc<dyn Place> {
+        match self {
+            Server::Ssh(s) => Arc::new(Remote::new(s.clone())),
+            Server::Smb(s) => s.clone(),
+        }
+    }
+
+    /// SMB shares reached without encryption, which the pane says.
+    fn unencrypted(&self) -> Vec<String> {
+        match self {
+            Server::Ssh(_) => Vec::new(),
+            Server::Smb(s) => s.unencrypted(),
+        }
+    }
 }
 
 /// What the view needs the workspace for. A `pane` is the id of one, or of a connection that
@@ -108,15 +147,17 @@ enum Phase {
 }
 
 /// ssh to a pane's server, and the broker that answers it. Dropping it stops ssh, which may
-/// still be asking for a password.
+/// still be asking for a password. SMB has neither: its connection closes with the pane.
 struct Link {
-    canceller: Canceller,
-    _broker: Broker,
+    canceller: Option<Canceller>,
+    _broker: Option<Broker>,
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
-        self.canceller.cancel();
+        if let Some(c) = &self.canceller {
+            c.cancel();
+        }
     }
 }
 
@@ -139,7 +180,7 @@ struct Pane {
     shows: Where,
     name: SharedString,
     place: Option<Arc<dyn Place>>,
-    session: Option<Arc<Session>>,
+    session: Option<Server>,
     link: Option<Arc<Link>>,
     phase: Phase,
     home: Option<PlacePath>,
@@ -375,6 +416,13 @@ impl FilesView {
         cx.notify();
     }
 
+    /// A connection of the file in a pane, as its header's menu chooses it. For the
+    /// screenshot tool.
+    #[cfg(feature = "screenshot")]
+    pub fn show_server(&mut self, side: usize, to: Source, name: String, cx: &mut Context<Self>) {
+        self.open_server(side, to, name, cx);
+    }
+
     /// The workspace started ssh for a pane, or could not.
     pub fn connecting(
         &mut self,
@@ -406,7 +454,7 @@ impl FilesView {
     fn arrived(
         &mut self,
         pane: u64,
-        opened: Result<(Arc<Session>, PlacePath), Error>,
+        opened: Result<(Server, PlacePath), Error>,
         said: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -418,7 +466,7 @@ impl FilesView {
         match opened {
             Ok((session, home)) => {
                 p.phase = Phase::Up;
-                p.place = Some(Arc::new(Remote::new(session.clone())));
+                p.place = Some(session.place());
                 p.session = Some(session);
                 p.home = Some(home.clone());
                 // Back to where it was, when it had been lost.
@@ -1479,6 +1527,25 @@ impl FilesView {
             .border_color(theme.border)
             .text_color(if bad { theme.danger } else { theme.muted_foreground })
             .child(div().flex_1().min_w_0().child(text))
+            .when_some(self.unencrypted_share(side), |d, share| {
+                d.child(
+                    div()
+                        .id(("files-unencrypted", side))
+                        .flex_none()
+                        .text_color(theme.warning)
+                        .child(tf("Ony.Files.Smb.Unencrypted", &[&share])),
+                )
+            })
+    }
+
+    /// The SMB share a pane is in, when it was reached without encryption: said for as long
+    /// as the pane is there.
+    fn unencrypted_share(&self, side: usize) -> Option<String> {
+        let p = &self.panes[side];
+        let plain = p.session.as_ref()?.unencrypted();
+        let folder = p.folder.as_ref()?.display();
+        let share = folder.trim_start_matches('/').split('/').next()?.to_owned();
+        plain.iter().any(|s| s.eq_ignore_ascii_case(&share)).then_some(share)
     }
 
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1570,10 +1637,45 @@ fn place_cursor(p: &mut Pane) {
     }
 }
 
-fn open(session: Session) -> Result<(Arc<Session>, PlacePath), Error> {
+fn open(session: Session) -> Result<(Server, PlacePath), Error> {
     let session = Arc::new(session);
     let home = Remote::new(session.clone()).home()?;
-    Ok((session, home))
+    Ok((Server::Ssh(session), home))
+}
+
+/// Signs in to an SMB server, asking for the password first when there is none.
+fn open_smb(mut config: ony_smb::Config, ask: &dyn Fn(crate::connect::Ask)) -> Result<(Server, PlacePath), Error> {
+    if config.password.is_empty() {
+        let (reply, answer) = std::sync::mpsc::channel();
+        let who = format!("{}@{}", config.username, config.host);
+        ask(crate::connect::Ask {
+            prompt: tf("Ony.Files.Smb.PasswordFor", &[&who]),
+            reply,
+            visible: false,
+            pane: None,
+        });
+        match answer.recv() {
+            Ok(Some(password)) => config.password = password,
+            _ => return Err(Error::Server { code: 0, message: t("Ony.Files.GivenUp").to_owned() }),
+        }
+    }
+    let smb = ony_smb::Smb::connect(&config).map_err(|e| Error::Server { code: 0, message: smb_why(&e) })?;
+    let smb = Arc::new(smb);
+    let home = smb.home()?;
+    Ok((Server::Smb(smb), home))
+}
+
+/// Why SMB did not sign in, with what to change.
+pub(crate) fn smb_why(e: &ony_smb::ConnectError) -> String {
+    use ony_smb::ConnectError as E;
+    match e {
+        E::NoUser => t("Ony.Files.Smb.NoUser").to_owned(),
+        E::SignIn => t("Ony.Files.Smb.SignIn").to_owned(),
+        E::Guest => t("Ony.Files.Smb.Guest").to_owned(),
+        E::Encryption => t("Ony.Files.Smb.Encryption").to_owned(),
+        E::Unreachable(said) => tf("Ony.Files.Smb.Unreachable", &[said]),
+        E::Other(said) => said.clone(),
+    }
 }
 
 /// A path as typed, when it is a whole one: a part of one would mean one thing here and another
@@ -1587,19 +1689,28 @@ fn whole_path(place: Where, text: &str) -> Option<PlacePath> {
     whole.then(|| PlacePath::new(text))
 }
 
-type Arriving = oneshot::Receiver<(Result<(Arc<Session>, PlacePath), Error>, String)>;
+type Arriving = oneshot::Receiver<(Result<(Server, PlacePath), Error>, String)>;
 
-/// Waits for ssh to log on, on a thread of its own: as long as the person takes to answer its
-/// questions. Told with what ssh said meanwhile.
+/// Waits for ssh to log on, or SMB to sign in, on a thread of its own: as long as the person
+/// takes to answer the questions. Told with what ssh said meanwhile.
 fn log_on(opened: Opened) -> (Arc<Link>, Arriving) {
-    let Opened { mut starting, broker, .. } = opened;
-    let link = Arc::new(Link { canceller: starting.canceller(), _broker: broker });
     let (tx, rx) = oneshot::channel();
-    std::thread::spawn(move || {
-        let opened = starting.finish().and_then(open);
-        let _ = tx.send((opened, starting.said()));
-    });
-    (link, rx)
+    match opened.how {
+        How::Ssh { mut starting, broker } => {
+            let link = Arc::new(Link { canceller: Some(starting.canceller()), _broker: Some(broker) });
+            std::thread::spawn(move || {
+                let opened = starting.finish().and_then(open);
+                let _ = tx.send((opened, starting.said()));
+            });
+            (link, rx)
+        }
+        How::Smb { config, ask } => {
+            std::thread::spawn(move || {
+                let _ = tx.send((open_smb(config, &*ask), String::new()));
+            });
+            (Arc::new(Link { canceller: None, _broker: None }), rx)
+        }
+    }
 }
 
 fn is_separator(b: u8) -> bool {
@@ -1774,7 +1885,7 @@ impl FilesView {
 
     /// The server goes away.
     pub fn hang_up(&mut self, side: usize) {
-        if let Some(s) = &self.panes[side].session {
+        if let Some(Server::Ssh(s)) = &self.panes[side].session {
             s.close();
         }
     }

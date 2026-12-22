@@ -105,6 +105,16 @@ pub const INHERIT_DB_READ_ONLY_ATTRIBUTE: &str = "InheritOnyDbReadOnly";
 /// mRemoteNXT and dropped when mRemoteNG on Windows saves the file.
 pub const DB_QUERIES_ATTRIBUTE: &str = "OnyDbQueries";
 
+/// SMB (Ony): the share a pane starts in; none starts at the list of the server's shares.
+pub const SMB_SHARE_ATTRIBUTE: &str = "OnySmbShare";
+pub const INHERIT_SMB_SHARE_ATTRIBUTE: &str = "InheritOnySmbShare";
+/// SMB: the folder in that share to start in, `/` or `\` between its parts.
+pub const SMB_FOLDER_ATTRIBUTE: &str = "OnySmbFolder";
+pub const INHERIT_SMB_FOLDER_ATTRIBUTE: &str = "InheritOnySmbFolder";
+/// SMB: `require` (what no value means), `prefer` or `off`.
+pub const SMB_ENCRYPT_ATTRIBUTE: &str = "OnySmbEncrypt";
+pub const INHERIT_SMB_ENCRYPT_ATTRIBUTE: &str = "InheritOnySmbEncrypt";
+
 /// `#RRGGBB`, upper case, from a colour written by hand or by another tool: `#rgb`,
 /// `rrggbb` and lower case are accepted. Anything else is not a colour.
 pub fn normalize_color(value: &str) -> Option<String> {
@@ -502,6 +512,23 @@ impl ConfCons {
         self.get(n).and_then(|x| x.attr(DB_CERTIFICATE_ATTRIBUTE)).unwrap_or("").trim()
     }
 
+    /// An SMB connection's share to start in, through the folders while it inherits it.
+    pub fn smb_share(&self, n: NodeId) -> &str {
+        self.resolved(n, SMB_SHARE_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE).unwrap_or("").trim()
+    }
+
+    pub fn smb_folder(&self, n: NodeId) -> &str {
+        self.resolved(n, SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_FOLDER_ATTRIBUTE).unwrap_or("").trim()
+    }
+
+    /// `require`, `prefer` or `off`; anything else, or nothing, reads as `require`.
+    pub fn smb_encrypt(&self, n: NodeId) -> &str {
+        match self.resolved(n, SMB_ENCRYPT_ATTRIBUTE, INHERIT_SMB_ENCRYPT_ATTRIBUTE) {
+            Some(v @ ("require" | "prefer" | "off")) => v,
+            _ => "require",
+        }
+    }
+
     pub fn db_read_only(&self, n: NodeId) -> bool {
         self.resolved(n, DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_READ_ONLY_ATTRIBUTE) == Some("true")
     }
@@ -640,6 +667,7 @@ pub fn default_port(protocol: &str) -> i64 {
         "PostgreSQL" => 5432,
         "Oracle" => 1521,
         "MySQL" => 3306,
+        "SMB" => 445,
         _ => 0,
     }
 }
@@ -672,6 +700,7 @@ fn default_port_string(protocol: &str) -> &'static str {
         "PostgreSQL" => "5432",
         "Oracle" => "1521",
         "MySQL" => "3306",
+        "SMB" => "445",
         _ => "3389",
     }
 }

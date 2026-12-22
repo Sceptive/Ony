@@ -166,6 +166,10 @@ Checked against the code on 2026-12-14. The other plans keep their own lists:
 they were written; nothing since, and no package has been built or installed. A local build on
 Windows comes first.
 
+**SMB file shares** (2026-12-22, [ONY_SMB_PLAN.md](ONY_SMB_PLAN.md)): built and tested
+against Samba; still to try by hand against macOS file sharing, a Windows share and a NAS, and
+on Linux and Windows. Kerberos sign-in and DFS across servers come later.
+
 **Cutover:** marking mRemoteNXT as superseded, once Ony is released.
 
 ## Feasibility: feasible, about 38 to 45 engineer-weeks across four phases

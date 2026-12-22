@@ -402,6 +402,12 @@ impl Shown {
     fn idle(&self, cx: &mut TestAppContext) {
         wait_until(cx, self.window, 10, |cx| !self.view.read(cx).busy());
     }
+
+    /// As `idle`, for a copy that may take longer: to and from Samba, whose every file is
+    /// synced to a slow disk, while the other tests run.
+    fn idle_for(&self, cx: &mut TestAppContext, seconds: u64) {
+        wait_until(cx, self.window, seconds, |cx| !self.view.read(cx).busy());
+    }
 }
 
 fn text(path: PathBuf) -> String {
@@ -707,4 +713,237 @@ async fn files_of_another_program_are_dropped_into_a_pane(cx: &mut TestAppContex
     s.drop_on(cx, &[other.join("robots.txt")], ("files-rows", 0));
     assert!(!s.read(cx, |v| v.busy()));
     s.close(cx);
+}
+
+/// The Samba of scripts/smb-test-server.sh, when it runs: where it is, and the account.
+fn samba() -> Option<ony_smb::Config> {
+    let (Ok(addr), Ok(user), Ok(file)) = (
+        std::env::var("ONY_TEST_SMB"),
+        std::env::var("ONY_TEST_SMB_USER"),
+        std::env::var("ONY_TEST_SMB_PASSWORD_FILE"),
+    ) else {
+        eprintln!("skipped: ONY_TEST_SMB is not set (see scripts/smb-test-server.sh)");
+        return None;
+    };
+    let (host, port) = addr.rsplit_once(':')?;
+    Some(ony_smb::Config {
+        host: host.into(),
+        port: port.parse().ok()?,
+        username: user,
+        password: std::fs::read_to_string(file).ok()?.trim().to_owned(),
+        ..Default::default()
+    })
+}
+
+/// An SMB connection of the file in a tab of its own: the tab, and the folder made for the
+/// test in the share `enc`, which holds `from-smb.txt`. With `password`, the file has it.
+async fn smb_tab(
+    cx: &mut TestAppContext,
+    file: &str,
+    config: &ony_smb::Config,
+    with_password: bool,
+) -> (Shown, std::sync::Arc<ony_smb::Smb>, String) {
+    use ony_sftp::{Place, PlacePath, WriteMode};
+    let smb = std::sync::Arc::new(ony_smb::Smb::connect(config).expect("Samba"));
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let folder = format!("app-{}-{nonce}", file.trim_end_matches(".ony"));
+    smb.make_folder(&PlacePath::new(&format!("/enc/{folder}"))).unwrap();
+    let mut w = smb.write(&PlacePath::new(&format!("/enc/{folder}/from-smb.txt")), WriteMode::New, None).unwrap();
+    w.write(b"on the share").unwrap();
+    w.finish(true).unwrap();
+
+    setup(cx);
+    cx.update(|cx| cx.global_mut::<Prefs>().remove(LAST_FOLDERS));
+    let (path, id) = file_with_connection(file);
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let config = config.clone();
+    let folder_attr = folder.clone();
+    cx.update_window(window, |_, window, cx| {
+        ws.update(cx, |w, cx| {
+            let c = w.doc.as_ref().unwrap().cons();
+            let node = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+            let sealed = w.doc.as_ref().unwrap().encrypt_secret(&config.password).unwrap();
+            w.change(
+                |c| {
+                    let n = c.get_mut(node).unwrap();
+                    for (k, v) in [
+                        ("Protocol", "SMB"),
+                        ("Hostname", config.host.as_str()),
+                        ("Port", &config.port.to_string()),
+                        ("Username", config.username.as_str()),
+                        ("Password", if with_password { sealed.as_str() } else { "" }),
+                        (ony_core::model::SMB_SHARE_ATTRIBUTE, "enc"),
+                        (ony_core::model::SMB_FOLDER_ATTRIBUTE, folder_attr.as_str()),
+                    ] {
+                        n.set_attr(k, v);
+                    }
+                },
+                cx,
+            );
+            w.open(node, false, window, cx);
+        })
+    })
+    .unwrap();
+    let (view, name) = cx.update(|cx| {
+        let tab = ws.read(cx).tabs.last().unwrap();
+        match &tab.body {
+            Body::Files(v) => (v.clone(), tab.name.clone()),
+            _ => panic!("SMB opens the file manager"),
+        }
+    });
+    assert_eq!(name, "Box", "no terminal to tell it from");
+    (Shown { window, ws, view }, smb, folder)
+}
+
+#[gpui_kit::test]
+async fn an_smb_connection_opens_its_share_and_copies_to_and_from_this_computer(cx: &mut TestAppContext) {
+    use ony_sftp::{Place, PlacePath};
+    let Some(config) = samba() else { return };
+    let here = tree("smb-here");
+    let (s, smb, folder) = smb_tab(cx, "files-smb.ony", &config, true).await;
+    let here_text = here.to_string_lossy().into_owned();
+    s.update(cx, |v, window, cx| v.show_folder(1, &here_text, window, cx));
+    wait_until(cx, s.window, 20, |cx| s.view.read(cx).names(0).is_some() || s.view.read(cx).down(0).is_some());
+    assert_eq!(s.read(cx, |v| (v.down(0), v.note(0))), (None, None));
+    s.names(cx, 0, &["from-smb.txt"]);
+    assert_eq!(s.read(cx, |v| v.folder(0)), format!("/enc/{folder}"));
+
+    // To this computer.
+    s.press(cx, "+");
+    s.answer(cx, "*.*");
+    s.press(cx, "f5");
+    s.accept(cx);
+    s.idle_for(cx, 30);
+    assert_eq!(text(here.join("from-smb.txt")), "on the share");
+
+    // From it, folders and all; what came from the share is not sent back.
+    std::fs::remove_file(here.join("from-smb.txt")).unwrap();
+    s.press(cx, "ctrl-right escape ctrl-r");
+    s.names(cx, 1, &["assets", "logs", "index.html", "notes.txt", "robots.txt"]);
+    s.press(cx, "+");
+    s.answer(cx, "*");
+    s.press(cx, "f5");
+    s.accept(cx);
+    s.idle_for(cx, 30);
+    assert_eq!(s.read(cx, |v| v.report()), None);
+    let on = |rest: &str| PlacePath::new(&format!("/enc/{folder}/{rest}"));
+    let size = |rest: &str| smb.stat(&on(rest), false).map(|e| e.size);
+    assert_eq!(size("index.html").ok(), Some(6));
+    assert_eq!(size("assets/logo.svg").ok(), Some(5));
+
+    // Up from the share is the list of the server's shares.
+    s.update(cx, |v, window, cx| v.show_folder(0, "/", window, cx));
+    wait_until(cx, s.window, 10, |cx| {
+        s.view
+            .read(cx)
+            .names(0)
+            .is_some_and(|n| ["enc", "signed", "hostile"].iter().all(|x| n.contains(&x.to_string())))
+    });
+
+    let job = ony_sftp::Job::delete(smb.clone(), vec![PlacePath::new(&format!("/enc/{folder}"))]);
+    let (tx, done) = std::sync::mpsc::channel();
+    let transfers = ony_sftp::Transfers::new(move |_, e| {
+        if let ony_sftp::Event::Done(_) = e {
+            let _ = tx.send(());
+        }
+    });
+    transfers.add(job);
+    done.recv_timeout(Duration::from_secs(30)).unwrap();
+    s.close(cx);
+}
+
+#[gpui_kit::test]
+async fn an_smb_password_the_file_lacks_is_asked_for_in_the_tab(cx: &mut TestAppContext) {
+    let Some(config) = samba() else { return };
+    let (s, smb, folder) = smb_tab(cx, "files-smb-ask.ony", &config, false).await;
+    wait_until(cx, s.window, 10, |cx| s.ws.read(cx).pending.first().is_some_and(|p| p.ask.pane.is_some()));
+    let prompt = cx.update(|cx| s.ws.read(cx).pending[0].ask.prompt.clone());
+    assert!(prompt.contains(&config.username) && prompt.contains(&config.host), "{prompt}");
+    let password = config.password.clone();
+    cx.update_window(s.window, |_, window, cx| {
+        s.ws.update(cx, |w, cx| {
+            w.answer.update(cx, |a, cx| a.set_value(password.clone(), window, cx));
+            w.reply(true, window, cx);
+        })
+    })
+    .unwrap();
+    s.names(cx, 0, &["from-smb.txt"]);
+
+    use ony_sftp::Place;
+    let _ = smb.remove_file(&ony_sftp::PlacePath::new(&format!("/enc/{folder}/from-smb.txt")));
+    let _ = smb.remove_folder(&ony_sftp::PlacePath::new(&format!("/enc/{folder}")));
+    s.close(cx);
+}
+
+/// The editor's List shares: signed in as the connection says, it lists the server's shares,
+/// and one picked fills the Share field. Without a password, or with a wrong one, it says
+/// what to change.
+#[gpui_kit::test]
+async fn the_editor_lists_an_smb_servers_shares_and_one_picked_is_the_share(cx: &mut TestAppContext) {
+    use ony_core::model::SMB_SHARE_ATTRIBUTE;
+    let Some(config) = samba() else { return };
+    setup(cx);
+    let (path, id) = file_with_connection("smb-shares.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    let node = cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap()
+    });
+    let set = |cx: &mut TestAppContext, password: Option<&str>| {
+        let config = config.clone();
+        let password = password.map(str::to_owned);
+        cx.update(|cx| {
+            ws.update(cx, |w, cx| {
+                let sealed = password.map(|p| w.doc.as_ref().unwrap().encrypt_secret(&p).unwrap()).unwrap_or_default();
+                w.change(
+                    |c| {
+                        let n = c.get_mut(node).unwrap();
+                        for (k, v) in [
+                            ("Protocol", "SMB".to_owned()),
+                            ("Hostname", config.host.clone()),
+                            ("Port", config.port.to_string()),
+                            ("Username", config.username.clone()),
+                            ("Password", sealed),
+                        ] {
+                            n.set_attr(k, v);
+                        }
+                    },
+                    cx,
+                );
+            })
+        });
+    };
+    let list = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+        let editor = cx.update(|cx| ws.read(cx).editor.as_ref().and_then(|e| e.upgrade()).expect("the editor"));
+        cx.update_window(window, |_, window, cx| editor.update(cx, |e, cx| e.list_shares(window, cx))).unwrap();
+        let mut found = None;
+        wait_until(cx, window, 20, |cx| {
+            found = editor.read(cx).shares_found();
+            found.is_some()
+        });
+        (editor, found.unwrap())
+    };
+
+    set(cx, None);
+    let (_, found) = list(cx);
+    assert_eq!(found, Err(ony_i18n::t("Ony.Editor.Smb.NeedsPassword").to_owned()));
+
+    set(cx, Some("not the password"));
+    let (_, found) = list(cx);
+    assert_eq!(found, Err(ony_i18n::t("Ony.Files.Smb.SignIn").to_owned()));
+
+    set(cx, Some(&config.password));
+    let (editor, found) = list(cx);
+    let mut names = found.expect("the shares");
+    names.sort();
+    assert_eq!(names, ["drop", "enc", "hostile", "public", "signed"]);
+    cx.update_window(window, |_, window, cx| editor.update(cx, |e, cx| e.pick_share("enc", window, cx))).unwrap();
+    cx.update(|cx| {
+        let c = ws.read(cx).doc.as_ref().unwrap().cons();
+        assert_eq!(c.smb_share(node), "enc");
+        assert_eq!(c.get(node).unwrap().attr(SMB_SHARE_ATTRIBUTE), Some("enc"));
+    });
 }

@@ -21,6 +21,8 @@
 //! - ONY_SCREENSHOT_SAVE: save the file before rendering.
 //! - ONY_SCREENSHOT_ANSWER: the answer to the first question ssh asks (a passphrase).
 //! - ONY_SCREENSHOT_INPUT: typed into the active terminal, with \n as Enter.
+//! - ONY_SCREENSHOT_PANE: `<side>:<name>`, the connection a file manager's pane shows (side 0
+//!   left, 1 right), as its header's menu would choose it.
 //! - ONY_SCREENSHOT_UNLOCK: typed into the unlock dialog, then Unlock; ONY_SCREENSHOT_REMEMBER=0
 //!   unticks "Remember" first.
 //! - ONY_SCREENSHOT_CHANGE: `Name:Attribute=Value`, set on that connection after the tabs
@@ -235,6 +237,21 @@ pub fn after_start(opened: Task<Result<(AnyWindowHandle, Entity<Workspace>)>>, p
                     window
                         .update(cx, |_, window, cx| view.update(cx, |w, cx| w.open_named(name.trim(), window, cx)))?;
                 }
+            }
+            if let Some((side, name)) =
+                std::env::var("ONY_SCREENSHOT_PANE").ok().as_deref().and_then(|p| p.split_once(':'))
+            {
+                let side = usize::from(side.trim() == "1");
+                let name = name.trim().to_owned();
+                window.update(cx, |_, _, cx| {
+                    view.update(cx, |w, cx| {
+                        let Some(node) = w.find_named(&name) else { return };
+                        if let Some(crate::workspace::Body::Files(files)) = w.active_tab().map(|t| &t.body) {
+                            let to = crate::workspace::Source::File(node);
+                            files.clone().update(cx, |v, cx| v.show_server(side, to, name, cx));
+                        }
+                    })
+                })?;
             }
             let changes: Vec<(String, String, String)> = std::env::var("ONY_SCREENSHOT_CHANGE")
                 .unwrap_or_default()

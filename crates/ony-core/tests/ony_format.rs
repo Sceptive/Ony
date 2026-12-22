@@ -583,6 +583,50 @@ fn database_connections_and_their_settings_come_back_exactly() {
     }
 }
 
+/// An SMB connection and its settings come back exactly, through a folder that sets them;
+/// encryption is required where nothing says otherwise.
+#[test]
+fn smb_connections_and_their_settings_come_back_exactly() {
+    let mut doc = empty();
+    let folder =
+        doc.insert(node("nas", true, &[("Type", "Container"), ("OnySmbEncrypt", "prefer"), ("OnySmbShare", "Media")]));
+    doc.place(folder, None, None);
+    let n = doc.insert(node(
+        "films",
+        false,
+        &[
+            ("Protocol", "SMB"),
+            ("Hostname", "nas.example.test"),
+            ("Domain", "CORP"),
+            ("OnySmbFolder", "Films/2026"),
+            ("InheritOnySmbShare", "true"),
+            ("InheritOnySmbEncrypt", "true"),
+            ("InheritOnySmbFolder", "false"),
+        ],
+    ));
+    doc.place(n, Some(folder), None);
+    for (what, back) in [
+        ("ony", ony_parser::parse(ony_serializer::serialize(&doc, PASSWORD).unwrap().as_bytes(), PASSWORD).unwrap()),
+        (
+            "confCons",
+            parser::parse(ony_core::serializer::serialize(&doc, PASSWORD).unwrap().as_bytes(), PASSWORD).unwrap(),
+        ),
+    ] {
+        let n = back.all_nodes().into_iter().find(|&c| back.get(c).unwrap().name() == "films").unwrap();
+        assert_eq!(back.protocol_type(n), "SMB", "{what}");
+        assert_eq!(
+            (back.smb_share(n), back.smb_folder(n), back.smb_encrypt(n)),
+            ("Media", "Films/2026", "prefer"),
+            "{what}"
+        );
+        assert_eq!(back.port(n), 445, "{what}");
+    }
+    let mut doc = empty();
+    let bare = doc.insert(node("bare", false, &[("Protocol", "SMB"), ("OnySmbEncrypt", "maybe")]));
+    doc.place(bare, None, None);
+    assert_eq!((doc.smb_encrypt(bare), doc.smb_share(bare)), ("require", ""));
+}
+
 /// A database tab's queries are JSON with newlines, quotes, `<`, `&` and any script: they
 /// come back as they were from Ony's format and from confCons.xml.
 #[test]
