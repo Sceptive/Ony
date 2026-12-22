@@ -1306,6 +1306,7 @@ impl Editor {
                     | ony_vault::Provider::OnePassword
                     | ony_vault::Provider::Bitwarden
                     | ony_vault::Provider::Passbolt
+                    | ony_vault::Provider::ProtonPass
             )
         ) {
             let field = FIELDS.iter().find(|f| f.key == "Username").copied().expect("editor field");
@@ -1445,6 +1446,7 @@ impl Editor {
             (Provider::OnePassword.attribute_value().to_owned(), Provider::OnePassword.name().to_owned()),
             (Provider::Bitwarden.attribute_value().to_owned(), Provider::Bitwarden.name().to_owned()),
             (Provider::Passbolt.attribute_value().to_owned(), Provider::Passbolt.name().to_owned()),
+            (Provider::ProtonPass.attribute_value().to_owned(), Provider::ProtonPass.name().to_owned()),
         ];
         // What the file names but Ony cannot read from (yet), shown as it is.
         match current {
@@ -1470,14 +1472,20 @@ impl Editor {
             cx,
         )];
         if let Some(
-            provider @ (Provider::KeePassXc | Provider::OnePassword | Provider::Bitwarden | Provider::Passbolt),
+            provider @ (Provider::KeePassXc
+            | Provider::OnePassword
+            | Provider::Bitwarden
+            | Provider::Passbolt
+            | Provider::ProtonPass),
         ) = current.filter(|_| !s.container)
         {
             // The entry's title: as a KeePass reference keeps it, as Ony noted a 1Password
             // item's when it was chosen; otherwise the reference itself.
             let entry = match Reference::parse(provider, &s.vault_reference) {
                 _ if s.vault_reference.trim().is_empty() => t("Ony.Editor.NoEntry").to_owned(),
-                Ok(Reference::OnePassword(_)) if !s.vault_title.is_empty() => s.vault_title.clone(),
+                Ok(Reference::OnePassword(_) | Reference::ProtonPass(_)) if !s.vault_title.is_empty() => {
+                    s.vault_title.clone()
+                }
                 Ok(r @ (Reference::KeePass { .. } | Reference::Bitwarden { .. } | Reference::Passbolt { .. })) => {
                     r.label()
                 }
@@ -1487,6 +1495,7 @@ impl Editor {
                 Provider::OnePassword => t("Ony.Editor.OnePasswordHint"),
                 Provider::Bitwarden => t("Ony.Editor.BitwardenHint"),
                 Provider::Passbolt => t("Ony.Editor.PassboltHint"),
+                Provider::ProtonPass => t("Ony.Editor.ProtonPassHint"),
                 _ => t("Ony.Editor.KeePassHint"),
             };
             let control = div()

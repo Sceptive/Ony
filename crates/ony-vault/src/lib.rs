@@ -11,14 +11,16 @@
 //! command line tool and the 1Password app's sign-in ([`onepassword`]); Bitwarden, whose vault
 //! Ony downloads and decrypts itself with the API key and master password ([`bitwarden`]);
 //! Passbolt, whose resources Ony decrypts itself with the person's OpenPGP key
-//! ([`passbolt`]); Proton Pass follows.
+//! ([`passbolt`]); and Proton Pass, through its command line tool ([`protonpass`]).
 
 pub mod bitwarden;
+mod cli;
 pub mod entries;
 mod http;
 pub mod keepass;
 pub mod onepassword;
 pub mod passbolt;
+pub mod protonpass;
 
 use std::fmt;
 
@@ -77,7 +79,14 @@ impl Provider {
 
     /// Whether Ony can read from it yet.
     pub fn supported(self) -> bool {
-        matches!(self, Provider::KeePassXc | Provider::OnePassword | Provider::Bitwarden | Provider::Passbolt)
+        matches!(
+            self,
+            Provider::KeePassXc
+                | Provider::OnePassword
+                | Provider::Bitwarden
+                | Provider::Passbolt
+                | Provider::ProtonPass
+        )
     }
 }
 
@@ -111,6 +120,8 @@ pub enum Reference {
     /// `passbolt://<resource id>[/<name>]`: the resource with that id on the file's Passbolt
     /// server; the name is only for people reading the file.
     Passbolt { id: String, name: String },
+    /// `pass://<share id>/<item id>`, as Proton Pass's pass-cli names an item.
+    ProtonPass(protonpass::ItemRef),
 }
 
 impl Reference {
@@ -152,7 +163,7 @@ impl Reference {
             Provider::OnePassword => {
                 onepassword::ItemRef::parse(text).map(Reference::OnePassword).ok_or_else(malformed)
             }
-            _ => Err(malformed()),
+            Provider::ProtonPass => protonpass::ItemRef::parse(text).map(Reference::ProtonPass).ok_or_else(malformed),
         }
     }
 
@@ -183,6 +194,7 @@ impl Reference {
             Reference::OnePassword(_) => Provider::OnePassword,
             Reference::Bitwarden { .. } => Provider::Bitwarden,
             Reference::Passbolt { .. } => Provider::Passbolt,
+            Reference::ProtonPass(_) => Provider::ProtonPass,
         }
     }
 
@@ -207,6 +219,7 @@ impl fmt::Display for Reference {
             Reference::Bitwarden { id, name } => write!(f, "{}{id}/{name}", bitwarden::SCHEME),
             Reference::Passbolt { id, name } if name.is_empty() => write!(f, "{}{id}", passbolt::SCHEME),
             Reference::Passbolt { id, name } => write!(f, "{}{id}/{name}", passbolt::SCHEME),
+            Reference::ProtonPass(item) => write!(f, "{item}"),
         }
     }
 }
