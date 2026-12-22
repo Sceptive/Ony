@@ -676,6 +676,8 @@ struct RdpSnap {
     /// The visual switches, in [`RDP_SWITCHES`]' order.
     switches: Vec<bool>,
     clipboard: bool,
+    /// mRemoteNG's RedirectSound: BringToThisComputer, LeaveAtRemoteComputer or DoNotPlay.
+    sound: String,
     drives: bool,
     /// The connection's own folder, through the folders; empty for Settings' one.
     folder: String,
@@ -771,6 +773,7 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         "InheritDisplayThemes",
         "InheritEnableDesktopComposition",
         "InheritRedirectClipboard",
+        "InheritRedirectSound",
         "InheritRedirectDiskDrives",
         "InheritRedirectDiskDrivesCustom",
     ];
@@ -867,6 +870,7 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
             colors: cons.rdp_colors(n).to_owned(),
             switches: RDP_SWITCHES.iter().map(|(key, ..)| cons.rdp_switch(n, key)).collect(),
             clipboard: cons.redirect_clipboard(n),
+            sound: cons.redirect_sound(n).to_owned(),
             drives: cons.redirect_disk_drives(n),
             folder: cons.redirect_disk_drives_custom(n).trim().to_owned(),
         },
@@ -1849,6 +1853,21 @@ impl Editor {
             yes_no(),
             r.clipboard.to_string(),
             vec![t("Ony.Editor.Rdp.ClipboardNote").to_owned()],
+            &mut rows,
+            cx,
+        );
+        // Do not play leaves the sound channel out: the server sends no sound at all.
+        pick(
+            "rdp-sound",
+            t("Ony.Editor.Rdp.Sound"),
+            "RedirectSound",
+            "InheritRedirectSound",
+            ["BringToThisComputer", "LeaveAtRemoteComputer", "DoNotPlay"]
+                .iter()
+                .map(|v| (v.to_string(), t(&format!("Ony.Editor.Rdp.Sound.{v}")).to_owned()))
+                .collect(),
+            r.sound.clone(),
+            vec![t("Ony.Editor.Rdp.SoundNote").to_owned()],
             &mut rows,
             cx,
         );

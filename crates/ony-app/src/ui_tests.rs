@@ -2212,6 +2212,29 @@ async fn the_editor_sets_an_rdp_connections_display_and_resources(cx: &mut TestA
     assert_eq!(share, Some(std::path::PathBuf::from("/tmp/ony-share")));
     editor.update(cx, |e, cx| e.set_shared_folder(String::new(), cx));
     assert_eq!(attr(cx, "RedirectDiskDrives").as_deref(), Some(if enum_form { "Local" } else { "true" }));
+
+    // Sound: on the local resources page, and what the session is started with.
+    editor.update(cx, |e, cx| e.set_page(5, cx));
+    let shown = cx
+        .update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("rdp-sound").is_some()
+        })
+        .unwrap();
+    assert!(shown, "the Sound row");
+    for (value, sound) in [
+        ("DoNotPlay", ony_rdp::Sound::None),
+        ("LeaveAtRemoteComputer", ony_rdp::Sound::Remote),
+        ("BringToThisComputer", ony_rdp::Sound::Local),
+    ] {
+        editor.update(cx, |e, cx| e.choose_rdp("RedirectSound", value, cx));
+        assert_eq!(attr(cx, "InheritRedirectSound").as_deref(), Some("false"));
+        let started = cx.update(|cx| {
+            let d = ws.read(cx).doc.as_ref().unwrap();
+            crate::rdp_view::target(d, node, &crate::rdp_view::Local::default()).config.sound
+        });
+        assert_eq!(started, sound, "{value}");
+    }
     assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
 }
 
