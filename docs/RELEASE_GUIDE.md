@@ -227,6 +227,8 @@ Each machine needs what its release script needs ([Once per machine](#once-per-m
 **Contents: read and write** on [Sceptive/Ony](https://github.com/Sceptive/Ony) only is enough.
 `--repo` (or `ONY_RELEASES_REPO`) uploads elsewhere, such as the test repository.
 
-The clone builds from scratch the first time, and its `target` takes as much room as a release
-build. On the Mac, the build signs with your login keychain, so it works while you are logged
+After an upload the script deletes what the build left in the clone, its `target` and `dist`
+(about 2 GB on the Mac), so every build is made from scratch and takes as long as a release
+build; the clone and the logs stay. `--keep-build` keeps them, for quicker builds at the cost of
+the room. A failed build's files are kept, to look into. On the Mac, the build signs with your login keychain, so it works while you are logged
 in; the first time, macOS may ask to let `codesign` use the key ("Always Allow").

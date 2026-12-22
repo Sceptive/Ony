@@ -22,8 +22,11 @@
 #      is not there, replacing this platform's earlier ones (and deleting those this build no
 #      longer makes); writes this platform's line in the release's notes, saying which commit it
 #      was built from; and moves the tag to that commit when it is newer than the tag's.
+#   4. deletes what the build left in the clone, its target/ and dist/ (gigabytes for each build),
+#      keeping the clone itself and the logs; --keep-build keeps them.
 # A build that fails is logged and not tried again until the branch moves on, or the script is
-# started again. Each build's output is in target/upstream/<tag>/logs/<commit>.log.
+# started again; what it left is kept, to look into. Each build's output is in
+# target/upstream/<tag>/logs/<commit>.log.
 #
 # Options:
 #   --interval <seconds>   how often the branch is looked at; default 60
@@ -33,6 +36,8 @@
 #   --arch <arch>          Linux: x86_64 or aarch64, as release-linux.sh takes it
 #   --once                 look once, build if there is something new, and stop; the exit status
 #                          says whether that build failed
+#   --keep-build           keep the clone's target/ and dist/ after an upload, so the next build
+#                          is quicker, at the cost of the room they take
 #
 # Needs: what this system's release script needs (docs/MACOS_RELEASE.md, LINUX_RELEASE.md,
 # WINDOWS_RELEASE.md), and gh logged in with the right to upload to the repository. One copy
@@ -55,6 +60,7 @@ branch=main
 repo=${ONY_RELEASES_REPO:-Sceptive/Ony}
 arch=
 once=false
+keep_build=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --interval) interval=${2:-}; shift ;;
@@ -62,6 +68,7 @@ while [ $# -gt 0 ]; do
         --repo) repo=${2:-}; shift ;;
         --arch) arch=${2:-}; shift ;;
         --once) once=true ;;
+        --keep-build) keep_build=true ;;
         -h|--help) usage; exit 0 ;;
         -*) die "unknown option: $1" ;;
         *) [ -z "$tag" ] || die "one tag, not '$tag' and '$1'"; tag=$1 ;;
@@ -346,6 +353,10 @@ while :; do
             echo "$head" > "$built_file"
             failed=
             say "uploaded ${head:0:7} for $label to $tag"
+            if ! $keep_build; then
+                rm -rf "$src/target" "$src/dist"
+                say "deleted the build's target/ and dist/ (--keep-build keeps them)"
+            fi
             $once && exit 0
         else
             failed=$head
