@@ -111,7 +111,7 @@ v0.1.2-beta's code. The file stays `ony: 1`.
 | `Username`, `Domain`, `Password` | Existing mRemoteNG attributes, as RDP uses them | none |
 | `OnySmbShare` | The share to start in | none: the list of shares |
 | `OnySmbFolder` | The folder in it to start in | the share's top |
-| `OnySmbEncrypt` | `require`, `prefer` or `off` | see the decisions below |
+| `OnySmbEncrypt` | `require`, `prefer` or `off`; anything else reads as the default | `require` |
 
 Each has its `Inherit…` partner, so a folder of NAS connections can set them once.
 
@@ -123,8 +123,10 @@ Password managers work unchanged: they fill `Username` and `Password`, whatever 
   offers no way round it.
 - **Guest sessions are refused.** A server that quietly signs you in as a guest instead of your
   account is an error, not a connection.
-- **Encryption** follows `OnySmbEncrypt`. When a share is reached without encryption, the pane
-  says so.
+- **Encryption is required by default** (`OnySmbEncrypt: require`). A server that cannot
+  encrypt (SMB 2, many home NAS boxes, older Samba) is refused, and the pane says why, with the
+  setting to change for that connection or its folder. With `prefer`, a share reached without
+  encryption says so in the pane for as long as it is open.
 - **What SMB cannot protect.** With NTLM, the client does not authenticate the server. Anyone
   you connect to receives an NTLMv2 response, which can be attacked offline to recover the
   password. This is a property of the protocol, not of the library:
@@ -153,7 +155,11 @@ Password managers work unchanged: they fill `Username` and `Password`, whatever 
   - A missing password is asked in the pane's question bar.
   - The pane's place chooser lists the SMB connections next to the SFTP ones.
 - **Locking** hides the panes, and running transfers go on, as with SFTP.
-- **Network scan:** a host answering on 445 is offered as an SMB connection, in a later step.
+- **Network scan:** SMB is one of the protocols Quick Connect's scan asks about, on port 445,
+  since the scan uses `quick_connect::PROTOCOLS` and `default_port`.
+  - As with every other protocol, it opens a TCP connection and closes it; nothing is sent.
+  - The connections found are named from reverse DNS, like those of every protocol but RDP.
+  - The README's port list gets SMB 445.
 - All new text goes through `t("Ony.Files.Smb.…")` and `t("Ony.Editor.Smb…")`, in
   `resources/en.lproj/Ony.strings` only.
 
@@ -194,15 +200,15 @@ Each step is a branch and pull request of its own, and leaves Ony working.
 2. **`feat/smb-engine`**: `ony-smb` with `SmbPlace`, its runtime and errors, the Samba test
    server and its tests. Measure `smb2` against `smb` here.
 3. **`feat/smb-connection`**: `Protocol: SMB` and its attributes in `ony-core` and
-   `ONY_FORMAT.md`, the editor, default port, Quick Connect, and the test that older releases
-   keep such files. Opening one says "not yet" until step 4.
+   `ONY_FORMAT.md`, the editor, default port, Quick Connect, the network scan on port 445, and
+   the test that older releases keep such files. Opening one says "not yet" until step 4.
 4. **`feat/smb-panes`**: the panes' link made protocol-neutral, SMB in the pane chooser, shares
    as roots. **SMB browsing, and SMB ↔ SFTP and every other direction, work from here.**
 5. **`test/smb-transfers`**: the transfer suite with SMB on either side, drops and resume, and
    the speed figures.
 6. **`docs/smb`**: README (protocols, the comparison table), `ONY_DEVPLAN.md`, and the Linux
    and Windows notes.
-7. Later: Kerberos sign-in, SMB in the network scan, DFS across servers.
+7. Later: Kerberos sign-in, DFS across servers.
 
 ## Risks
 
@@ -210,8 +216,8 @@ Each step is a branch and pull request of its own, and leaves Ony working.
   later.
 - **Old servers that speak only SMB 1** cannot be reached. The pane says so rather than
   failing vaguely.
-- **NAS boxes without SMB 3 encryption**: with `require` they are refused, which is the
-  question below.
+- **NAS boxes without SMB 3 encryption** are refused by default. The pane says why and names
+  the setting (`prefer`), so the fix is one change, made knowingly.
 - **`smb2` is young** (0.x, one main author). Pinned, wrapped behind `Place` so it can be
   replaced, with `smb` as the fallback.
 - **Two runtimes' worth of threads** if each connection has its own runtime. Watched in the
@@ -219,13 +225,14 @@ Each step is a branch and pull request of its own, and leaves Ony working.
 - **Windows** shares from Windows itself work without any of the system's SMB client; nothing
   is mapped as a drive.
 
-## To decide
+## Decided
 
-1. **Encryption by default:**
-   - `require` is safest, but refuses many home NAS boxes and older Samba.
-   - `prefer` connects to them and says, in the pane, that the share is not encrypted.
-   - Recommended: `prefer` with the warning, and `require` one click away.
-2. **One share per connection, or every share of the server:** recommended every share, with
-   Share as where it starts.
-3. **Kerberos in the first release or later:** recommended later (step 7); it needs a ticket
-   from a domain, which most people using NAS boxes do not have.
+On 2026-12-21:
+
+1. **Encryption is required by default.** `prefer` and `off` are a setting of the connection or
+   its folder, and a share reached without encryption says so.
+2. **One connection browses every share of the server.** The shares are the top level of the
+   pane, and `OnySmbShare` is only where it starts.
+3. **Kerberos comes later** (step 7). The first release signs in with NTLM.
+4. **SMB is in the network scan** from the step that adds the connection type (step 3), on
+   port 445.
