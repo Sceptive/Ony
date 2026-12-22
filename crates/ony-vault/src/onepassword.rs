@@ -8,11 +8,9 @@
 //!
 //! `op` needs Settings › Developer › "Integrate with 1Password CLI" in the 1Password app.
 
-use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::entries::Entry;
 use crate::Secret;
@@ -221,7 +219,7 @@ pub fn program() -> Option<PathBuf> {
         return Some(p);
     }
     let name = if cfg!(windows) { "op.exe" } else { "op" };
-    let mut places: Vec<PathBuf> = if cfg!(target_os = "macos") {
+    let places: Vec<PathBuf> = if cfg!(target_os = "macos") {
         ["/opt/homebrew/bin", "/usr/local/bin"].iter().map(PathBuf::from).collect()
     } else if cfg!(windows) {
         ["LOCALAPPDATA", "ProgramFiles"]
@@ -233,8 +231,7 @@ pub fn program() -> Option<PathBuf> {
     } else {
         ["/usr/bin", "/usr/local/bin"].iter().map(PathBuf::from).collect()
     };
-    places.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
-    places.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+    crate::cli::find(name, &places)
 }
 
 /// One op at a time: connections opened together would otherwise put up a prompt each.
@@ -243,52 +240,16 @@ static TURN: Mutex<()> = Mutex::new(());
 /// Runs op with `args` and returns what it printed. Its standard input is empty: op reads an
 /// item's name from it when there is one. `cancelled` stops it.
 fn run(args: &[String], cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, Error> {
+    use crate::cli::Ran;
     let program = program().ok_or(Error::NotInstalled)?;
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    if cancelled() {
-        return Err(Error::Cancelled);
-    }
-    let mut command = Command::new(&program);
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    }
-    let mut child = command.spawn().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error::NotInstalled,
-        _ => Error::Failed(e.to_string()),
-    })?;
-    // Both pipes drained as op goes: reading one to the end first hangs a tool that fills the
-    // other meanwhile.
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut out);
-            }
-            out
-        })
-    };
-    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| Error::Failed(e.to_string()))? {
-            break status;
-        }
-        if cancelled() || started.elapsed() > WAIT {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(if cancelled() { Error::Cancelled } else { Error::TimedOut });
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    if status.success() {
-        Ok(out)
-    } else {
-        Err(Error::classify(&String::from_utf8_lossy(&err)))
+    match crate::cli::run(&program, args, &[], WAIT, cancelled) {
+        Ran::Exited { success: true, out, .. } => Ok(out),
+        Ran::Exited { err, .. } => Err(Error::classify(&String::from_utf8_lossy(&err))),
+        Ran::Missing => Err(Error::NotInstalled),
+        Ran::Cancelled => Err(Error::Cancelled),
+        Ran::TimedOut => Err(Error::TimedOut),
+        Ran::Failed(why) => Err(Error::Failed(why)),
     }
 }
 

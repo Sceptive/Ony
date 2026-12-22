@@ -19,7 +19,7 @@ use ony_core::model::NodeId;
 use ony_core::{ConfCons, Document};
 use ony_vault::entries::{self, Entry};
 use ony_vault::keepass::{self, Details};
-use ony_vault::{bitwarden, onepassword, passbolt};
+use ony_vault::{bitwarden, onepassword, passbolt, protonpass};
 use ony_vault::{Provider, Reference, Secret};
 
 use crate::strings::{t, tf};
@@ -55,6 +55,8 @@ pub(crate) enum VaultError {
     Bitwarden { machine: String, error: bitwarden::Error },
     /// The Passbolt vault did not open, or has no such resource.
     Passbolt { machine: String, error: passbolt::Error },
+    /// pass-cli did not answer, or Proton Pass has no such item.
+    ProtonPass { machine: String, error: protonpass::Error },
 }
 
 impl VaultError {
@@ -65,6 +67,7 @@ impl VaultError {
             VaultError::OnePassword { .. } => Provider::OnePassword,
             VaultError::Bitwarden { .. } => Provider::Bitwarden,
             VaultError::Passbolt { .. } => Provider::Passbolt,
+            VaultError::ProtonPass { .. } => Provider::ProtonPass,
         }
     }
 
@@ -82,6 +85,7 @@ impl VaultError {
             VaultError::OnePassword { machine, error } => onepassword_message(error, machine),
             VaultError::Bitwarden { machine, error } => crate::vault_bitwarden::message(error, machine),
             VaultError::Passbolt { machine, error } => crate::vault_passbolt::message(error, machine),
+            VaultError::ProtonPass { machine, error } => crate::vault_protonpass::message(error, machine),
         }
     }
 }
@@ -266,6 +270,8 @@ impl Needed {
             (d.server_name(), t("Ony.Vault.ReadingBody").to_owned())
         } else if let Some(d) = &self.passbolt {
             (d.server_name(), t("Ony.Vault.ReadingBody").to_owned())
+        } else if self.wanted.iter().all(|w| w.reference.provider() == Provider::ProtonPass) {
+            (Provider::ProtonPass.name().to_owned(), t("Ony.Vault.ProtonPass.CheckingBody").to_owned())
         } else {
             (Provider::OnePassword.name().to_owned(), t("Ony.Vault.OnePassword.ReadingBody").to_owned())
         }
@@ -295,6 +301,8 @@ pub(crate) fn fetch(needed: &Needed, cancelled: &dyn Fn() -> bool) -> Result<Vec
             }
             Reference::OnePassword(item) => onepassword::login(item, cancelled)
                 .map_err(|error| VaultError::OnePassword { machine: w.machine.clone(), error })?,
+            Reference::ProtonPass(item) => protonpass::login(item, cancelled)
+                .map_err(|error| VaultError::ProtonPass { machine: w.machine.clone(), error })?,
             Reference::Bitwarden { id, .. } => {
                 let failed = |error| VaultError::Bitwarden { machine: w.machine.clone(), error };
                 if vault.is_none() {
@@ -517,15 +525,21 @@ impl Workspace {
                 let _ = ws.update(cx, |w, cx| w.ask_bitwarden(window, cx));
             })
         };
-        let passbolt = Choice::new(t("Ony.Vault.Managers.Passbolt"), Style::Plain, move |window, cx| {
-            let _ = ws.update(cx, |w, cx| w.ask_passbolt(window, cx));
+        let passbolt = {
+            let ws = ws.clone();
+            Choice::new(t("Ony.Vault.Managers.Passbolt"), Style::Plain, move |window, cx| {
+                let _ = ws.update(cx, |w, cx| w.ask_passbolt(window, cx));
+            })
+        };
+        let protonpass = Choice::new(t("Ony.Vault.Managers.ProtonPass"), Style::Plain, move |window, cx| {
+            let _ = ws.update(cx, |w, cx| w.ask_protonpass(window, cx));
         });
         dialogs::ask(
             window,
             cx,
             t("Ony.Vault.Managers.Title"),
             t("Ony.Vault.Managers.Which"),
-            vec![keepass, bitwarden, passbolt, Choice::cancel(t("Ony.Vault.Cancel"))],
+            vec![keepass, bitwarden, passbolt, protonpass, Choice::cancel(t("Ony.Vault.Cancel"))],
         );
     }
 
@@ -636,6 +650,7 @@ impl Workspace {
         match reference(doc.cons(), node).map(|(p, _)| p) {
             Some(Provider::KeePassXc) => self.choose_keepass_entry(node, window, cx),
             Some(Provider::OnePassword) => self.choose_onepassword_item(node, window, cx),
+            Some(Provider::ProtonPass) => self.choose_protonpass_item(node, window, cx),
             Some(Provider::Bitwarden) => self.choose_bitwarden_item(node, window, cx),
             Some(Provider::Passbolt) => self.choose_passbolt_resource(node, window, cx),
             _ => {}
@@ -689,12 +704,13 @@ impl Workspace {
             Provider::KeePassXc => self.tag_keepass_entry(node, entry, cx),
             Provider::Bitwarden => self.tag_bitwarden_item(node, entry, cx),
             Provider::Passbolt => self.tag_passbolt_resource(node, entry, cx),
-            Provider::OnePassword => {
+            // Named by the manager's own reference, with the item's title beside it for people.
+            Provider::OnePassword | Provider::ProtonPass => {
                 let (reference, label) = (entry.id.clone(), entry_label(entry));
                 self.change(
                     |cons| {
                         if let Some(n) = cons.get_mut(node) {
-                            n.set_attr(ony_vault::PROVIDER_ATTRIBUTE, Provider::OnePassword.attribute_value());
+                            n.set_attr(ony_vault::PROVIDER_ATTRIBUTE, provider.attribute_value());
                             n.set_attr("InheritExternalCredentialProvider", "false");
                             n.set_attr(ony_vault::REFERENCE_ATTRIBUTE, reference);
                             n.set_attr("InheritUserViaAPI", "false");
@@ -704,7 +720,6 @@ impl Workspace {
                     cx,
                 );
             }
-            _ => {}
         }
     }
 

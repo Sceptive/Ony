@@ -201,6 +201,18 @@ Passbolt, which Ony downloads and decrypts itself each time the connection opens
 `OnyPassbolt` is kept, found and converted as `OnyKeePass` is: on the connections that read
 from Passbolt or a folder above them, else on the first top-level node.
 
+### Passwords from Proton Pass
+
+A connection can take its password, and its user name when it has none, from a login item in
+Proton Pass, which Ony asks Proton's command line tool, pass-cli, for each time the connection
+opens. The file keeps nothing of the account: pass-cli keeps its own session.
+
+| Attribute | Meaning |
+|---|---|
+| `ExternalCredentialProvider` | `ProtonPass` |
+| `UserViaAPI` | `pass://<share id>/<item id>`: the item's vault (its share id) and the item's id, as pass-cli names them. |
+| `OnyEntryTitle` | What the item was called, and its vault or folder, when it was chosen, for the editor to show. Never used to find the item. |
+
 ## Scalars
 
 **Every value is a string.** The reader does not interpret types, so `Port: 22` reads as `"22"`

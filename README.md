@@ -189,7 +189,12 @@ someone hands you, should not be able to take more than the one password meant f
   Passbolt's browser extension does: nothing to install. Passbolt 4's resources and Passbolt 5's,
   whose names are encrypted too, personal and shared alike. Set the account up once
   (File › Password Managers), then pick each connection's resource from a searchable list.
-  Proton Pass follows.
+- **And in Proton Pass.** Through Proton's own command line tool, pass-cli
+  (`brew install proton-pass-cli`), signed in once with `pass-cli login`: pick each
+  connection's item from a searchable list of every vault's logins, and Ony asks pass-cli for
+  it when the connection opens. Ony keeps nothing of Proton's in the file. Proton Pass's
+  sign-in cannot be done by another program directly, so this is the one manager Ony reads
+  through a tool, like 1Password.
 - **Copied passwords stay on this Mac.** What is on the clipboard marked as a password, by Ony
   or by a password manager such as 1Password, is not offered to RDP and VNC sessions. While a
   window is locked, its RDP sessions are offered nothing from the clipboard at all.
