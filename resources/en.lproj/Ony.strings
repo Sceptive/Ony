@@ -46,6 +46,8 @@
 "Ony.HostKey.Forget" = "Forget the old key and reconnect";
 "Ony.Settings.Page.Security" = "Security";
 "Ony.Settings.Never" = "Never";
+"Ony.Settings.OpenSavedFolders" = "Open folders as the file marks them";
+"Ony.Settings.OpenSavedFoldersNote" = "Off: every folder starts closed when a file opens. On: the folders the file marks as open start open, as mRemoteNG saved them. The file is not changed either way.";
 "Ony.Settings.Minutes" = "After %@ min";
 "Ony.Settings.AfterSeconds" = "After %@ s";
 "Ony.Settings.LockAfter" = "Lock open files when idle";

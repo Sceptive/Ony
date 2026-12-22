@@ -3587,3 +3587,42 @@ async fn the_selected_rows_follow_their_connections_through_a_lock(cx: &mut Test
     cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
     cx.run_until_parked();
 }
+
+/// A file's folders start closed, though the file marks them open as mRemoteNG saves them;
+/// with Settings' Open folders as the file marks them, they start as it says. The file keeps
+/// its marks either way.
+#[gpui_kit::test]
+async fn folders_start_closed_unless_settings_says_to_open_them_as_the_file_marks(cx: &mut TestAppContext) {
+    setup(cx);
+    let path = profile().join("folders-closed.ony");
+    let mut doc = ony_core::Document::new_empty_with(PASSWORD).expect("a strong password");
+    let folder_id = "6b0f3c1e-2d4a-4b8e-9c7f-1a2b3c4d5e6f".to_owned();
+    {
+        let cons = doc.cons_mut().expect("editable");
+        let mut a = std::collections::BTreeMap::new();
+        a.insert("Expanded".to_owned(), "true".to_owned());
+        let folder = cons.insert(ony_core::model::Node::new(folder_id.clone(), "Servers", true, a));
+        assert!(cons.place(folder, None, None));
+        let mut a = std::collections::BTreeMap::new();
+        a.insert("Protocol".to_owned(), "SSH2".to_owned());
+        let n =
+            cons.insert(ony_core::model::Node::new("7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f".to_owned(), "web", false, a));
+        assert!(cons.place(n, Some(folder), None));
+    }
+    std::fs::write(&path, doc.save().expect("saved")).expect("written");
+    ony_platform::secrets::set_master_password(&path, PASSWORD).expect("kept");
+
+    for open_as_marked in [false, true] {
+        cx.update(|cx| cx.global_mut::<Prefs>().set("openSavedFolders", open_as_marked));
+        let (window, ws) = open(cx, &path);
+        cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+        cx.update(|cx| {
+            let w = ws.read(cx);
+            assert_eq!(w.expanded.contains(&folder_id), open_as_marked, "open as marked: {open_as_marked}");
+            let c = w.doc.as_ref().unwrap().cons();
+            let folder = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == folder_id)).unwrap();
+            assert!(c.expanded(folder), "the file keeps its mark");
+        });
+        cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
+    }
+}
