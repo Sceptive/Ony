@@ -33,7 +33,9 @@ mod web {
 <form><input id="u" name="username" type="text"><input id="p" type="password"><button>Log on</button></form>
 </body></html>"#;
 
-    /// Answers one request: "/" the logon page, "/basic" a page behind HTTP Basic.
+    /// Answers one request: "/" the logon page, "/basic" a page behind HTTP Basic,
+    /// "/to/<port>" a redirect to the HTTPS server on that port under the name localhost, and
+    /// "/picture/<port>" a page with a picture from it.
     fn respond(stream: &mut dyn ReadWrite) {
         let mut reader = BufReader::new(&mut *stream);
         let mut first = String::new();
@@ -66,8 +68,26 @@ mod web {
                 "WWW-Authenticate: Basic realm=\"ony\"\r\n",
                 "<html><head><title>Unauthorized</title></head></html>".to_owned(),
             ),
+            p if p.starts_with("/to/") => {
+                let port = &p["/to/".len()..];
+                return reply(stream, "302 Found", &format!("Location: https://localhost:{port}/\r\n"), "");
+            }
+            p if p.starts_with("/picture/") => {
+                let port = &p["/picture/".len()..];
+                (
+                    "200 OK",
+                    "",
+                    format!(
+                        "<html><head><title>Picture</title></head><body><img src=\"https://localhost:{port}/logo.png\"></body></html>"
+                    ),
+                )
+            }
             _ => ("404 Not Found", "", String::new()),
         };
+        reply(stream, status, extra, &body);
+    }
+
+    fn reply(stream: &mut dyn ReadWrite, status: &str, extra: &str, body: &str) {
         let response = format!(
             "HTTP/1.1 {status}\r\n{extra}Content-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -266,15 +286,35 @@ mod web {
         check("history_goes_back", view.can_go_back() && !view.can_go_forward(), ());
         drop(view);
 
-        // Another host's certificate: no question, no exception, and the page fails.
-        let (other, heard) = web_view(&format!("https://127.0.0.1:{tls_port}/"), "router.example");
-        let failed = spin_until(wait, || !heard.borrow().failures.is_empty());
+        // A redirect to another name, as vCenter sends an address to its full name: the page
+        // itself is on that host now, so its certificate is asked about, under that host.
+        let (moved, heard) = web_view(&format!("http://127.0.0.1:{http_port}/to/{tls_port}"), "127.0.0.1");
+        let asked = spin_until(wait, || !heard.borrow().questions.is_empty() || !heard.borrow().failures.is_empty());
+        let question = heard.borrow_mut().questions.pop();
         check(
-            "a_certificate_of_another_host_gets_the_systems_checks_alone",
-            failed && heard.borrow().asked == 0 && other.title().is_none(),
-            (heard.borrow().asked, &heard.borrow().failures, other.title()),
+            "a_page_redirected_to_another_host_asks_about_that_hosts_certificate",
+            asked && question.as_ref().is_some_and(|q| q.host == "localhost" && q.fingerprint == fingerprint),
+            (question.as_ref().map(|q| (&q.host, &q.fingerprint)), &heard.borrow().failures),
         );
-        drop(other);
+        question.unwrap().answer(true);
+        let loaded = spin_until(wait, || moved.title().as_deref() == Some("Ony test page") && !moved.is_loading());
+        check("the_redirected_page_loads_once_trusted", loaded, (moved.title(), &heard.borrow().failures));
+        drop(moved);
+
+        // A picture from another host, on a page of the connection's own: no question, and
+        // the system's checks alone, so it does not load.
+        let (pictured, heard) = web_view(&format!("http://127.0.0.1:{http_port}/picture/{tls_port}"), "127.0.0.1");
+        spin_until(wait, || pictured.title().as_deref() == Some("Picture") && !pictured.is_loading());
+        spin_until(Duration::from_secs(2), || false);
+        let width = evaluate(&pictured, "String(document.images[0].naturalWidth)");
+        check(
+            "a_picture_from_another_host_gets_the_systems_checks_alone",
+            heard.borrow().asked == 0
+                && pictured.title().as_deref() == Some("Picture")
+                && width.as_deref() == Some("0"),
+            (heard.borrow().asked, pictured.title(), &width),
+        );
+        drop(pictured);
 
         // A question dropped unanswered refuses the certificate.
         let (refused, heard) = web_view(&format!("https://127.0.0.1:{tls_port}/"), "127.0.0.1");
@@ -299,6 +339,6 @@ mod web {
             stranger.title(),
         );
 
-        println!("\ntest result: ok. 9 passed; 0 failed");
+        println!("\ntest result: ok. 11 passed; 0 failed");
     }
 }
