@@ -8,8 +8,9 @@
 //!   is the protocol's own.
 //! - A certificate the system rejects is the person's decision once per host, by its SHA-256
 //!   fingerprint, and checked against that afterwards (the web view asks with a
-//!   certificate event; the store is the app's). Only for the connection's own host: a CDN,
-//!   a sign-in provider or a frame from elsewhere gets the system's checks alone.
+//!   certificate event; the store is the app's). Only for the connection's own host and the
+//!   page itself wherever it goes (a redirect to the device's full name, a link): a picture,
+//!   script or frame from elsewhere gets the system's checks alone.
 //! - The connection's user name and password answer HTTP Basic, Digest and NTLM logons, and
 //!   fill in the first logon form, both only on the connection's own host, never after a
 //!   redirect elsewhere.

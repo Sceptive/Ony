@@ -28,7 +28,7 @@ use objc2_web_kit::{
     WKWebsiteDataStore, WKWindowFeatures,
 };
 
-use crate::{fingerprint, same_host, Logon, Storage};
+use crate::{fingerprint, host_of_url, same_host, Logon, Storage};
 
 /// What the web view tells the tab, on the main thread.
 pub enum Event {
@@ -134,11 +134,13 @@ define_class!(
         #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
         fn challenge(
             &self,
-            _web_view: &WKWebView,
+            web_view: &WKWebView,
             challenge: &NSURLAuthenticationChallenge,
             completion: &DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>,
         ) {
-            self.answer_challenge(challenge, completion.copy());
+            // SAFETY: as above.
+            let page = unsafe { web_view.URL().and_then(|u| u.absoluteString()) }.map(|s| s.to_string());
+            self.answer_challenge(challenge, page.as_deref().map(host_of_url), completion.copy());
         }
     }
 
@@ -202,7 +204,13 @@ impl Delegate {
         }
     }
 
-    fn answer_challenge(&self, challenge: &NSURLAuthenticationChallenge, completion: Completion) {
+    /// `page_host`: the host of the page the web view is on or going to, after redirects.
+    fn answer_challenge(
+        &self,
+        challenge: &NSURLAuthenticationChallenge,
+        page_host: Option<String>,
+        completion: Completion,
+    ) {
         let default =
             |c: Completion| reply(&c, NSURLSessionAuthChallengeDisposition::PerformDefaultHandling, null_mut());
         if !self.ivars().live.get() {
@@ -225,10 +233,13 @@ impl Delegate {
         };
 
         if &*method == server_trust {
-            // Anything that is not the connection's own host (a CDN, a sign-in provider, an
-            // embedded frame) gets the system's checks alone: the exception is for the box
-            // that was opened on purpose, not for the internet behind it.
-            if !own_host {
+            // The connection's own host, or the page itself wherever it went (vCenter sends an
+            // address on to its full name): the person sees that host and decides. Anything
+            // else (a CDN, a sign-in provider's picture, an embedded frame) gets the system's
+            // checks alone: the exception is for the box that was opened on purpose, not for
+            // the internet behind it.
+            let the_page = page_host.is_some_and(|p| same_host(&host, &p));
+            if !own_host && !the_page {
                 return default(completion);
             }
             // SAFETY: serverTrust is a SecTrustRef owned by the protection space, or NULL.

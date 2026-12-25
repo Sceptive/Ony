@@ -518,7 +518,9 @@ Router pages, dashboards and appliance consoles open in a tab, in the system's o
   the first login form. Ony never submits the form for you, and only fills it on the
   connection's own host.
 - **Self-signed certificates.** You decide once per host, by fingerprint, and are asked again
-  if the certificate changes.
+  if the certificate changes. That goes for the host a page is sent on to as well, as vCenter
+  sends an address to its full name; pictures and scripts from elsewhere get the system's
+  checks alone.
 - **Cookies.** They are kept per connection file; Quick Connect pages keep none.
 
 ## Quick Connect

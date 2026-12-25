@@ -138,6 +138,8 @@ struct Inner {
     /// A certificate was refused in this navigation: its failure is the refusal, which the
     /// tab already says.
     refused: Cell<bool>,
+    /// The host the page itself is going to: the top-level navigation's, redirects included.
+    page_host: RefCell<String>,
     /// The HTTP logon was answered in this navigation: a refused one is not tried again.
     logon_given: Cell<bool>,
     keys: RefCell<Vec<Key>>,
@@ -224,6 +226,7 @@ impl WebView {
             loading: Cell::new(true),
             failed: Cell::new(false),
             refused: Cell::new(false),
+            page_host: RefCell::new(String::new()),
             logon_given: Cell::new(false),
             keys: RefCell::new(Vec::new()),
         });
@@ -456,8 +459,15 @@ fn ready(inner: &Rc<Inner>, controller: ICoreWebView2Controller) -> ::windows::c
 
         let w = weak.clone();
         core.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(inner) = w.upgrade() {
+                    // The page's own navigations only (a frame's are FrameNavigationStarting),
+                    // and again for each redirect.
+                    if let Some(args) = args {
+                        let mut uri = PWSTR::null();
+                        args.Uri(&mut uri)?;
+                        *inner.page_host.borrow_mut() = host_of_url(&take_pwstr(uri));
+                    }
                     inner.loading.set(true);
                     inner.failed.set(false);
                     inner.refused.set(false);
@@ -564,7 +574,11 @@ fn ready(inner: &Rc<Inner>, controller: ICoreWebView2Controller) -> ::windows::c
                     let mut uri = PWSTR::null();
                     args.RequestUri(&mut uri)?;
                     let host = host_of_url(&take_pwstr(uri));
-                    let Some(inner) = inner.filter(|i| same_host(&host, &i.logon.borrow().host)) else {
+                    // The connection's own host, or the page itself wherever it went, as on
+                    // macOS; anything else the system's checks alone.
+                    let Some(inner) = inner.filter(|i| {
+                        same_host(&host, &i.logon.borrow().host) || same_host(&host, &i.page_host.borrow())
+                    }) else {
                         return args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_DEFAULT);
                     };
                     let mut pem = PWSTR::null();
