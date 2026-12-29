@@ -2,7 +2,7 @@
 // Ony
 
 //! Database connections: SQL Server, PostgreSQL, Oracle, SQLite, and MySQL and MariaDB
-//! (docs/ONY_DB_PLAN.md).
+//! (README.md, "SQL databases").
 //!
 //! An engine's driver is a [`Session`]: the databases it can see, their schemas and objects,
 //! and running SQL. A [`Connection`] owns a session on a thread of its own and answers on

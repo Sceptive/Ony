@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! The check a read-only connection runs before it runs SQL (docs/ONY_DB_PLAN.md, "Read-only
-//! connections"): does this only read?
+//! The check a read-only connection runs before it runs SQL (README.md, "SQL databases",
+//! "Read-only connections"): does this only read?
 //!
 //! It is the second of two layers. The first is the session itself, opened read-only where the
 //! engine enforces that (PostgreSQL, Oracle, SQLite, MySQL and MariaDB); SQL Server has no such setting, and

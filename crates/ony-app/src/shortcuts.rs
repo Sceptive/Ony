@@ -36,7 +36,7 @@ pub const UNANSWERED: Duration = Duration::from_secs(3);
 
 pub const RECONNECT: Shortcut = Shortcut { pref: "reconnectShortcut", default: "ctrl-r" };
 
-// A terminal tab's nested tabs and splits (docs/ONY_TERMINAL_SPLIT_PLAN.md). Off a Mac they
+// A terminal tab's nested tabs and splits. Off a Mac they
 // take Shift as well: Ctrl-T and Ctrl-D are the shell's.
 pub const NEW_TERMINAL_TAB: Shortcut = Shortcut {
     pref: "newTerminalTabShortcut",

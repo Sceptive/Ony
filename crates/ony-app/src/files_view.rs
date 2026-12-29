@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! The file manager's tab (docs/ONY_NFM_FEATURE_PLAN.md): two panes side by side, each this
+//! The file manager's tab (README.md, "File manager: SFTP and SMB in two panes"): two panes side by side, each this
 //! computer or one of the file's SSH connections, worked from the keyboard as Norton
 //! Commander is.
 //!

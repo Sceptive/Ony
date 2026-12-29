@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 default = ["oracle"]
 # Oracle, through Oracle's own driver, which is still a beta: built by default and shipped, but a
-# release can leave it out (--no-default-features) if a beta breaks. docs/ONY_DB_PLAN.md.
+# release can leave it out (--no-default-features) if a beta breaks. docs/ONY_DEVPLAN.md.
 oracle = ["dep:oracledb"]
 
 [dependencies]

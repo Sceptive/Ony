@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Ony: the file manager's GUI suite (docs/ONY_NFM_FEATURE_PLAN.md). Run with scripts/gui-tests.sh.
+# Ony: the file manager's GUI suite (README.md, "File manager: SFTP and SMB in two panes"). Run with scripts/gui-tests.sh.
 *** Settings ***
 Library           OnyLibrary.py
 Test Teardown     Stop Ony
