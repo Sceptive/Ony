@@ -52,7 +52,7 @@ fn team(name: &str) -> Option<Team> {
     let root = profile().join(format!("git-{name}"));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = ony_git::real_path(&root).unwrap();
     let (remote, alice, mine_dir) = (root.join("remote.git"), root.join("alice"), root.join("mine"));
     run(&git, &root, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
     run(&git, &root, &["init", "-q", "-b", "main", "alice"]);

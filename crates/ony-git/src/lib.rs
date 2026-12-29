@@ -66,21 +66,39 @@ impl Git {
     }
 
     /// The working copy `file` is in, if it is in one with a remote.
+    ///
+    /// Git runs in the file's own folder, and only says where that folder is inside the
+    /// working copy (`--show-prefix`, always relative): no path of git's is ever opened here.
+    /// MSYS2's git on Windows gives the working copy's top as `/home/…`, which Windows cannot
+    /// open.
     pub fn repo_of(&self, file: &Path) -> Option<Repo> {
-        let dir = file.parent()?;
-        let root = run(self, dir, &["rev-parse", "--show-toplevel"]).ok()?;
-        let root = PathBuf::from(root.trim());
-        let remotes = run(self, &root, &["remote"]).ok()?;
+        let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let name = file.file_name()?.to_string_lossy().into_owned();
+        let prefix = run(self, dir, &["rev-parse", "--show-prefix"]).ok()?;
+        let remotes = run(self, dir, &["remote"]).ok()?;
         if remotes.trim().is_empty() {
             return None;
         }
-        let real_root = root.canonicalize().ok()?;
-        let real_file = file.canonicalize().ok()?;
-        let relative = real_file.strip_prefix(&real_root).ok()?;
-        // Git takes `/` on every system.
-        let relative = relative.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-        Some(Repo { git: self.clone(), root, file: relative })
+        // From the working copy's top, with `/`, as git names files in its own output.
+        let file = format!("{}{name}", prefix.trim());
+        Some(Repo { git: self.clone(), dir: dir.to_path_buf(), name, file })
     }
+}
+
+/// `path` with links resolved, in the form any git reads. On Windows, canonicalizing gives
+/// the long-path form `\\?\C:\…`, which MSYS2's git cannot read: the prefix is dropped from a
+/// drive path. Elsewhere it is `canonicalize` as it stands.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    Ok(without_verbatim_prefix(real))
+}
+
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let plain = match path.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => Some(PathBuf::from(rest)),
+        _ => None,
+    };
+    plain.unwrap_or(path)
 }
 
 /// The places looked in before PATH. On macOS, /usr/bin/git without Apple's command line
@@ -120,8 +138,11 @@ fn is_apple_shim_dir(dir: &Path) -> bool {
 #[derive(Clone, Debug)]
 pub struct Repo {
     git: Git,
-    root: PathBuf,
-    /// The file, from the working copy's top, with `/`.
+    /// The file's folder, where git runs.
+    dir: PathBuf,
+    /// The file's name: how commands, run in `dir`, name it.
+    name: String,
+    /// The file, from the working copy's top, with `/`: how git's output names it.
     file: String,
 }
 
@@ -157,8 +178,9 @@ impl std::fmt::Display for SyncError {
 }
 
 impl Repo {
-    pub fn root(&self) -> &Path {
-        &self.root
+    /// The file's folder, where git runs.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// The file, from the working copy's top.
@@ -236,8 +258,8 @@ impl Repo {
             let _ = self.git(&["merge", "--abort"]);
             SyncError::Failed(why)
         };
-        self.git(&["checkout", side, "--", &self.file]).map_err(fail)?;
-        self.git(&["add", "--", &self.file]).map_err(fail)?;
+        self.git(&["checkout", side, "--", &self.name]).map_err(fail)?;
+        self.git(&["add", "--", &self.name]).map_err(fail)?;
         self.git(&["commit", "--quiet", "--no-edit", "-m", message]).map_err(fail)?;
         self.git(&["push", "--quiet"]).map_err(SyncError::Failed)?;
         Ok(Synced { committed: true, pulled: true, pushed: true })
@@ -245,12 +267,12 @@ impl Repo {
 
     /// Commits the file alone, if it differs from the last commit. Returns whether it did.
     fn commit(&self, message: &str) -> Result<bool, SyncError> {
-        let status = self.git(&["status", "--porcelain", "--", &self.file]).map_err(SyncError::Failed)?;
+        let status = self.git(&["status", "--porcelain", "--", &self.name]).map_err(SyncError::Failed)?;
         if status.trim().is_empty() {
             return Ok(false);
         }
-        self.git(&["add", "--", &self.file]).map_err(SyncError::Failed)?;
-        self.git(&["commit", "--quiet", "-m", message, "--", &self.file]).map_err(SyncError::Failed)?;
+        self.git(&["add", "--", &self.name]).map_err(SyncError::Failed)?;
+        self.git(&["commit", "--quiet", "-m", message, "--", &self.name]).map_err(SyncError::Failed)?;
         Ok(true)
     }
 
@@ -280,7 +302,7 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, String> {
-        run(&self.git, &self.root, args)
+        run(&self.git, &self.dir, args)
     }
 }
 
@@ -350,6 +372,17 @@ fn last_words(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_path_prefix_is_dropped_from_a_drive_path_only() {
+        assert_eq!(without_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\x")), PathBuf::from(r"C:\Users\x"));
+        assert_eq!(
+            without_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share")),
+            PathBuf::from(r"\\?\UNC\server\share"),
+            "a network path keeps it: without it, it would be another path"
+        );
+        assert_eq!(without_verbatim_prefix(PathBuf::from("/private/var/x")), PathBuf::from("/private/var/x"));
+    }
 
     #[test]
     fn last_words_leave_out_hints() {
