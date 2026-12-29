@@ -72,10 +72,13 @@ MSI and says that no update is offered for Windows.
        scripts/release_all_workflow.sh start
 
    It asks for the version, lists what it will do, and asks `Go on?`. Then it:
+   - opens the release notes in your editor, as git opens a commit message (`GIT_EDITOR`,
+     `core.editor`, `VISUAL`, `EDITOR`, else `vi`). See [Release notes](#release-notes). Save and
+     close it to go on; left as the template, start stops there, having changed nothing;
    - writes the version into `Cargo.toml` and `Cargo.lock`, and commits "Version X";
    - tags the commit `vX`;
    - pushes `main` and the tag to Sceptive/Ony;
-   - makes the draft release `vX`.
+   - makes the draft release `vX`, with the notes.
 
    It stops, changing nothing, if:
    - the working tree has changes;
@@ -107,17 +110,23 @@ MSI and says that no update is offered for Windows.
        scripts/release_all_workflow.sh status
 
 5. **Try the draft.** On [the releases page](https://github.com/Sceptive/Ony/releases), download
-   each package and try it: open a file, connect over SSH and over RDP. Write the release notes
-   there.
+   each package and try it: open a file, connect over SSH and over RDP. To change the notes:
+
+       scripts/release_all_workflow.sh notes
+
+   opens them in the editor again and copies them to the draft. Edit the notes file this way,
+   not on GitHub: on the machine that has the file, finish takes the file.
 
 6. **On the Mac, finish:**
 
        scripts/release_all_workflow.sh finish
 
    It checks that every platform is there and that each feed entry's EdDSA signature matches the
-   uploaded file and the public key shipped in the app. Then it publishes the release, marked
-   latest, and pushes `appcast.xml`, and `appcast-windows.xml` when there is a Windows entry, to
-   Sceptive/Ony-releases. If it stops after publishing, run it again: it goes on with the feeds.
+   uploaded file and the public key shipped in the app. It shows the notes and asks
+   `Publish vX with these notes? [y/N/e to edit]`; `e` opens them in the editor once more. Then it
+   publishes the release with the notes, marked latest, and pushes `appcast.xml`, and
+   `appcast-windows.xml` when there is a Windows entry, to Sceptive/Ony-releases, each entry with
+   the notes. If it stops after publishing, run it again: it goes on with the feeds.
 
 7. **Afterwards:**
    - Put the Linux and Windows machines back on their branch: `git checkout main && git pull`.
@@ -126,9 +135,30 @@ MSI and says that no update is offered for Windows.
 
 **If a build shows a fault in Ony** before `finish`:
 
-1. `scripts/release_all_workflow.sh abort` deletes the draft. The tag stays.
+1. `scripts/release_all_workflow.sh abort` deletes the draft. The tag stays. The notes are kept
+   in `target/release-all/release-notes-vX.md`.
 2. Fix the fault on `main`.
-3. `start` again, with the next version.
+3. `start` again, with the next version. To keep the notes, copy them to that version's notes
+   file, `target/release-all/v<next>/release-notes.md`, before it: start goes on with a file
+   that is there.
+
+## Release notes
+
+The notes are a Markdown file, `target/release-all/vX/release-notes.md`, on the machine that ran
+`start`. People see them in two places: on the release page, and in the update window of an
+installed copy, on macOS (Sparkle) and on Windows (WinSparkle). Write them for the people who
+use Ony, not as a list of commits.
+
+- `start` makes the file. The commits since the last release are in a `<!-- -->` comment at its
+  top to pick from. Comments are left out of the notes.
+- `finish` turns the notes into HTML with GitHub's own Markdown rendering, so the update window
+  shows them as the release page does, in light and dark mode. It puts that HTML into each feed
+  entry as its `<description>`. Copies that are installed already show the notes at their next
+  check: nothing in the app changes.
+- `finish` does not publish while the notes are empty or the template is unchanged.
+  `--no-notes` publishes without notes, on purpose.
+- `finish` on another machine, without the file, takes the draft's notes into the file:
+  `start` and `notes` keep the draft's notes the same as the file.
 
 ## A test release, on the test repositories
 
