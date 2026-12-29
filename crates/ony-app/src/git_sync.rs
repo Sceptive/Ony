@@ -8,7 +8,7 @@
 //! The setting is the computer's, per file, in the preferences (`gitSync`, path to minutes,
 //! 0 for by hand): the file itself is not changed by it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -292,12 +292,6 @@ impl Workspace {
             SyncState::Failed(why) => tf("Ony.Git.Failed", &[why]),
         };
         Some(format!("{}\n{state}\n{when}", tf("Ony.Git.Tooltip", &[&to])))
-    }
-
-    /// The working copy's top, for tests and the menu.
-    #[allow(dead_code)]
-    pub(crate) fn git_root(&self) -> Option<PathBuf> {
-        self.git.as_ref().map(|g| g.repo.root().to_path_buf())
     }
 }
 

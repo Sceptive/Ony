@@ -39,7 +39,7 @@ fn setup(name: &str) -> Option<Setup> {
     let dir = std::env::temp_dir().join(format!("ony-git-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = ony_git::real_path(&dir).unwrap();
     let empty = dir.join("gitconfig");
     std::fs::write(&empty, "").unwrap();
     let git = git.with_env("GIT_CONFIG_GLOBAL", &empty.to_string_lossy()).with_env("GIT_CONFIG_NOSYSTEM", "1");
@@ -205,4 +205,26 @@ fn a_refused_push_says_why() {
         Err(SyncError::Failed(why)) => assert!(why.contains("main is protected") || why.contains("rejected"), "{why}"),
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+#[test]
+fn a_file_in_a_subfolder_syncs_and_its_conflicts_are_seen() {
+    let s = setup_or_skip!("subfolder");
+    let teams = s.alice.join("teams");
+    std::fs::create_dir_all(&teams).unwrap();
+    std::fs::write(teams.join("ops.ony"), "ony: 1\nfirst\n").unwrap();
+    let alice = s.git.repo_of(&teams.join("ops.ony")).expect("in the working copy");
+    assert_eq!(alice.file(), "teams/ops.ony");
+    assert!(alice.sync("Ony: ops.ony").unwrap().pushed, "a new file is added and sent");
+
+    let bob_teams = s.bob.join("teams");
+    let bob_top = s.git.repo_of(&s.bob.join(FILE)).unwrap();
+    assert!(bob_top.sync("x").unwrap().pulled);
+    let bob = s.git.repo_of(&bob_teams.join("ops.ony")).unwrap();
+    std::fs::write(teams.join("ops.ony"), "ony: 1\nfrom alice\n").unwrap();
+    alice.sync("Ony: alice").unwrap();
+    std::fs::write(bob_teams.join("ops.ony"), "ony: 1\nfrom bob\n").unwrap();
+    assert_eq!(bob.sync("Ony: bob"), Err(SyncError::Conflict), "the conflict is this file's");
+    assert!(bob.resolve(false, "Ony: took alice's").unwrap().pulled);
+    assert_eq!(std::fs::read_to_string(bob_teams.join("ops.ony")).unwrap(), "ony: 1\nfrom alice\n");
 }
