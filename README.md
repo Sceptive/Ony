@@ -20,9 +20,9 @@ screenshots of Windows 11, Ubuntu 24.04 and macOS placed in Ony's tabs (credits 
 # Ony
 
 **Ony is a remote connection manager built with security first.** It keeps SSH, SFTP, RDP and
-VNC sessions, SQL databases and web consoles in one window. Every password sits in a file
-encrypted with Argon2id-derived keys, and every save is signed, so a file changed behind your
-back is noticed.
+VNC sessions, SMB file shares, SQL databases and web consoles in one window. Every password
+sits in a file encrypted with Argon2id-derived keys, and every save is signed, so a file changed
+behind your back is noticed.
 
 Ony is a complete rewrite of [mRemoteNXT](https://github.com/cremenescu/mRemoteNXT) in Rust,
 with security as its focus, alongside portability, speed and a low memory footprint. It draws
@@ -32,7 +32,9 @@ browser is bundled. Beyond what mRemoteNXT does, Ony connects directly to **SQL 
 (SQL Server, PostgreSQL, MySQL, MariaDB, Oracle and SQLite), opens **HTTP and HTTPS
 interfaces** in a tab, and has a **two-pane file manager** in the manner of Norton Commander
 that copies over SFTP and **SMB** in every direction: between servers, Windows shares and NAS
-boxes, and this computer.
+boxes, and this computer. It reads passwords from **password managers** (KeePass, 1Password,
+Bitwarden, Passbolt and Proton Pass), **scans a network** for servers to add, and keeps a
+team's connection file in step through **Git sync**.
 
 > **Not backwards compatible with mRemoteNXT.** Ony keeps its connections in its own `.ony`
 > format, which mRemoteNG and mRemoteNXT cannot open, and Ony never writes a `confCons.xml`.
@@ -64,7 +66,7 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 - [SQL databases](#sql-databases)
 - [Network scanning](#network-scanning)
 - [SSH, SFTP and the terminal](#ssh-sftp-and-the-terminal)
-- [File manager: SFTP in two panes](#file-manager-sftp-in-two-panes)
+- [File manager: SFTP and SMB in two panes](#file-manager-sftp-and-smb-in-two-panes)
 - [SMB file shares](#smb-file-shares)
 - [Remote desktops: RDP and VNC](#remote-desktops-rdp-and-vnc)
 - [Web interfaces: HTTP and HTTPS](#web-interfaces-http-and-https)
@@ -88,6 +90,8 @@ and one toolbar across the top.
 - **New connection**, with the arrow beside it for a folder or a particular protocol.
 - **The tree's buttons:** new folder, save, expand and collapse all, sort, and edit the selected
   connection.
+- **Sync**, after Save, when the file is in a Git working copy with a remote, with the arrow
+  beside it for how often (see [Git sync](#git-sync)).
 - **Folders start closed** when a file opens. *Settings › Appearance › Open folders as the file marks
   them* opens those mRemoteNG saved as open instead.
 - **Quick Connect**, a single field: an address to connect to, or a network to scan. Return asks
@@ -320,8 +324,8 @@ file.
   can be remembered in the system's secret store.
 - **Jump hosts.** Any connection can be chained through others, and RDP, VNC and database
   connections ride the same chain through a tunnel.
-- **SFTP.** A two-pane file manager, each pane this computer or any SSH connection of the
-  file: see [File manager: SFTP in two panes](#file-manager-sftp-in-two-panes).
+- **SFTP.** A two-pane file manager, each pane this computer, any SSH connection of the file
+  or an SMB share: see [File manager: SFTP and SMB in two panes](#file-manager-sftp-and-smb-in-two-panes).
 - **The terminal.** Alacritty's engine, with:
   - selection by word and by line, copy on select, bracketed paste, and a right-click menu
     with Copy and Paste;
@@ -377,7 +381,7 @@ can be changed in **Settings › General**.
   <img src="docs/media/terminal-split.png" alt="A shell tab with two nested tabs: a deploy log on the left, a server list top right and a file listing bottom right" width="85%">
 </p>
 
-## File manager: SFTP in two panes
+## File manager: SFTP and SMB in two panes
 
 <p align="center">
   <img src="docs/media/sftp-copy.gif" alt="Two servers side by side in the file manager; F5 copies a 180 MB backup from web-01 to web-02 through this computer" width="85%">
@@ -388,8 +392,8 @@ Commander: two panes side by side, worked from the keyboard, with copying from o
 other. The connection is on the left and this computer on the right, and each pane's header
 changes what it shows.
 
-- **Any place in either pane.** This computer, or any SSH connection of the file, chosen in the
-  pane's header (Alt-F1, Alt-F2). So files go up, down, between two folders of one server,
+- **Any place in either pane.** This computer, any SSH connection of the file, or an SMB share
+  (see [SMB file shares](#smb-file-shares)), chosen in the pane's header (Alt-F1, Alt-F2). So files go up, down, between two folders of one server,
   and **from one server to another**.
 - **Server to server, through this computer.** The data is read from one server and written to
   the other through this computer's memory, never its disk, with only a few megabytes held at a
@@ -455,7 +459,7 @@ sync.
 </p>
 
 An **SMB** connection opens Windows shares, Samba servers and NAS boxes in the same two-pane
-[file manager](#file-manager-sftp-in-two-panes), with the same keys and the same careful
+[file manager](#file-manager-sftp-and-smb-in-two-panes), with the same keys and the same careful
 transfers. Either pane can show it, next to this computer, an SSH server or another share, so a
 release goes from the NAS to a server in one F5, through this computer.
 
@@ -576,6 +580,11 @@ it, with nothing new to run; more ways to work together are on the way.
 A connection file kept in a Git working copy with a remote gets a **Sync** button in the
 toolbar.
 
+<p align="center">
+  <img src="docs/media/git-sync-menu.png" alt="The Sync button in the toolbar and its menu: Sync now, Sync by hand, or every 5, 15 or 30 minutes" width="49%">
+  <img src="docs/media/git-sync-conflict.png" alt="The file was changed here and on the remote: Ony asks to keep yours or take theirs" width="49%">
+</p>
+
 - **When.** By hand, or every 5, 15 or 30 minutes, from the menu beside the button. That is
   this computer's choice for that file; the file itself does not change.
 - **What a sync does.** It saves, commits the file and nothing else (other changes in the
@@ -609,6 +618,7 @@ toolbar.
 | VNC | ✓ | Untested | ✓ |
 | HTTP/HTTPS | ✓ WKWebView | Not yet | ✓ WebView2 |
 | SMB file shares | ✓ | Untested | Untested |
+| Team workspaces: Git sync | ✓ | ✓ | ✓ |
 | Touch ID, screen-lock detection | ✓ | — | — |
 | Updates | Sparkle | Package manager | WinSparkle |
 
@@ -643,27 +653,29 @@ clipboard and screen captures, and locks itself.
 
 **Reach**
 
-| App | Systems | Protocols | Licence | Corporate support |
-|---|---|---|---|---|
-| **Ony** | Win, Mac, Linux | SSH, SFTP, SMB, RDP, VNC, SQL, HTTP | GPL-2.0-or-later | **Yes** (Sceptive) |
-| Remote Desktop Manager | Win, Mac, Linux, Phone | RDP, SSH, VNC, HTTP, SFTP, K8s | Closed | Yes (Devolutions) |
-| Royal TS / TSX | Win, Mac, Phone | RDP, SSH, Telnet, VNC, HTTP, SFTP | Closed | Yes (Royal Apps) |
-| Termius | Win, Mac, Linux, Phone | SSH, SFTP, Telnet | Closed | Yes (Termius Corporation) |
-| mRemoteNG | Win | RDP, VNC, SSH, Telnet, HTTP | GPL-2.0 | No (community) |
-| MobaXterm | Win | SSH, SFTP, Telnet, RDP, VNC | Closed | Yes (Mobatek) |
-| SecureCRT | Win, Mac, Linux | SSH, Telnet, SFTP, RDP | Closed | Yes (VanDyke Software) |
-| XPipe | Win, Mac, Linux | SSH, RDP, VNC, K8s | Open core, Apache-2.0 | Yes (XPipe UG) |
-| Electerm | Win, Mac, Linux, Phone, Web | SSH, SFTP, Telnet, RDP, VNC, HTTP | MIT | No (community) |
-| Remmina | Linux | RDP, VNC, SSH, SFTP, HTTP | GPL-2.0-or-later | No (community) |
-| 1Remote | Win | RDP, SSH, VNC, Telnet, SFTP | GPL-3.0 | No (community) |
-| Tabby | Win, Mac, Linux, Web | SSH, SFTP, Telnet | MIT | No (community) |
-| Apache Guacamole | Web (self-hosted) | RDP, VNC, SSH, Telnet, K8s, SFTP | Apache-2.0 | No (community) |
-| Teleport | Win, Mac, Linux, Web | SSH, RDP, K8s, SQL, HTTP | AGPL-3.0 source, commercial binaries | Yes (Gravitational) |
+| App | Systems | Protocols | Licence | Corporate support | Team workspaces |
+|---|---|---|---|---|---|
+| **Ony** | Win, Mac, Linux | SSH, SFTP, SMB, RDP, VNC, SQL, HTTP | GPL-2.0-or-later | **Yes** (Sceptive) | **Yes:** Git sync, through your own Git |
+| Remote Desktop Manager | Win, Mac, Linux, Phone | RDP, SSH, VNC, HTTP, SFTP, K8s | Closed | Yes (Devolutions) | Paid: Devolutions Server, Hub or SQL Server |
+| Royal TS / TSX | Win, Mac, Phone | RDP, SSH, Telnet, VNC, HTTP, SFTP | Closed | Yes (Royal Apps) | A shared file, merged; or Royal Server |
+| Termius | Win, Mac, Linux, Phone | SSH, SFTP, Telnet | Closed | Yes (Termius Corporation) | Paid: team vaults in Termius's cloud |
+| mRemoteNG | Win | RDP, VNC, SSH, Telnet, HTTP | GPL-2.0 | No (community) | A shared SQL database, in beta |
+| MobaXterm | Win | SSH, SFTP, Telnet, RDP, VNC | Closed | Yes (Mobatek) | A shared sessions file |
+| SecureCRT | Win, Mac, Linux | SSH, Telnet, SFTP, RDP | Closed | Yes (VanDyke Software) | Not built in: a shared configuration folder |
+| XPipe | Win, Mac, Linux | SSH, RDP, VNC, K8s | Open core, Apache-2.0 | Yes (XPipe UG) | Paid: team vaults in your own Git |
+| Electerm | Win, Mac, Linux, Phone, Web | SSH, SFTP, Telnet, RDP, VNC, HTTP | MIT | No (community) | No: sync for one person |
+| Remmina | Linux | RDP, VNC, SSH, SFTP, HTTP | GPL-2.0-or-later | No (community) | No |
+| 1Remote | Win | RDP, SSH, VNC, Telnet, SFTP | GPL-3.0 | No (community) | A shared MySQL or PostgreSQL database |
+| Tabby | Win, Mac, Linux, Web | SSH, SFTP, Telnet | MIT | No (community) | No: sync for one person |
+| Apache Guacamole | Web (self-hosted) | RDP, VNC, SSH, Telnet, K8s, SFTP | Apache-2.0 | No (community) | Server-side, by user and group |
+| Teleport | Win, Mac, Linux, Web | SSH, RDP, K8s, SQL, HTTP | AGPL-3.0 source, commercial binaries | Yes (Gravitational) | Yes: roles grant access |
 
 Each rival's row comes from its own site, documentation, pricing page or repository, read on
-18 December 2026. *Not stated* means those pages say nothing about it, not that the app has no
-such defence. *Corporate support* means a company makes and sells the app. Where Ony trails:
-there is no phone app, no sync or team vault, and no Telnet or serial.
+18 December 2026, and their *Team workspaces* on 29 December 2026. *Not stated* means those
+pages say nothing about it, not that the app has no such defence. *Corporate support* means a
+company makes and sells the app. *Team workspaces* means several people sharing one set of
+connections; *Paid* means only a paid plan has it. Where Ony trails: there is no phone app, no
+team vault with access by role, and no Telnet or serial.
 
 ## Coming from mRemoteNG or mRemoteNXT
 
