@@ -70,6 +70,7 @@ Ony follows the system's appearance, in Tokyo Night dark or light:
 - [Web interfaces: HTTP and HTTPS](#web-interfaces-http-and-https)
 - [Quick Connect](#quick-connect)
 - [Organising connections](#organising-connections)
+- [Team workspaces](#team-workspaces)
 - [Speed and memory](#speed-and-memory)
 - [Platforms](#platforms)
 - [How Ony compares](#how-ony-compares)
@@ -564,6 +565,29 @@ in the selected folder and opens the editor to name it.
 - **Restoring.** Windows and tabs come back where they were, and Ony saves automatically and
   keeps numbered backups.
 - **Languages.** English, Czech, French, Polish, Portuguese (Brazil), Romanian and Turkish.
+
+## Team workspaces
+
+A team can share its connection files and keep them in step. Git sync is the first way to do
+it, with nothing new to run; more ways to work together are on the way.
+
+### Git sync
+
+A connection file kept in a Git working copy with a remote gets a **Sync** button in the
+toolbar.
+
+- **When.** By hand, or every 5, 15 or 30 minutes, from the menu beside the button. That is
+  this computer's choice for that file; the file itself does not change.
+- **What a sync does.** It saves, commits the file and nothing else (other changes in the
+  working copy stay yours), pulls and pushes. What came from the remote is read in at once, and
+  the open tabs and folders stay as they were.
+- **When both sides changed it.** Ony asks: keep yours or take theirs. The other version stays
+  in the Git history. Ony never mixes the two, since a `.ony` file is signed as a whole.
+- **Logging in.** Through your own `git` and its setup: SSH keys and agent, credential
+  helpers. Nothing asks on a terminal; a failed sync says why in the window.
+- **Passwords.** Everyone needs the file's master password, or the team uses
+  [password managers](#password-managers) instead of passwords stored in the file.
+- **Backups.** Ony keeps its backups in `backups/` beside the file: add it to `.gitignore`.
 
 ## Speed and memory
 

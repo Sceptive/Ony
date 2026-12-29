@@ -6465,6 +6465,7 @@ dependencies = [
  "ony-core",
  "ony-db",
  "ony-engines-sys",
+ "ony-git",
  "ony-i18n",
  "ony-platform",
  "ony-rdp",
@@ -6534,6 +6535,13 @@ version = "0.1.3-beta"
 dependencies = [
  "cc",
  "pkg-config",
+]
+
+[[package]]
+name = "ony-git"
+version = "0.1.3-beta"
+dependencies = [
+ "ony-ssh",
 ]
 
 [[package]]
