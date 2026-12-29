@@ -695,3 +695,23 @@
 "Ony.Files.Smb.Encryption" = "The server cannot encrypt the connection (it has no SMB 3 encryption, as many NAS boxes and older servers), and this connection requires it. To allow it, set Encryption to \"When the server can\" for this connection or its folder.";
 "Ony.Files.Smb.Unreachable" = "The server could not be reached: %@";
 "Ony.Files.Smb.Unencrypted" = "Not encrypted: %@";
+
+/* Git sync (git_sync.rs): a connection file in a Git working copy. */
+"Ony.Git.Tooltip" = "Sync with %@";
+"Ony.Git.When" = "When to sync";
+"Ony.Git.SyncNow" = "Sync now";
+"Ony.Git.ByHand" = "Sync by hand";
+"Ony.Git.Every" = "Sync every %@ minutes";
+"Ony.Git.NotYet" = "Not synced yet";
+"Ony.Git.Running" = "Syncing…";
+"Ony.Git.JustNow" = "Synced just now";
+"Ony.Git.MinutesAgo" = "Synced %@ min ago";
+"Ony.Git.Failed" = "Git sync failed: %@";
+"Ony.Git.NoUpstream" = "the branch follows no remote branch. Push it once with git push -u.";
+"Ony.Git.NoUpstreamShort" = "no remote branch";
+"Ony.Git.ConflictTitle" = "The file was changed here and on the remote";
+"Ony.Git.ConflictBody" = "Someone pushed a change to this file while you changed it here. Ony does not mix the two: keep yours, or take theirs. The other version stays in the Git history.";
+"Ony.Git.KeepMine" = "Keep mine";
+"Ony.Git.TakeTheirs" = "Take theirs";
+"Ony.Git.ConflictWaiting" = "Changed here and on the remote: sync again to choose";
+"Ony.Git.PasswordChanged" = "The file came from the remote with another master password. Enter the new one.";

@@ -306,6 +306,8 @@ pub struct Workspace {
     pub(crate) sidebar_width: Pixels,
     /// Writes the width once the edge has stopped moving; replaced by each move.
     sidebar_save: Option<Task<()>>,
+    /// The Git working copy the file is in, for Sync (git_sync.rs).
+    pub(crate) git: Option<crate::git_sync::GitSync>,
 }
 
 /// What is dragged when the connections list's edge is: nothing but the drag itself.
@@ -480,6 +482,7 @@ impl Workspace {
             frame_save: None,
             sidebar_width: px(Prefs::global(cx).sidebar_width()),
             sidebar_save: None,
+            git: None,
         };
         w.refresh_tree(cx);
         w.start_lock_watch(window, cx);
@@ -491,6 +494,7 @@ impl Workspace {
     /// Asks for the master password, offers protection, or reopens the last tabs. A file that
     /// came from a `confCons.xml` is converted first.
     fn after_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_git_repo(window, cx);
         if self.to_create {
             self.ask_create(window, cx);
         } else if self.locked.is_some() {
@@ -556,6 +560,8 @@ impl Workspace {
     /// alone on purpose: the `confCons.xml` is still there and still a valid document with
     /// that password, and deleting the entry would lock it for good.
     fn retarget(&mut self, old: &Path, new: &Path, cx: &mut Context<Self>) {
+        // Another file now: its working copy, if any, is looked for when it next opens.
+        self.git = None;
         // Before the file, as in startup::create_with: a file whose password went nowhere
         // would be locked for good. A read-only document's "password" is the built-in one,
         // which is never stored.
@@ -2793,6 +2799,7 @@ impl Workspace {
         // names of the icon-only ones are in the tooltips), Quick Connect in a group of its
         // own, the file's name and folder on the right.
         let group = |id: &'static str| div().id(id).flex().flex_none().items_center().gap_0p5();
+        let git_sync = self.render_git_sync(cx);
         let rule = || div().flex_none().w(px(1.)).h(px(16.)).bg(cx.theme().border);
         let tool = |id: &'static str, icon: Lucide, tip: &str| {
             Button::new(id).ghost().small().icon(icon).tooltip(tip.to_owned())
@@ -2872,6 +2879,7 @@ impl Workspace {
                                     w.save_now(cx);
                                 }),
                             ))
+                            .children(git_sync)
                             .child(
                                 tool("expand-all", Lucide::Maximize2, t("Toolbar.ExpandAll"))
                                     .on_click(cx.listener(|w, _, _, cx| w.set_all_expanded(true, cx))),

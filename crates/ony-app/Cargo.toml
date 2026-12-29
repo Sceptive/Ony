@@ -18,6 +18,7 @@ gpui-kit = { workspace = true, features = ["syntect"] }
 raw-window-handle = "0.6"
 ony-core.workspace = true
 ony-db.workspace = true
+ony-git.workspace = true
 ony-i18n.workspace = true
 ony-update.workspace = true
 ony-platform.workspace = true

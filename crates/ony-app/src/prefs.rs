@@ -341,13 +341,17 @@ impl Prefs {
     }
 
     /// Everything stored against a document's path follows it to a new one: its saved tabs,
-    /// its place in the files open at quit, and its being the last one opened.
+    /// its Git sync interval, its place in the files open at quit, and its being the last one
+    /// opened.
     ///
     /// Used when a `confCons.xml` is converted. Nothing may be left naming the old path, or
     /// the next launch opens the XML again and tries to convert it a second time, finding the
     /// file the first conversion made in the way.
     pub fn rename_document(&mut self, old: &Path, new: &Path) {
         self.move_saved_sessions(old, new);
+        let every = self.git_sync_minutes(old);
+        self.set_git_sync_minutes(old, 0);
+        self.set_git_sync_minutes(new, every);
         if self.last_opened_file().as_deref() == Some(old) {
             self.set_last_opened_file(Some(new));
         }
@@ -462,6 +466,23 @@ impl Prefs {
         let mut all = self.values.get("trustedCertificates").and_then(Value::as_object).cloned().unwrap_or_default();
         all.insert(host.to_ascii_lowercase(), Value::String(fingerprint.to_owned()));
         self.values.insert("trustedCertificates".into(), Value::Object(all));
+    }
+
+    /// How often a file in a Git working copy syncs by itself, in minutes; 0 is by hand
+    /// (git_sync.rs). `gitSync`, path to minutes: the computer's choice, not the file's.
+    pub fn git_sync_minutes(&self, file: &Path) -> u64 {
+        let all = self.values.get("gitSync").and_then(Value::as_object);
+        all.and_then(|m| m.get(&file.display().to_string())).and_then(Value::as_u64).unwrap_or(0)
+    }
+
+    pub fn set_git_sync_minutes(&mut self, file: &Path, minutes: u64) {
+        let mut all = self.values.get("gitSync").and_then(Value::as_object).cloned().unwrap_or_default();
+        if minutes == 0 {
+            all.remove(&file.display().to_string());
+        } else {
+            all.insert(file.display().to_string(), Value::from(minutes));
+        }
+        self.values.insert("gitSync".into(), Value::Object(all));
     }
 
     /// Where the main window was last: see `app::place_window`.

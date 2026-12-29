@@ -14,6 +14,7 @@ mod editor;
 mod files_list;
 mod files_view;
 mod fonts;
+mod git_sync;
 mod keygen;
 mod lock;
 mod look;
@@ -47,6 +48,8 @@ mod workspace;
 
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod git_sync_tests;
 #[cfg(test)]
 mod terminal_deck_tests;
 #[cfg(test)]

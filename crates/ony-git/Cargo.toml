@@ -1,0 +1,10 @@
+[package]
+name = "ony-git"
+description = "Ony's Git sync: a connection file in a Git working copy, committed, pulled and pushed through the system's git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ony-ssh.workspace = true
