@@ -9,9 +9,10 @@
 #
 #   1. Once, on the branch the release is made from, with a clean working tree:
 #                           scripts/release_all_workflow.sh start
-#        asks for the version (Return takes the one it suggests), writes it into Cargo.toml and
-#        Cargo.lock and commits that, tags the commit v<version>, pushes the branch and the tag
-#        to ONY_RELEASES_REPO, and makes the draft release v<version> on it.
+#        asks for the version (Return takes the one it suggests), opens the release notes in your
+#        editor (below), writes the version into Cargo.toml and Cargo.lock and commits that, tags
+#        the commit v<version>, pushes the branch and the tag to ONY_RELEASES_REPO, and makes the
+#        draft release v<version> on it, with the notes.
 #   2. On each machine, on that tag (any order, at the same time if you like):
 #        Mac (Apple silicon):  scripts/release_all_workflow.sh build
 #        Linux:                scripts/release_all_workflow.sh build [--arch aarch64]
@@ -22,15 +23,27 @@
 #      entry, only when WinSparkle's key is on that machine (docs/WINDOWS_RELEASE.md).
 #   3. Anywhere:            scripts/release_all_workflow.sh status
 #        what the draft has and what it still lacks.
-#   4. Look at the draft on GitHub; download and try the packages; edit the notes there.
+#   4. Look at the draft on GitHub; download and try the packages. Change the notes any time:
+#                           scripts/release_all_workflow.sh notes
 #   5. One machine, with SSH access to the feed repository:
 #                           scripts/release_all_workflow.sh finish
 #        checks that every platform is there and that each feed entry's EdDSA signature matches
-#        the uploaded file and the public key shipped in the app, publishes the draft, and pushes
-#        appcast.xml, and appcast-windows.xml when there is a Windows entry.
+#        the uploaded file and the public key shipped in the app; shows the notes and asks
+#        (e to edit them once more); publishes the draft with them, and pushes appcast.xml, and
+#        appcast-windows.xml when there is a Windows entry, each entry with the notes.
+#
+# The release notes are the file target/release-all/v<version>/release-notes.md, in Markdown:
+# what the release page shows, and what the update window shows on macOS (Sparkle) and Windows
+# (WinSparkle), as HTML rendered by GitHub. start makes it, with the commits since the last
+# release in a comment to pick from (<!-- --> comments are left out), and opens it in git's
+# editor (GIT_EDITOR, core.editor, VISUAL, EDITOR, else vi); notes opens it again and copies it
+# to the draft. finish does not publish while the notes are empty or the template unchanged. A
+# machine without the file takes the draft's notes into it, so finish can run on any machine.
 #
 #   scripts/release_all_workflow.sh abort      deletes the draft, before it is published; the
-#                                              tag stays, so the next start takes a new version
+#                                              tag stays, so the next start takes a new version.
+#                                              The notes are kept, in
+#                                              target/release-all/release-notes-v<version>.md
 #
 # Options:
 #   --version <version>               for start: the version, instead of asking for it. Without
@@ -41,6 +54,8 @@
 #   --arch x86_64|aarch64             for build on Linux, passed to release-linux.sh
 #   --clobber                         for build: replace this platform's files in the draft
 #   --skip-build                      for build: upload what the last run left in dist/
+#   --no-notes                        for finish: publish with "Ony <version>" for notes, and
+#                                     none in the update window
 #
 # Needs: git and gh, logged in to an account that can make releases in ONY_RELEASES_REPO, on
 # every machine; what each platform's script needs (docs/MACOS_RELEASE.md, LINUX_RELEASE.md,
@@ -70,6 +85,7 @@ arch=
 new_version=
 clobber=false
 skip_build=false
+no_notes=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --platforms) platforms=${2:-}; shift ;;
@@ -77,6 +93,7 @@ while [ $# -gt 0 ]; do
         --arch) arch=${2:-}; shift ;;
         --clobber) clobber=true ;;
         --skip-build) skip_build=true ;;
+        --no-notes) no_notes=true ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
@@ -96,6 +113,7 @@ use_version() {
     tag="v$version"
     # Where finish keeps what it downloaded, so that a finish that stopped can be run again.
     work="$root/target/release-all/$tag"
+    notes_file="$work/release-notes.md"
 }
 cargo_version() { sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1; }
 use_version "$(cargo_version)"
@@ -167,6 +185,126 @@ attr() { sed -n "s/.*$1=\"\\([^\"]*\\)\".*/\\1/p" | head -1; }
 
 # The three numbers of a version, which Windows Installer compares.
 msi_numbers() { echo "${1%%-*}"; }
+
+# --- release notes --------------------------------------------------------------------------------
+
+# What a draft says while its notes are not written; finish takes it for no notes.
+notes_pending="The release notes are not written yet."
+notes_template_body=$'## What\'s new\n\n- '
+# The template as notes_text gives it back, without the space that ends it.
+notes_template_text=$'## What\'s new\n\n-'
+
+# The notes file without its <!-- --> comments and the blank lines around it.
+notes_text() {
+    perl -0777 -pe 's/<!--.*?-->//gs; s/\A\s+//; s/\s+\z/\n/' "$1"
+}
+
+# Whether the notes file $1 has notes: not empty, not the template, not the draft's placeholder.
+notes_written() {
+    local text
+    text=$(notes_text "$1")
+    [ -n "$text" ] && [ "$text" != "$notes_template_text" ] && [ "$text" != "$notes_pending" ]
+}
+
+# A new notes file: the template, and the commits since the last release in a comment.
+write_notes_template() {
+    local last range
+    mkdir -p "$work"
+    last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-upstream' HEAD 2>/dev/null || true)
+    [ -n "$last" ] && range="$last..HEAD" || range=HEAD
+    {
+        echo "<!--"
+        echo "Release notes for Ony $version, in Markdown: the release page, and the update window on"
+        echo "macOS and Windows. Write them for the people who use Ony. Comments like this one are left"
+        echo "out. Save and close the editor to go on; leave the template as it is to stop."
+        echo
+        if [ -n "$last" ]; then echo "Commits since $last:"; else echo "Commits so far:"; fi
+        git log --no-merges --format='  %s' "$range" | sed 's/-->/- ->/g' | head -200
+        echo "-->"
+        printf '%s\n' "$notes_template_body"
+    } > "$notes_file"
+}
+
+# Opens the notes file in git's editor, as git opens a commit message.
+edit_notes() {
+    local editor
+    [ -t 0 ] && [ -t 1 ] || die "there is no terminal to edit the notes on: edit $notes_file, then scripts/release_all_workflow.sh notes"
+    editor=$(git var GIT_EDITOR) || die "git names no editor: set EDITOR"
+    echo "Opening $notes_file in $editor"
+    eval "$editor \"\$notes_file\"" || die "the editor ($editor) failed; the notes are in $notes_file"
+}
+
+# The draft's notes into the notes file, when this machine has none.
+fetch_notes() {
+    [ -f "$notes_file" ] && return 0
+    local body
+    body=$(gh release view "$tag" --repo "$repo" --json body --jq .body) || die "cannot read the notes of $tag"
+    mkdir -p "$work"
+    if [ -n "$body" ] && [ "$body" != "$notes_pending" ]; then
+        printf '%s\n' "$body" | tr -d '\r' > "$notes_file"
+        echo "The notes are $tag's on GitHub, now in $notes_file"
+    else
+        write_notes_template
+    fi
+}
+
+# What the draft shows: the notes, or the placeholder while there are none.
+draft_notes_file() {
+    if notes_written "$notes_file"; then notes_text "$notes_file"; else echo "$notes_pending"; fi > "$work/draft-notes.md"
+    echo "$work/draft-notes.md"
+}
+
+# The notes as the page the update window shows: GitHub's own rendering of them.
+notes_html() {
+    local html
+    notes_text "$notes_file" > "$work/notes-text.md"
+    html=$(gh api markdown -f mode=gfm -f context="$repo" -F text=@"$work/notes-text.md") \
+        || die "GitHub did not render the notes (gh api markdown)"
+    cat <<HTML
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+<style>
+body { font: 13px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; margin: 10px 14px; color: #1f2328; background: #fff; }
+a { color: #0969da; }
+h1, h2, h3 { font-size: 1.1em; margin: 1em 0 .4em; }
+h1:first-child, h2:first-child, h3:first-child { margin-top: 0; }
+ul, ol { padding-left: 1.4em; }
+code { font: 12px ui-monospace, Menlo, Consolas, monospace; background: rgba(127,127,127,.15); padding: 0 .25em; border-radius: 3px; }
+img { max-width: 100%; }
+@media (prefers-color-scheme: dark) { body { color: #e6edf3; background: #1e1e1e; } a { color: #4493f8; } }
+</style></head><body>
+$html
+</body></html>
+HTML
+}
+
+# The feed entry $1 with the notes as its <description>, before the <enclosure>, where both
+# updaters read it. The entry's signature is the file's, so the entry may take more.
+item_with_notes() {
+    local html
+    html=$(sed 's/]]>/]]]]><![CDATA[>/g' "$work/notes.html")
+    # From the environment: awk -v would read the backslashes in the HTML as escapes.
+    NOTES_HTML=$html awk '
+        /^ *<description>/ { skip = 1 }
+        skip { if (/<\/description>/) skip = 0; next }
+        !done && /^ *<enclosure / { printf "      <description><![CDATA[%s]]></description>\n", ENVIRON["NOTES_HTML"]; done = 1 }
+        { print }
+        END { exit done ? 0 : 1 }' "$1"
+}
+
+notes_command() {
+    local state
+    state=$(release_state)
+    case "$state" in
+        draft\ *) ;;
+        published\ *) die "$tag is published: change its notes on GitHub; the update feeds keep theirs" ;;
+        *) die "there is no draft release $tag in $repo: scripts/release_all_workflow.sh start" ;;
+    esac
+    fetch_notes
+    edit_notes
+    gh release edit "$tag" --repo "$repo" --notes-file "$(draft_notes_file)" >/dev/null
+    if notes_written "$notes_file"; then echo "The draft $tag has the notes"; else echo "The notes are still the template: finish will not publish"; fi
+}
 
 # --- start ----------------------------------------------------------------------------------------
 
@@ -277,6 +415,15 @@ start() {
         [[ $ok =~ ^[Yy] ]] || die "stopped; nothing was changed"
     fi
 
+    step "Release notes"
+    if [ -f "$notes_file" ]; then echo "Going on with $notes_file"; else write_notes_template; fi
+    if [ -t 0 ] && [ -t 1 ]; then
+        edit_notes
+        notes_written "$notes_file" || die "the notes are the template still: stopped; nothing was changed but $notes_file"
+    else
+        echo "note: no terminal to edit them on; finish will not publish until $notes_file is written (scripts/release_all_workflow.sh notes)"
+    fi
+
     if [ "$version" != "$current" ]; then
         command -v cargo >/dev/null || die "cargo is needed, to write the version into Cargo.lock"
         sed "/^\[workspace\.package\]/,/^\[/ s/^version = \"$current\"/version = \"$version\"/" Cargo.toml >Cargo.toml.new
@@ -306,13 +453,13 @@ start() {
 
     step "Making the draft release $tag in $repo"
     gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Ony $version" \
-        --notes "Ony $version (build $build, $short): macOS on Apple silicon, Linux, Windows on x86_64." \
+        --notes-file "$(draft_notes_file)" \
         || die "the tag $tag is pushed, but the draft was not made: gh release create $tag --repo $repo --draft --verify-tag --title \"Ony $version\""
     echo
     echo "The draft is on $tag ($commit). On each machine:"
     echo "    git fetch --tags && git checkout --detach $tag"
     echo "    scripts/release_all_workflow.sh build"
-    echo "Then: scripts/release_all_workflow.sh status, and finish."
+    echo "Then: scripts/release_all_workflow.sh status, and finish. The notes: $notes_file (notes to change them)."
 }
 
 # Windows Installer replaces an installed copy only when the three numbers are higher.
@@ -466,6 +613,11 @@ status() {
     [ -n "$state" ] || die "there is no release $tag in $repo"
     echo "$tag in $repo: ${state% *}, on ${state#* }"
     if check_assets; then echo "Every platform is in."; else echo "Not every platform is in yet."; fi
+    if [ -f "$notes_file" ]; then
+        notes_written "$notes_file" && echo "Notes: $notes_file" || echo "Notes: not written yet ($notes_file)"
+    else
+        echo "Notes: on GitHub only; finish or notes takes them here"
+    fi
 }
 
 # --- finish ---------------------------------------------------------------------------------------
@@ -544,16 +696,49 @@ finish() {
             rm -f "$work/$file"
         done
 
+        step "Release notes"
+        if $no_notes; then
+            echo "  --no-notes: the release and the update window have none"
+        else
+            fetch_notes
+            local answer=
+            while :; do
+                if ! notes_written "$notes_file"; then
+                    [ -t 0 ] && [ -t 1 ] || die "the notes are not written: $notes_file, or --no-notes"
+                    echo "The notes are not written yet."
+                    edit_notes
+                    notes_written "$notes_file" || die "the notes are not written: nothing was published"
+                fi
+                notes_html > "$work/notes.html"
+                [ -t 0 ] && [ -t 1 ] || break
+                printf '\n%s\n\n' "$(notes_text "$notes_file")"
+                echo "(as the update window shows them: $work/notes.html)"
+                read -r -p "Publish $tag with these notes? [y/N/e to edit] " answer
+                case "$answer" in
+                    [Yy]*) break ;;
+                    [Ee]*) edit_notes ;;
+                    *) die "stopped; nothing was published. The notes are in $notes_file" ;;
+                esac
+            done
+        fi
+
         step "Publishing $tag"
         # The feed entries are for finish, not for people.
         for p in ${platforms//,/ }; do
             has_feed "$p" || continue
             ! grep -qxF "$(item_name "$p")" <<<"$list" || gh release delete-asset "$tag" "$(item_name "$p")" --repo "$repo" --yes
         done
-        gh release edit "$tag" --repo "$repo" --draft=false --latest
+        local notes_flags
+        if $no_notes; then notes_flags=(--notes "Ony $version"); else notes_flags=(--notes-file "$(draft_notes_file)"); fi
+        gh release edit "$tag" --repo "$repo" "${notes_flags[@]}" --draft=false --latest
         git fetch --quiet --tags origin || echo "note: the tag $tag could not be fetched here: git fetch --tags"
     else
         echo "$tag is published already; the feeds follow"
+        if ! $no_notes; then
+            fetch_notes
+            notes_written "$notes_file" || die "the notes are not written: $notes_file, or --no-notes"
+            notes_html > "$work/notes.html"
+        fi
     fi
 
     step "Pushing the feeds to $feed_repo"
@@ -574,7 +759,13 @@ finish() {
             continue
         fi
         [ "$p" != windows ] || [ ! -f "$clone/$file" ] || check_windows_numbers < "$clone/$file"
-        add_item "$clone/$file" "$work/$(item_name "$p")" "$p"
+        local entry
+        entry=$work/$(item_name "$p")
+        if ! $no_notes; then
+            item_with_notes "$entry" > "$work/with-notes-$(item_name "$p")" || die "$(item_name "$p") has no <enclosure> for the notes"
+            entry=$work/with-notes-$(item_name "$p")
+        fi
+        add_item "$clone/$file" "$entry" "$p"
         xmllint --noout "$clone/$file"
         changed+=("$file")
     done
@@ -622,8 +813,13 @@ abort() {
     read -r -p "Delete the draft release $tag in $repo and everything uploaded to it? Type $tag to confirm: " answer
     [ "$answer" = "$tag" ] || die "not deleted"
     gh release delete "$tag" --repo "$repo" --yes
+    local kept=
+    if [ -f "$notes_file" ]; then
+        kept="$root/target/release-all/release-notes-$tag.md"
+        mv "$notes_file" "$kept"
+    fi
     rm -rf "$work"
-    echo "Deleted the draft $tag"
+    echo "Deleted the draft $tag${kept:+; its notes are in $kept}"
 }
 
 case "$command" in
@@ -632,6 +828,7 @@ case "$command" in
     status) status ;;
     finish) finish ;;
     abort) abort ;;
+    notes) notes_command ;;
     -h|--help|help) usage ;;
-    *) die "unknown command: $command (start, build, status, finish, abort)" ;;
+    *) die "unknown command: $command (start, build, notes, status, finish, abort)" ;;
 esac
