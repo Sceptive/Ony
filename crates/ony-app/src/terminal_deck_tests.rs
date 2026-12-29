@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! A terminal tab's nested tabs and splits, in the window (docs/ONY_TERMINAL_SPLIT_PLAN.md).
+//! A terminal tab's nested tabs and splits, in the window.
 //! The local shell is `cat` here, after a line of its own: what is typed comes back only in
 //! the pane that has the keyboard, and nothing connects anywhere.
 

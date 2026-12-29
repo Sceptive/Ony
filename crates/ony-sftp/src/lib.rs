@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! SFTP for Ony's file manager (docs/ONY_NFM_FEATURE_PLAN.md). The connection is the system's
+//! SFTP for Ony's file manager. The connection is the system's
 //! `ssh -s <host> sftp`, so keys, jump hosts, known_hosts and askpass are `ony-ssh`'s; this
 //! crate speaks the protocol over its standard input and output ([`Session`]), and puts this
 //! computer's files and a server's behind one interface ([`Place`]).

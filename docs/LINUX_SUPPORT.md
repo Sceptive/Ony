@@ -168,7 +168,7 @@ Branch names follow AGENTS.md, one change per pull request.
    SSH with a password and with a key, SFTP, the terminal, the editor, settings, Quick
    Connect), a release build, a second distribution (Debian or Fedora, where the package names
    differ and the CI runner lives), and a real X11 session rather than XWayland. Write the
-   result into `docs/PHASE1_SIGNOFF.md`, which leaves Linux out today.
+   result here.
 3. **`fix/linux-secret-store`** — one to two days. Probe Secret Service once, off the
    interface's thread and with a short timeout; when it is not there, leave the store off,
    say which package provides it (gnome-keyring, kwallet), and ask for the master password as

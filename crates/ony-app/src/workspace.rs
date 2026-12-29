@@ -66,7 +66,7 @@ pub(crate) const NEW_CONNECTION_TYPES: [&str; 13] = [
 ];
 
 /// A protocol as menus name it: Oracle marked beta while its driver is one
-/// (docs/ONY_DB_PLAN.md); the others as they are written.
+/// (docs/ONY_DEVPLAN.md); the others as they are written.
 /// The version and the commit this build is from, as the status bar's corner shows them.
 pub(crate) fn version_label() -> String {
     format!("{} · {}", env!("CARGO_PKG_VERSION"), env!("ONY_COMMIT"))

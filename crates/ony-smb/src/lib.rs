@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! SMB for Ony's file manager (docs/ONY_SMB_PLAN.md): Windows shares, Samba and NAS boxes,
+//! SMB for Ony's file manager (README.md, "SMB file shares"): Windows shares, Samba and NAS boxes,
 //! SMB 2 and 3, through the pure-Rust `smb2` crate. Nothing is mounted.
 //!
 //! One connection sees every share of its server. A path is `/<share>/<folder>/…`, and `/`

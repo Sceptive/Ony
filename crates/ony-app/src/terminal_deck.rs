@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Ony
 
-//! A terminal tab's terminals (docs/ONY_TERMINAL_SPLIT_PLAN.md): nested tabs, each splitting
+//! A terminal tab's terminals (README.md, "Terminal tabs and splits"): nested tabs, each splitting
 //! its space between panes, each pane a session of its own with what belongs to it: its ssh's
 //! askpass broker, the host key ssh refused, and its end.
 //!

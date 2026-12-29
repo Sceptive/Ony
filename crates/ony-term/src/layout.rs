@@ -2,9 +2,8 @@
 // Ony
 
 //! How the terminals of one tab share its space: a tree whose leaves are panes and whose
-//! nodes split a rectangle in two, side by side or one above the other
-//! (docs/ONY_TERMINAL_SPLIT_PLAN.md). Without any interface: the window turns it into
-//! rectangles and draws a terminal in each.
+//! nodes split a rectangle in two, side by side or one above the other. Without any interface:
+//! the window turns it into rectangles and draws a terminal in each.
 
 /// A pane of a tab, unique within it.
 pub type PaneId = u64;

@@ -11,7 +11,7 @@
 | Quick Connect signs in with its key | Quick Connect to a local sshd with the key it remembers, the passphrase, the terminal |
 | Switching the language | Settings, Interface language, Română, the interface in Romanian at once |
 
-`tests/gui/sftp.robot` is the file manager's ([ONY_NFM_FEATURE_PLAN.md](../../docs/ONY_NFM_FEATURE_PLAN.md)):
+`tests/gui/sftp.robot` is the file manager's ([README](../../README.md#file-manager-sftp-and-smb-in-two-panes)):
 
 | Test | What a person would see |
 |---|---|
