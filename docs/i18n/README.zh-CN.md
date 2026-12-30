@@ -1,4 +1,4 @@
-[English](../../README.md) | **简体中文** | [Русский](README.ru.md) | [Türkçe](README.tr.md) | [Español](README.es.md)
+<h3 align="center"><a href="../../README.md">English</a> &nbsp;|&nbsp; 简体中文 &nbsp;|&nbsp; <a href="README.ru.md">Русский</a> &nbsp;|&nbsp; <a href="README.tr.md">Türkçe</a> &nbsp;|&nbsp; <a href="README.es.md">Español</a></h3>
 
 > 本文是 [English README](../../README.md) 截至提交 `976fedb`（版本 0.1.4-beta，2026-12-30）的译文。如果英文 README 在那之后有所改动，请以英文版为准。
 

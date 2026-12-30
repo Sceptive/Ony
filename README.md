@@ -1,4 +1,4 @@
-**English** | [简体中文](docs/i18n/README.zh-CN.md) | [Русский](docs/i18n/README.ru.md) | [Türkçe](docs/i18n/README.tr.md) | [Español](docs/i18n/README.es.md)
+<h3 align="center">English &nbsp;|&nbsp; <a href="docs/i18n/README.zh-CN.md">简体中文</a> &nbsp;|&nbsp; <a href="docs/i18n/README.ru.md">Русский</a> &nbsp;|&nbsp; <a href="docs/i18n/README.tr.md">Türkçe</a> &nbsp;|&nbsp; <a href="docs/i18n/README.es.md">Español</a></h3>
 
 <p align="center">
   <img src="docs/media/hero-remote.gif" alt="Ony switching with Tab Tab from an RDP tab showing a Windows desktop to a VNC tab showing a macOS desktop, then to a SQL tab where a query is typed and run, and back" width="100%">

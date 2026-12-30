@@ -1,4 +1,4 @@
-[English](../../README.md) | [简体中文](README.zh-CN.md) | [Русский](README.ru.md) | **Türkçe** | [Español](README.es.md)
+<h3 align="center"><a href="../../README.md">English</a> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp;|&nbsp; <a href="README.ru.md">Русский</a> &nbsp;|&nbsp; Türkçe &nbsp;|&nbsp; <a href="README.es.md">Español</a></h3>
 
 > Bu belge, [English README](../../README.md) dosyasının `976fedb` commit'indeki (sürüm 0.1.4-beta, 2026-12-30) hâlinin çevirisidir. İngilizce README o tarihten bu yana değiştiyse geçerli olan İngilizce sürümdür.
 
