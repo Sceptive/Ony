@@ -10,6 +10,11 @@
 //! instead; Shift held selects anyway, as in other terminals. Typed text arrives through
 //! the platform's text input, so input methods (Chinese, Japanese, dead keys) work; the
 //! text being composed shows at the cursor until it is committed.
+//!
+//! With terminal sound on, what the program shows is counted (ony_term::output) and played
+//! when the view is drawn (term_sound.rs). Only a terminal on screen is drawn, so a background
+//! tab, a locked window and, while "only while active" is on, another window make no sound. A
+//! key pressed makes none of its own: its character ticks when the program shows it.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -22,11 +27,12 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ony_term::mouse::{Action, Button};
-use ony_term::{Command, CursorStyle, Key, Named, Notice, Rgb8, Screen, SelectKind, Session, Size};
+use ony_term::{Command, CursorStyle, Key, Named, Notice, Rgb8, Screen, SelectKind, Session, Size, Typed};
 
 use crate::app::{Copy, Paste};
 use crate::prefs::Prefs;
 use crate::strings::t;
+use crate::term_sound;
 
 /// Font and cell metrics, from the font and size.
 #[derive(Clone)]
@@ -93,6 +99,101 @@ pub struct TerminalView {
     /// after it. A connection that has stopped answering (a dropped network, a hung server)
     /// echoes nothing back.
     unanswered_since: Option<Instant>,
+    heard: Heard,
+}
+
+/// Counts a hidden tab saved up are older than this when it is shown again, and are not played.
+const STALE: Duration = Duration::from_millis(250);
+/// A tab first drawn this soon after it started plays the start sound; one restored in the
+/// background and looked at later does not.
+const START_SOUND_WITHIN: Duration = Duration::from_secs(2);
+
+/// What this terminal showed for its sound and has not played yet.
+struct Heard {
+    pacer: ony_sound::Pacer,
+    pending: ony_sound::Shown,
+    /// When the first of `pending` came.
+    since: Option<Instant>,
+    /// When a frame last played.
+    last: Option<Instant>,
+    created: Instant,
+    /// A frame was heard: the start sound played then, if it was soon enough.
+    started: bool,
+    /// The program ended, and the end sound waits to play.
+    ended: bool,
+    /// Its connection says `OnyTermSound: off`.
+    silent: bool,
+}
+
+impl Heard {
+    fn new() -> Heard {
+        Heard {
+            pacer: ony_sound::Pacer::new(),
+            pending: ony_sound::Shown::default(),
+            since: None,
+            last: None,
+            created: Instant::now(),
+            started: false,
+            ended: false,
+            silent: false,
+        }
+    }
+
+    fn add(&mut self, s: ony_term::Shown) {
+        let p = &mut self.pending;
+        p.chars += s.chars;
+        p.spaces += s.spaces;
+        p.lines += s.lines;
+        p.bells += s.bells;
+        self.since.get_or_insert_with(Instant::now);
+    }
+
+    /// The sounds of one frame, drawn now, with the characters shown and the time they took;
+    /// `None` when this terminal may not be heard. What waited is gone either way.
+    fn frame(&mut self, audible: bool, now: Instant) -> Option<(ony_sound::Plan, u64, Duration)> {
+        let dt = self.last.map_or(Duration::from_millis(16), |l| now.saturating_duration_since(l));
+        self.last = Some(now);
+        let fresh = self.since.is_some_and(|s| now.saturating_duration_since(s) < STALE);
+        let shown = std::mem::take(&mut self.pending);
+        self.since = None;
+        let ended = std::mem::take(&mut self.ended);
+        if !audible {
+            // A window is drawn once before it comes to the front: the start sound waits for
+            // the first frame that is heard.
+            return None;
+        }
+        let start = !self.started && now.saturating_duration_since(self.created) < START_SOUND_WITHIN;
+        self.started = true;
+        let shown = if fresh { shown } else { ony_sound::Shown::default() };
+        let mut plan = self.pacer.plan(shown, dt);
+        if start {
+            plan.sounds.insert(0, (ony_sound::Effect::Start, Duration::ZERO));
+        }
+        if ended && fresh {
+            plan.sounds.push((ony_sound::Effect::End, Duration::ZERO));
+        }
+        Some((plan, shown.chars, dt))
+    }
+}
+
+/// Text typed or pasted, for its echo: a line break echoes as a new line.
+fn typed_text(text: &str) -> Vec<Typed> {
+    let mut typed = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' | '\n' => {
+                if c == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                typed.push(Typed::Enter);
+            }
+            '\t' => typed.push(Typed::Edit),
+            c if c.is_control() => {}
+            c => typed.push(Typed::Char(c)),
+        }
+    }
+    typed
 }
 
 impl TerminalView {
@@ -143,6 +244,7 @@ impl TerminalView {
             selecting: false,
             marked: None,
             unanswered_since: None,
+            heard: Heard::new(),
         };
         view.apply_prefs(cx);
         view
@@ -150,6 +252,7 @@ impl TerminalView {
 
     /// The theme, scrollback and Option-as-Meta of the settings.
     fn apply_prefs(&mut self, cx: &mut Context<Self>) {
+        self.count_for_sound(cx);
         let p = Prefs::global(cx);
         let wanted = Applied {
             theme: p.terminal_theme(),
@@ -171,6 +274,47 @@ impl TerminalView {
             }
         }
         self.applied = Some(wanted);
+    }
+
+    /// The program's output is counted while a sound setting is on and its connection does
+    /// not silence it.
+    fn count_for_sound(&mut self, cx: &App) {
+        let on = term_sound::wanted(cx) && !self.heard.silent;
+        if let Some(s) = &self.session {
+            s.output().set_counting(on);
+        }
+        if !on {
+            self.heard.pending = ony_sound::Shown::default();
+            self.heard.since = None;
+        }
+    }
+
+    /// `OnyTermSound: off` on its connection, or a folder it inherits from.
+    pub fn set_silent(&mut self, silent: bool, cx: &mut Context<Self>) {
+        self.heard.silent = silent;
+        self.count_for_sound(cx);
+    }
+
+    /// Whether the program's output is being counted for sound, for the tests.
+    #[cfg(test)]
+    pub(crate) fn counting(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.output().is_counting())
+    }
+
+    /// Plays what was shown since the last frame, if this terminal may be heard now.
+    fn sound_frame(&mut self, window: &Window, cx: &App) {
+        let audible = term_sound::wanted(cx)
+            && !self.heard.silent
+            && self.session.is_some()
+            && (window.is_window_active() || !Prefs::global(cx).sound_only_while_active());
+        if let Some((plan, chars, dt)) = self.heard.frame(audible, Instant::now()) {
+            term_sound::frame(&plan, chars, dt, cx);
+        }
+    }
+
+    /// Its connection silences it.
+    pub(crate) fn silent(&self) -> bool {
+        self.heard.silent
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -228,6 +372,10 @@ impl TerminalView {
         // The program printed something (or ended): it is answering.
         self.unanswered_since = None;
         let Some(session) = &mut self.session else { return };
+        let shown = session.output().take();
+        if !shown.is_empty() {
+            self.heard.add(shown);
+        }
         for notice in session.notices() {
             match notice {
                 Notice::Title(t) => {
@@ -241,6 +389,10 @@ impl TerminalView {
                 Notice::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 Notice::Exited(code) => {
                     self.exited = Some(code);
+                    if session.output().is_counting() {
+                        self.heard.ended = true;
+                        self.heard.since.get_or_insert_with(Instant::now);
+                    }
                     cx.emit(TerminalEvent::Exited);
                 }
                 Notice::Bell => {}
@@ -287,6 +439,11 @@ impl TerminalView {
             // methods can compose it.
             None => return,
         };
+        // The keys typed make no sound, even echoed: Return echoes a new line; the other named
+        // keys and Control or Meta ones edit the line. Said before the key is sent, which its
+        // echo may follow at once.
+        let typed = if key == Key::Named(Named::Enter) { Typed::Enter } else { Typed::Edit };
+        session.output().typed(&[typed]);
         if session.key(&key, mods) {
             session.clear_selection();
             self.sent_input();
@@ -304,6 +461,7 @@ impl TerminalView {
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let (Some(s), Some(text)) = (&self.session, cx.read_from_clipboard().and_then(|c| c.text())) {
             s.clear_selection();
+            s.output().typed(&typed_text(&text));
             s.paste(&text);
             self.sent_input();
             cx.notify();
@@ -508,6 +666,7 @@ impl EntityInputHandler for TerminalView {
         self.marked = None;
         if let Some(s) = &self.session {
             if !text.is_empty() {
+                s.output().typed(&typed_text(text));
                 s.key(&Key::Text(text.to_owned()), ony_term::Modifiers::default());
                 s.clear_selection();
                 self.sent_input();
@@ -551,6 +710,7 @@ impl EntityInputHandler for TerminalView {
 impl Render for TerminalView {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.sound_frame(window, cx);
         let m = self.metrics(window, cx);
         let Some(session) = &self.session else {
             let text = self.failed.clone().unwrap_or_default();

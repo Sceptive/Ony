@@ -66,7 +66,11 @@ Checked against the code on 2026-12-29.
 - SMB against macOS's file sharing, a Windows share and a NAS (it is tested against Samba);
 - Git sync against a real remote, with SSH keys and credential helpers (it is tested against
   local repositories, on all three systems);
-- the release notes in Sparkle's and WinSparkle's update windows.
+- the release notes in Sparkle's and WinSparkle's update windows;
+- terminal sound (`docs/ONY_TERMINAL_SOUND_PLAN.md`): listening to each style and mood,
+  `ssh`, `vim` and `htop` with sound on, Bluetooth output, and
+  `cargo test -p ony-sound -- --ignored` on each system, which opens the real audio output
+  (muted).
 
 **Linux:** the web view (WebKitGTK) and the RDP clipboard are not built there; VNC and SMB are
 untested there. The rest is in [LINUX_SUPPORT.md](LINUX_SUPPORT.md).
@@ -241,6 +245,7 @@ stored against the old path moves with the conversion; `.ony` keeps every `Inher
 | `ony-term` | alacritty_terminal in a pseudo-terminal, keys, the split layout |
 | `ony-sftp` | The SFTP protocol, places and the transfer queue |
 | `ony-smb` | SMB shares as a place for the file manager |
+| `ony-sound` | Terminal sound: the effects, the generated music and the audio output (cpal) |
 | `ony-scan` | Address ranges and the TCP connects of a network scan |
 | `ony-db` | The database engines |
 | `ony-web` | The system web view, certificates and sign-in |

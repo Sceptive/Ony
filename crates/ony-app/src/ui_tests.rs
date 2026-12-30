@@ -2158,6 +2158,95 @@ async fn a_connection_can_say_whether_its_desktop_is_kept_awake(cx: &mut TestApp
     assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
 }
 
+/// A connection's terminal sound: "Silent" written when picked, and From Settings taking the
+/// attribute away and the folder's silence with it.
+#[gpui_kit::test]
+async fn a_connection_can_silence_its_terminals(cx: &mut TestAppContext) {
+    use ony_core::model::{INHERIT_TERM_SOUND_ATTRIBUTE, TERM_SOUND_ATTRIBUTE};
+
+    setup(cx);
+    let (path, id) = file_with_connection("term-sound.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+    let editor = cx.update(|cx| ws.read(cx).editor.as_ref().and_then(|e| e.upgrade()).expect("the editor"));
+    let stored = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let c = ws.read(cx).doc.as_ref().unwrap().cons();
+            let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+            let node = c.get(n).unwrap();
+            (
+                node.attr(TERM_SOUND_ATTRIBUTE).map(str::to_owned),
+                node.attr(INHERIT_TERM_SOUND_ATTRIBUTE).map(str::to_owned),
+                c.term_sound_off(n),
+            )
+        })
+    };
+    assert_eq!(stored(cx), (None, None, false), "a new connection leaves it to Settings");
+
+    editor.update(cx, |e, cx| e.choose_term_sound("off", cx));
+    assert_eq!(stored(cx), (Some("off".to_owned()), Some("false".to_owned()), true));
+
+    editor.update(cx, |e, cx| e.choose_term_sound("", cx));
+    assert_eq!(stored(cx), (None, Some("false".to_owned()), false), "gone, not written empty");
+
+    // Inheriting a folder's silence: From Settings stops inheriting it.
+    ws.update(cx, |w, cx| {
+        w.change(
+            |c| {
+                let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+                c.get_mut(n).unwrap().set_attr(INHERIT_TERM_SOUND_ATTRIBUTE, "true");
+            },
+            cx,
+        )
+    });
+    editor.update(cx, |e, cx| e.choose_term_sound("", cx));
+    assert_eq!(stored(cx), (None, Some("false".to_owned()), false));
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
+/// A tab run for a silent connection counts nothing for sound, while one for any other
+/// connection does once sound is on.
+#[gpui_kit::test]
+async fn a_tab_for_a_silent_connection_makes_no_sound(cx: &mut TestAppContext) {
+    setup(cx);
+    let (path, _) = file_with_connection("term-sound-tab.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update(|cx| Prefs::update(cx, |p| p.set("terminalSoundEffects", true)));
+    let quiet = if cfg!(windows) { "ping -n 5 127.0.0.1 >nul" } else { "sleep 5" };
+    let tool = crate::prefs::ExternalTool { id: "Q".into(), name: "Quiet".into(), command_line: quiet.into() };
+    let run = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |w, cx| {
+                let node = w.doc.as_ref().unwrap().cons().roots()[0];
+                w.run_tool(&tool, node, None, window, cx);
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| match &ws.read(cx).tabs.last().map(|t| &t.body) {
+            Some(Body::Terminal(deck)) => deck.focused().view.read(cx).counting(),
+            _ => panic!("a terminal tab"),
+        })
+    };
+    assert!(run(cx), "an ordinary connection's tab counts for sound");
+    ws.update(cx, |w, cx| {
+        w.change(
+            |c| {
+                let n = c.roots()[0];
+                c.get_mut(n).unwrap().set_attr(ony_core::model::TERM_SOUND_ATTRIBUTE, "off");
+            },
+            cx,
+        )
+    });
+    assert!(!run(cx), "a silent one's does not");
+    cx.update(|cx| Prefs::update(cx, |p| p.set("terminalSoundEffects", false)));
+    cx.update_window(window, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+}
+
 /// The RDP rows of the editor: on the Connection page of an RDP connection, each written as
 /// mRemoteNG writes it, its own (not inherited), and read back as the session reads it; a
 /// folder of its own makes RedirectDiskDrives "Custom" in a file of schema 2.8 or later.

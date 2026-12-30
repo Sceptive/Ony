@@ -34,6 +34,7 @@ mod ssh_import;
 mod startup;
 mod strings;
 mod switcher;
+mod term_sound;
 mod terminal_deck;
 mod terminal_view;
 mod theme;
@@ -50,6 +51,8 @@ mod workspace;
 mod files_tests;
 #[cfg(test)]
 mod git_sync_tests;
+#[cfg(all(test, unix))]
+mod term_sound_tests;
 #[cfg(test)]
 mod terminal_deck_tests;
 #[cfg(test)]

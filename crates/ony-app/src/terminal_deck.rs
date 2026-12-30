@@ -211,7 +211,14 @@ impl Workspace {
             Kind::Tool { line, values } => (crate::tools::command(line, values, &self.password_of(source)), None),
             Kind::Shell => (crate::workspace::shell_command(), None),
         };
-        let view = cx.new(|cx| TerminalView::new(command, cx));
+        // A connection or a folder above it may silence its terminals: an external tool run
+        // for a connection follows the connection.
+        let silent = self.document_of(source).is_some_and(|(doc, node)| doc.cons().term_sound_off(node));
+        let view = cx.new(|cx| {
+            let mut view = TerminalView::new(command, cx);
+            view.set_silent(silent, cx);
+            view
+        });
         Ok(Pane { id, view, _started: started, host_key_changed: None })
     }
 

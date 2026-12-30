@@ -32,6 +32,8 @@
 "Ony.Menu.Paste" = "Paste";
 "Ony.Menu.ZoomReset" = "Actual size terminal text";
 "Ony.Menu.ToggleTabBars" = "Show or hide the tab bars";
+"Ony.Menu.MuteSound" = "Mute Sound";
+"Ony.Menu.UnmuteSound" = "Unmute Sound";
 "Ony.Menu.ChangeMasterPassword" = "Change master password…";
 "Ony.Menu.ChangeEncryption" = "Change encryption…";
 "Ony.Menu.Lock" = "Lock";
@@ -159,6 +161,29 @@
 
 /* Settings */
 "Ony.Settings.CopyOnSelect" = "Copy selected text at once";
+"Ony.Settings.Sound" = "Sound";
+"Ony.Settings.SoundEffects" = "Sound effects as text appears";
+"Ony.Settings.SoundEffectsNote" = "A tick as each character a program prints, a blip for a new line and a chime for the bell. Only a terminal on screen is heard, and what you type makes no sound, even when it is shown back. The sounds are made in Ony as they play. View ▸ Mute Sound silences them for a while.";
+"Ony.Settings.SoundStyle" = "Style";
+"Ony.Settings.SoundStyle.Chip" = "Chip";
+"Ony.Settings.SoundStyle.Soft" = "Soft";
+"Ony.Settings.SoundStyle.Typewriter" = "Typewriter";
+"Ony.Settings.SoundEffectsVolume" = "Effects volume";
+"Ony.Settings.Percent" = "%@%%";
+"Ony.Settings.SoundOnlyWhileActive" = "Only in the window in front";
+"Ony.Settings.SoundOnlyWhileActiveNote" = "Off, a terminal on screen in any of Ony's windows is heard, also while another program is in front.";
+"Ony.Settings.Music" = "Background music";
+"Ony.Settings.MusicNote" = "Music made in Ony as it plays, while a terminal tab is on screen. It gets busier while text pours in and calmer when the terminal is quiet, and it fades out when another kind of tab is shown.";
+"Ony.Settings.MusicMood" = "Mood";
+"Ony.Settings.MusicMood.Calm" = "Calm";
+"Ony.Settings.MusicMood.Focus" = "Focus";
+"Ony.Settings.MusicMood.Night" = "Night";
+"Ony.Settings.MusicSeed" = "Seed";
+"Ony.Settings.MusicNewSeed" = "New seed";
+"Ony.Settings.MusicPlay" = "Play";
+"Ony.Settings.MusicStop" = "Stop";
+"Ony.Settings.MusicSeedNote" = "The seed is the number Ony composes the music from: each seed is a different piece in the chosen mood, and the same seed always plays the same piece. New seed picks another number and changes the music at once. Play lets you listen here, without a terminal on screen.";
+"Ony.Settings.MusicVolume" = "Music volume";
 "Ony.Settings.CloseTabOnDisconnect" = "Close the tab when the connection ends";
 "Ony.Settings.CtrlShiftWClosesTab" = "Ctrl+Shift+W closes the tab";
 /* Quick Connect: a network typed in instead of a host is scanned for the protocol's port */
@@ -202,6 +227,10 @@
 "Ony.Editor.KeepAwake.Yes" = "Yes";
 "Ony.Editor.KeepAwake.No" = "No";
 "Ony.Editor.KeepAwakeNote" = "Whether Ony moves the pointer in this session while nobody is using it, so the remote computer does not lock itself. From Settings follows the box in Settings ▸ General, which is what every connection does unless it says otherwise here.";
+"Ony.Editor.Field.TermSound" = "Terminal sound";
+"Ony.Editor.TermSound.FromSettings" = "From Settings";
+"Ony.Editor.TermSound.Off" = "Silent";
+"Ony.Editor.TermSoundNote" = "Silent: this connection's terminal tabs make no sound effects, whatever Settings ▸ Terminal says. A folder that is silent silences the connections that inherit from it. A file can only silence: it cannot turn sound on.";
 "Ony.Editor.Rdp.FitToPanel" = "Fit to panel";
 "Ony.Editor.Rdp.ResolutionHint" = "Fit to panel: the desktop is the tab's size. Smart size: the tab's size when connecting, scaled afterwards. A fixed size is scaled into the tab.";
 "Ony.Editor.Rdp.Resize" = "Resize with the panel";

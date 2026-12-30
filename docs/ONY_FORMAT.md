@@ -155,6 +155,17 @@ Each has its `Inherit…` partner, so a folder of NAS connections can set them o
 `Hostname`, `Port` (445 by default), `Username`, `Domain` and `Password` are used as for RDP,
 and a password manager fills `Username` and `Password` as for any connection.
 
+### Terminal sound
+
+| Attribute | Meaning | Default |
+|---|---|---|
+| `OnyTermSound` | `off`: the connection's terminal tabs make no sound effects and play no music. Anything else, or nothing, leaves it to Settings. | empty |
+
+It has its `Inherit…` partner, so a folder can silence the connections under it. It can only
+silence: a file cannot turn sound on for a computer whose Settings have it off. Releases before
+it keep both attributes as they are and save them back unchanged (tested with v0.1.4-beta's
+code).
+
 ### Passwords from a KeePass database
 
 A connection can take its password from a KeePass database (`.kdbx`) instead of `Password`. It
