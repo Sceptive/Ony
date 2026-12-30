@@ -1,4 +1,4 @@
-[English](../../README.md) | [简体中文](README.zh-CN.md) | [Русский](README.ru.md) | [Türkçe](README.tr.md) | **Español**
+<h3 align="center"><a href="../../README.md">English</a> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp;|&nbsp; <a href="README.ru.md">Русский</a> &nbsp;|&nbsp; <a href="README.tr.md">Türkçe</a> &nbsp;|&nbsp; Español</h3>
 
 > Esta es una traducción del [README en inglés](../../README.md) tal como estaba en el commit `976fedb` (versión 0.1.4-beta, 2026-12-30). Si el README en inglés ha cambiado desde entonces, la versión vigente es la inglesa.
 
