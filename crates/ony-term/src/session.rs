@@ -22,6 +22,7 @@ use alacritty_terminal::Term;
 
 use crate::keys::{self, Key, Modes, Modifiers};
 use crate::mouse::{self, Action, Button, Reporting};
+use crate::output::{CountingPty, OutputCounter};
 use crate::screen::{snapshot, Screen, Theme};
 
 /// What to run.
@@ -104,6 +105,7 @@ pub struct Session {
     term: Arc<FairMutex<Term<Listener>>>,
     notifier: Notifier,
     events: Receiver<Event>,
+    output: Arc<OutputCounter>,
     size: Size,
     exited: bool,
     pub theme: Theme,
@@ -130,7 +132,8 @@ impl Session {
             #[cfg(windows)]
             escape_args: !command.verbatim_args,
         };
-        let pty = tty::new(&options, size.into(), 0)?;
+        let output = Arc::new(OutputCounter::default());
+        let pty = CountingPty::new(tty::new(&options, size.into(), 0)?, output.clone());
         let (tx, events) = channel();
         let listener = Listener { tx, wake };
         let config = Config { scrolling_history: scrollback, ..Config::default() };
@@ -138,7 +141,13 @@ impl Session {
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
-        Ok(Session { term, notifier, events, size, exited: false, theme: Theme::default(), alt_is_meta: true })
+        Ok(Session { term, notifier, events, output, size, exited: false, theme: Theme::default(), alt_is_meta: true })
+    }
+
+    /// What the program shows, counted for the terminal's sound; off until
+    /// [`OutputCounter::set_counting`] turns it on.
+    pub fn output(&self) -> &Arc<OutputCounter> {
+        &self.output
     }
 
     /// Handles what alacritty asked for (answers to the program's queries go straight back to

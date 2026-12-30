@@ -1,0 +1,12 @@
+[package]
+name = "ony-sound"
+description = "Ony's terminal sound: effects for what a terminal shows, and background music generated as it plays"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# The system's audio output: CoreAudio, WASAPI, ALSA. A new cpal is a deps/... change of its own.
+cpal = "=0.18.2"
+crossbeam-queue = "=0.3.14"

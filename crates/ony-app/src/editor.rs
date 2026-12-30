@@ -23,8 +23,8 @@ use ony_core::model::{
     DB_TLS_ATTRIBUTE, DB_TRUST_CERT_ATTRIBUTE, ICON_COLOR_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE,
     INHERIT_DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE,
     INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE, INHERIT_SMB_ENCRYPT_ATTRIBUTE,
-    INHERIT_SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
-    SMB_ENCRYPT_ATTRIBUTE, SMB_FOLDER_ATTRIBUTE, SMB_SHARE_ATTRIBUTE,
+    INHERIT_SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE, INHERIT_TERM_SOUND_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE,
+    KEEP_AWAKE_ATTRIBUTE, SMB_ENCRYPT_ATTRIBUTE, SMB_FOLDER_ATTRIBUTE, SMB_SHARE_ATTRIBUTE, TERM_SOUND_ATTRIBUTE,
 };
 use ony_core::{ConfCons, Document, NodeId};
 use ony_ssh::auth::{AUTH_ATTRIBUTE, IDENTITY_FILE_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE};
@@ -330,6 +330,12 @@ impl Editor {
         self.pick_protocol(protocol.to_owned(), window, cx);
     }
 
+    /// Picking in the "Terminal sound" menu, for tests.
+    #[cfg(test)]
+    pub(crate) fn choose_term_sound(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.pick_term_sound(value.to_owned(), cx);
+    }
+
     /// Picking in the "Keep the desktop awake" menu, for tests.
     #[cfg(test)]
     pub(crate) fn choose_keep_awake(&mut self, value: &str, cx: &mut Context<Self>) {
@@ -573,6 +579,25 @@ impl Editor {
         });
     }
 
+    /// Terminal sound for this connection: "off", or from Settings. From Settings takes its own
+    /// attribute away, and stops inheriting a folder's silence, so a file that never used it
+    /// saves exactly as it loaded.
+    fn pick_term_sound(&mut self, picked: String, cx: &mut Context<Self>) {
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                if picked.is_empty() {
+                    node.attributes.remove(TERM_SOUND_ATTRIBUTE);
+                    if node.attr(INHERIT_TERM_SOUND_ATTRIBUTE) == Some("true") {
+                        node.set_attr(INHERIT_TERM_SOUND_ATTRIBUTE, "false");
+                    }
+                } else {
+                    node.set_attr(TERM_SOUND_ATTRIBUTE, picked.clone());
+                    node.set_attr(INHERIT_TERM_SOUND_ATTRIBUTE, "false");
+                }
+            }
+        });
+    }
+
     /// Cleared means the attribute goes away rather than being written empty, so a file that
     /// never used a jump host still saves exactly as it loaded.
     fn pick_jump(&mut self, id: String, cx: &mut Context<Self>) {
@@ -647,6 +672,8 @@ struct Snap {
     identity: String,
     /// `OnyRdpKeepAwake` as the file has it: "true", "false", or empty for "from Settings".
     keep_awake: String,
+    /// "off" when its terminals are silent, through the folders; empty for "from Settings".
+    term_sound: String,
     /// A database connection, which has the Database rows.
     db: bool,
     db_tls: String,
@@ -857,6 +884,7 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
             Some(value @ ("true" | "false")) => value.to_owned(),
             _ => String::new(),
         },
+        term_sound: if cons.term_sound_off(n) { "off".to_owned() } else { String::new() },
         db: !node.is_container() && DATABASE_PROTOCOLS.contains(&cons.protocol_type(n)),
         db_tls: cons.db_tls(n).to_owned(),
         db_trust_cert: cons.db_trust_cert(n),
@@ -1203,6 +1231,30 @@ impl Editor {
                 Some((KEEP_AWAKE_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE)),
                 picker,
                 vec![t("Ony.Editor.KeepAwakeNote").to_owned()],
+                cx,
+            ));
+        }
+        // What opens in a terminal tab; a folder carries the silence for those under it.
+        if matches!(s.protocol.as_str(), "SSH1" | "SSH2" | "IntApp") || s.container {
+            let options = vec![
+                (String::new(), t("Ony.Editor.TermSound.FromSettings").to_owned()),
+                ("off".to_owned(), t("Ony.Editor.TermSound.Off").to_owned()),
+            ];
+            let shown = options.iter().find(|(v, _)| *v == s.term_sound).map(|(_, l)| l.clone()).unwrap_or_default();
+            let picker = self.menu_button(
+                "term-sound",
+                shown,
+                options,
+                s.term_sound.clone(),
+                |e, v, _, cx| e.pick_term_sound(v, cx),
+                cx,
+            );
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.Field.TermSound"),
+                Some((TERM_SOUND_ATTRIBUTE, INHERIT_TERM_SOUND_ATTRIBUTE)),
+                picker,
+                vec![t("Ony.Editor.TermSoundNote").to_owned()],
                 cx,
             ));
         }

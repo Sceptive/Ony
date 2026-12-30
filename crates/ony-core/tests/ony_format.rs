@@ -667,3 +667,11 @@ fn a_revision_2_file_from_the_keepass_test_build_opens_and_is_written_as_revisio
     let doc = ony_parser::parse(none.as_bytes(), PASSWORD).unwrap();
     assert_eq!(doc.get(doc.roots()[0]).unwrap().attr("OnyKeePass"), Some("c2VhbGVk"));
 }
+
+#[test]
+fn terminal_sound_is_kept_through_a_save() {
+    let back = round_trip_value("OnyTermSound", "off");
+    let n = back.find_by_id("id-one").expect("the node");
+    assert_eq!(back.get(n).unwrap().attr("OnyTermSound"), Some("off"));
+    assert!(back.term_sound_off(n));
+}

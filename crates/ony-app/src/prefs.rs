@@ -189,6 +189,41 @@ impl Prefs {
     pub fn copy_on_select(&self) -> bool {
         self.bool("copyOnSelect", false)
     }
+    /// Terminal sound (Settings › Terminal › Sound): off until turned on.
+    pub fn sound_effects(&self) -> bool {
+        self.bool("terminalSoundEffects", false)
+    }
+    pub fn sound_style(&self) -> ony_sound::Style {
+        ony_sound::Style::from_key(&self.string("terminalSoundStyle", ony_sound::Style::default().key()))
+    }
+    /// 0 to 1.
+    pub fn sound_effects_volume(&self) -> f32 {
+        self.number("terminalSoundEffectsVolume", 0.5).clamp(0.0, 1.0) as f32
+    }
+    /// View › Mute Sound: silences everything without turning a setting off.
+    pub fn sound_muted(&self) -> bool {
+        self.bool("terminalSoundMuted", false)
+    }
+    /// Background music while a terminal is on screen: off until turned on.
+    pub fn music(&self) -> bool {
+        self.bool("terminalMusic", false)
+    }
+    pub fn music_mood(&self) -> ony_sound::Mood {
+        ony_sound::Mood::from_key(&self.string("terminalMusicMood", ony_sound::Mood::default().key()))
+    }
+    /// The piece: Generate picks a new one. Kept below 2^53, which a JSON number holds exactly.
+    pub fn music_seed(&self) -> u64 {
+        self.number("terminalMusicSeed", 1.0).clamp(0.0, 9_007_199_254_740_991.0) as u64
+    }
+    /// 0 to 1.
+    pub fn music_volume(&self) -> f32 {
+        self.number("terminalMusicVolume", 0.3).clamp(0.0, 1.0) as f32
+    }
+    /// Only a terminal in the window with the keyboard is heard; off, a terminal on screen in
+    /// any window is.
+    pub fn sound_only_while_active(&self) -> bool {
+        self.bool("terminalSoundOnlyWhileActive", true)
+    }
     /// How a Quick Connect scan goes: how long each address is given to answer, and how
     /// many are tried at once (Settings › General).
     pub fn scan_pace(&self) -> ony_scan::Pace {

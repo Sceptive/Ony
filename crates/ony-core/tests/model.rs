@@ -9,7 +9,8 @@ use common::fixture;
 use ony_core::crypto::DEFAULT_PASSWORD;
 use ony_core::model::{
     default_port, make_connection, make_container, normalize_color, ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE,
-    INHERIT_KEEP_AWAKE_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
+    INHERIT_KEEP_AWAKE_ATTRIBUTE, INHERIT_TERM_SOUND_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
+    TERM_SOUND_ATTRIBUTE,
 };
 use ony_core::{parser, serializer, ConfCons, NodeId};
 
@@ -259,4 +260,28 @@ fn keeping_a_desktop_awake_is_the_connections_answer_or_none_at_all() {
     assert_eq!(d.rdp_keep_awake(off), Some(false), "its own no, beside a folder that says yes");
     assert_eq!(d.rdp_keep_awake(nonsense), None, "not an answer: the setting decides");
     assert_eq!(d.rdp_keep_awake(plain), None, "no attribute: the setting decides");
+}
+
+#[test]
+fn a_folder_can_silence_its_terminals_and_a_file_cannot_turn_sound_on() {
+    let mut d = doc();
+    let mut folder = make_container("production");
+    folder.set_attr(TERM_SOUND_ATTRIBUTE, "off");
+    let folder = add(&mut d, folder, None);
+    let mut inherits = make_connection("a", "SSH2", "h");
+    inherits.set_attr(INHERIT_TERM_SOUND_ATTRIBUTE, "true");
+    let inherits = add(&mut d, inherits, Some(folder));
+    let mut own = make_connection("b", "SSH2", "h");
+    own.set_attr(INHERIT_TERM_SOUND_ATTRIBUTE, "false");
+    let own = add(&mut d, own, Some(folder));
+    let mut on = make_connection("c", "SSH2", "h");
+    on.set_attr(TERM_SOUND_ATTRIBUTE, "on");
+    let on = add(&mut d, on, None);
+    let plain = add(&mut d, make_connection("d", "SSH2", "h"), None);
+
+    assert!(d.term_sound_off(folder));
+    assert!(d.term_sound_off(inherits), "the folder's silence, inherited");
+    assert!(!d.term_sound_off(own), "not inheriting, and nothing of its own: Settings decide");
+    assert!(!d.term_sound_off(on), "anything but off leaves it to Settings");
+    assert!(!d.term_sound_off(plain));
 }

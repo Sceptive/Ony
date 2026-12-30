@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ony_term::keys::{encode, paste, Modes};
-use ony_term::{Command, Key, Modifiers, Named, Notice, Rgb8, Session, Size};
+use ony_term::{Command, Key, Modifiers, Named, Notice, Rgb8, Session, Shown, Size};
 
 fn m(shift: bool, alt: bool, control: bool) -> Modifiers {
     Modifiers { shift, alt, control }
@@ -184,6 +184,49 @@ fn scrollback_and_alternate_screen() {
     // Typing returns to the bottom.
     s.key(&Key::Text("x".into()), NONE);
     assert_eq!(s.screen().display_offset, 0);
+}
+
+#[test]
+fn output_is_counted_for_sound_and_reaches_the_screen_unchanged() {
+    // The program waits a moment, so counting is on before it prints.
+    let script = if cfg!(windows) {
+        "ping -n 2 127.0.0.1 >nul & echo hello world& echo second"
+    } else {
+        r#"sleep 0.3; printf 'hello \033[1;32mworld\033[0m\nsecond\007'"#
+    };
+    let (mut s, _) = start(&sh(script), size(40, 5));
+    assert!(!s.output().is_counting(), "off until the view turns it on");
+    s.output().set_counting(true);
+    wait(&mut s, |_, n| n.iter().any(|x| matches!(x, Notice::Exited(_))));
+    let screen = s.screen();
+    assert_eq!(screen.row_text(0).trim_end(), "hello world");
+    assert_eq!(screen.row_text(1).trim_end(), "second");
+    let shown = s.output().take();
+    if cfg!(windows) {
+        // ConPTY draws the output again in its own way: at least what was printed is counted.
+        assert!(shown.chars >= 17 && shown.lines >= 1, "{shown:?}");
+    } else {
+        assert_eq!(shown, Shown { chars: 17, spaces: 1, lines: 1, bells: 1, ..Shown::default() });
+    }
+    assert_eq!(s.output().take(), Shown::default());
+}
+
+#[test]
+fn nothing_is_counted_while_counting_is_off() {
+    let script = if cfg!(windows) { "echo hello world" } else { "printf 'hello\\nworld\\007'" };
+    let (mut s, _) = start(&sh(script), size(20, 5));
+    wait(&mut s, |_, n| n.iter().any(|x| matches!(x, Notice::Exited(_))));
+    assert!(s.screen().text().contains("hello"));
+    assert_eq!(s.output().take(), Shown::default());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn clears_and_the_alternate_screen_are_counted_from_a_program() {
+    let (mut s, _) = start(&sh(r#"sleep 0.3; printf '\033[2J\033[?1049hx\033[?1049l'"#), size(20, 5));
+    s.output().set_counting(true);
+    wait(&mut s, |_, n| n.iter().any(|x| matches!(x, Notice::Exited(_))));
+    assert_eq!(s.output().take(), Shown { chars: 1, clears: 1, screens: 2, ..Shown::default() });
 }
 
 #[test]

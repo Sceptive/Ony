@@ -389,6 +389,10 @@ impl Workspace {
         }));
         // Tokyo Night or Tokyo Night Light, as the system's light or dark mode changes.
         subs.push(cx.observe_window_appearance(window, |_, window, cx| crate::theme::follow_system(window, cx)));
+        // In front or not: the terminal sound follows the window in front.
+        subs.push(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
+        let window_id = window.window_handle().window_id();
+        subs.push(cx.on_release(move |_, cx| crate::term_sound::music_here(window_id, false, cx)));
 
         // Autosave, mRemoteNXT's: every so many minutes, when there are changes.
         cx.spawn(async move |this, cx| loop {
@@ -2194,6 +2198,18 @@ impl Workspace {
 
     // MARK: tabs and panels
 
+    /// The music plays while a terminal tab is shown in a window that may be heard: not
+    /// locked, not silenced by its connection, and in front unless Settings allow any window.
+    fn say_whether_music_plays(&self, window: &Window, cx: &mut Context<Self>) {
+        let terminal = match self.active_tab().map(|t| &t.body) {
+            Some(Body::Terminal(deck)) => !deck.focused().view.read(cx).silent(),
+            _ => false,
+        };
+        let audible = window.is_window_active() || !Prefs::global(cx).sound_only_while_active();
+        let here = terminal && audible && !self.locked_over_sessions();
+        crate::term_sound::music_here(window.window_handle().window_id(), here, cx);
+    }
+
     pub(crate) fn active_tab(&self) -> Option<&OpenTab> {
         self.tabs.iter().find(|t| Some(t.id) == self.active)
     }
@@ -3504,6 +3520,7 @@ impl Render for Workspace {
             window.set_window_title(&title);
             self.title_shown = title;
         }
+        self.say_whether_music_plays(window, cx);
         let prompt = self.render_prompt(cx);
         let shown = self.render_shown_password(cx);
         let converted = self.render_converted(cx);

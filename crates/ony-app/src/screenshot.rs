@@ -45,7 +45,13 @@
 //!   picture. The script is steps separated by `|`: `wait:<ms>`, `key:<keystroke>`,
 //!   `type:<text>` (one character at a time, \n as Enter), `open:<name>`, `quick:<text>`, `ask:<text>` (typed into Quick Connect, then Return: its questions), `hover:<x>,<y>` (the pointer there, in window points), `click:<x>,<y>` (a left click there),
 //!   `protocol:<name>` (Quick Connect's protocol), `expand` (every folder), `switcher`, `sql:<text>` (put in the database tab
-//!   and run).
+//!   and run), `pref:<key>=<value>` (a preference changed, as Settings would: `true`, `false`,
+//!   a number or text).
+//! - ONY_SCREENSHOT_FRAME_MS: with ONY_SCREENSHOT_RECORD, how often `wait` writes a frame
+//!   (default 100).
+//! - ONY_SCREENSHOT_SOUND: a WAV file; with ONY_SCREENSHOT_RECORD, the terminal sound of the
+//!   recording is written there, from the start of its first frame to the end of its last, as
+//!   Ony would have played it with the preferences of the run. The audio device is not used.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -74,14 +80,19 @@ async fn record(
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let mut frames: Vec<(PathBuf, std::time::Instant)> = Vec::new();
+    // Frames are saved on other threads, so that the window keeps its pace while they are.
+    let mut saving = Vec::new();
     let mut shoot = |cx: &mut AsyncApp| -> anyhow::Result<()> {
+        let at = std::time::Instant::now();
         let image = frame(window, cx)?;
         let path = dir.join(format!("frame-{:04}.png", frames.len()));
-        image.save(&path)?;
-        frames.push((path, std::time::Instant::now()));
+        let to = path.clone();
+        saving.push(std::thread::spawn(move || image.save(to)));
+        frames.push((path, at));
         Ok(())
     };
-    let tick = Duration::from_millis(100);
+    let frame_ms = std::env::var("ONY_SCREENSHOT_FRAME_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
+    let tick = Duration::from_millis(frame_ms);
     shoot(cx)?;
     for step in script.split('|') {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
@@ -164,6 +175,16 @@ async fn record(
             "expand" => {
                 view.update(cx, |w, cx| w.set_all_expanded(true, cx));
             }
+            "pref" => {
+                let (key, value) = arg.split_once('=').unwrap_or((arg.as_str(), ""));
+                let value: serde_json::Value = match value.trim() {
+                    "true" => true.into(),
+                    "false" => false.into(),
+                    v => v.parse::<f64>().map_or_else(|_| v.into(), Into::into),
+                };
+                let key = key.trim().to_owned();
+                cx.update(|cx| crate::prefs::Prefs::update(cx, |p| p.set(&key, value)));
+            }
             "switcher" => {
                 window.update(cx, |_, window, cx| view.update(cx, |w, cx| w.open_switcher(window, cx)))?;
             }
@@ -182,6 +203,21 @@ async fn record(
         }
         cx.background_executor().timer(Duration::from_millis(30)).await;
         shoot(cx)?;
+    }
+    for s in saving {
+        s.join().map_err(|_| anyhow::anyhow!("a frame was not saved"))??;
+    }
+    if let (Some(wav), Some((_, start))) = (std::env::var_os("ONY_SCREENSHOT_SOUND"), frames.first()) {
+        let start = *start;
+        let length = frames.last().map_or(0.0, |(_, at)| at.duration_since(start).as_secs_f32()) + 1.5;
+        let orders: Vec<(Duration, ony_sound::Command)> = cx
+            .update(|cx| crate::term_sound::recording(cx))
+            .into_iter()
+            .map(|(at, command)| (at.saturating_duration_since(start), command))
+            .collect();
+        let samples = ony_sound::render(&orders, length, 48_000.0);
+        std::fs::write(&wav, ony_sound::wav(&samples, 48_000))?;
+        eprintln!("screenshot: {} orders, {length:.1} s of sound in {}", orders.len(), PathBuf::from(wav).display());
     }
     // How long each frame stays: until the next one; the last one a second and a half.
     let mut list = String::from("ffconcat version 1.0\n");

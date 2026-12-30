@@ -34,6 +34,7 @@ actions!(
         NextTab,
         PreviousTab,
         ToggleTabBars,
+        ToggleSoundMute,
         ChangeMasterPassword,
         ChangeEncryption,
         LockFile,
@@ -94,6 +95,7 @@ pub fn init(cx: &mut App) {
     crate::vnc_view::init(&crate::connect::Paths::detect().data, cx);
     crate::db_view::init(cx);
     crate::switcher::init(cx);
+    crate::term_sound::init(cx);
 
     let ws = Some("Workspace");
     cx.bind_keys([
@@ -114,6 +116,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(sk("cmd-shift-]", "ctrl-tab"), NextTab, ws),
         KeyBinding::new(sk("cmd-shift-[", "ctrl-shift-tab"), PreviousTab, ws),
         KeyBinding::new(sk("cmd-alt-t", "ctrl-shift-alt-t"), ToggleTabBars, ws),
+        KeyBinding::new(sk("cmd-shift-m", "ctrl-shift-alt-m"), ToggleSoundMute, None),
         KeyBinding::new(sk("cmd-c", "ctrl-shift-c"), Copy, Some("Terminal")),
         KeyBinding::new(sk("cmd-v", "ctrl-shift-v"), Paste, Some("Terminal")),
         // gpui-base's Root binds Tab and Shift+Tab to step through the window's controls,
@@ -135,6 +138,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("delete", DeleteSelected, Some("Sidebar")),
     ]);
 
+    // Terminal sound: muted or not, kept as a preference; the menu says which it would do.
+    cx.on_action(|_: &ToggleSoundMute, cx| {
+        Prefs::update(cx, |p| {
+            let muted = p.sound_muted();
+            p.set("terminalSoundMuted", !muted);
+        });
+        set_menus(cx);
+    });
     cx.on_action(|_: &NewWindow, cx| {
         open_window(Startup::empty(), cx).detach();
     });
@@ -260,6 +271,10 @@ pub fn set_menus(cx: &mut App) {
                 MenuItem::action(t("Menu.NextTab"), NextTab),
                 MenuItem::action(t("Menu.PreviousTab"), PreviousTab),
                 MenuItem::action(t("Ony.Menu.ToggleTabBars"), ToggleTabBars),
+                MenuItem::action(
+                    t(if Prefs::global(cx).sound_muted() { "Ony.Menu.UnmuteSound" } else { "Ony.Menu.MuteSound" }),
+                    ToggleSoundMute,
+                ),
                 MenuItem::separator(),
                 // An RDP or VNC tab with the keyboard takes it; elsewhere it does nothing.
                 MenuItem::action(t("Context.SendCtrlAltDel"), SendCtrlAltDel),

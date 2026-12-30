@@ -144,6 +144,38 @@ fn seconds(ms: u64) -> String {
     }
 }
 
+/// A new seed for the music, 1 to 999999 and never `now`: short enough to read and to tell
+/// apart, so that a piece someone likes can be told by its number.
+fn new_seed(now: u64) -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    let seed = 1 + h.finish() % 999_999;
+    if seed == now {
+        seed % 999_999 + 1
+    } else {
+        seed
+    }
+}
+
+/// The name a mood is shown by.
+fn mood_label(mood: ony_sound::Mood) -> &'static str {
+    match mood {
+        ony_sound::Mood::Calm => "Ony.Settings.MusicMood.Calm",
+        ony_sound::Mood::Focus => "Ony.Settings.MusicMood.Focus",
+        ony_sound::Mood::Night => "Ony.Settings.MusicMood.Night",
+    }
+}
+
+/// The name a style is shown by.
+fn style_label(style: ony_sound::Style) -> &'static str {
+    match style {
+        ony_sound::Style::Chip => "Ony.Settings.SoundStyle.Chip",
+        ony_sound::Style::Soft => "Ony.Settings.SoundStyle.Soft",
+        ony_sound::Style::Typewriter => "Ony.Settings.SoundStyle.Typewriter",
+    }
+}
+
 fn choice(
     id: &'static str,
     shown: String,
@@ -190,6 +222,8 @@ impl SettingsView {
             }
         }));
         subs.push(cx.observe_global::<Prefs>(|_, cx| cx.notify()));
+        // Settings' Play stops when the window closes: the music it started is not left playing.
+        subs.push(cx.on_release(|_, cx| crate::term_sound::set_preview(false, cx)));
         // While a shortcut is being recorded, the keys pressed are its, before anything
         // else in the window takes them (Cmd-W would close it).
         let me = cx.entity().downgrade();
@@ -620,6 +654,144 @@ impl SettingsView {
                 None,
                 cx,
             ))
+            .child(self.render_sound(cx))
+    }
+
+    /// Settings › Terminal › Sound. Everything is off until turned on.
+    fn render_sound(&self, cx: &mut Context<Self>) -> Div {
+        let p = Prefs::global(cx);
+        let on = p.sound_effects();
+        let style = p.sound_style();
+        let styles: Vec<(String, String)> =
+            ony_sound::Style::ALL.iter().map(|s| (s.key().to_owned(), t(style_label(*s)).to_owned())).collect();
+        let music = p.music();
+        let mood = p.music_mood();
+        let moods: Vec<(String, String)> =
+            ony_sound::Mood::ALL.iter().map(|m| (m.key().to_owned(), t(mood_label(*m)).to_owned())).collect();
+        let music_volume = (p.music_volume() * 100.0).round() as u32;
+        let volume = (p.sound_effects_volume() * 100.0).round() as u32;
+        let percent = |v: u32| tf("Ony.Settings.Percent", &[&v.to_string()]);
+        let volumes: Vec<(String, String)> = (1..=10).map(|i| ((i * 10).to_string(), percent(i * 10))).collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .pt_2()
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t("Ony.Settings.Sound").to_owned()))
+            .child(row(
+                "",
+                toggle("sound-effects", t("Ony.Settings.SoundEffects"), "terminalSoundEffects", false, cx),
+                Some(t("Ony.Settings.SoundEffectsNote")),
+                cx,
+            ))
+            .when(on, |d| {
+                d.child(row(
+                    t("Ony.Settings.SoundStyle"),
+                    choice(
+                        "sound-style",
+                        t(style_label(style)).to_owned(),
+                        styles,
+                        style.key().to_owned(),
+                        |v, _, cx| {
+                            let v = v.to_owned();
+                            Prefs::update(cx, |p| p.set("terminalSoundStyle", v));
+                        },
+                    ),
+                    None,
+                    cx,
+                ))
+                .child(row(
+                    t("Ony.Settings.SoundEffectsVolume"),
+                    choice("sound-volume", percent(volume), volumes, volume.to_string(), |v, _, cx| {
+                        let v = v.parse::<f64>().unwrap_or(50.0) / 100.0;
+                        Prefs::update(cx, |p| p.set("terminalSoundEffectsVolume", v));
+                    }),
+                    None,
+                    cx,
+                ))
+            })
+            .child(row(
+                "",
+                toggle("music", t("Ony.Settings.Music"), "terminalMusic", false, cx),
+                Some(t("Ony.Settings.MusicNote")),
+                cx,
+            ))
+            .when(music, |d| {
+                let volumes: Vec<(String, String)> =
+                    (1..=10).map(|i| ((i * 10).to_string(), percent(i * 10))).collect();
+                let seed = p.music_seed();
+                let previewing = crate::term_sound::previewing(cx);
+                d.child(row(
+                    t("Ony.Settings.MusicMood"),
+                    choice("music-mood", t(mood_label(mood)).to_owned(), moods, mood.key().to_owned(), |v, _, cx| {
+                        let v = v.to_owned();
+                        Prefs::update(cx, |p| p.set("terminalMusicMood", v));
+                    }),
+                    None,
+                    cx,
+                ))
+                .child(row(
+                    t("Ony.Settings.MusicSeed"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("music-seed")
+                                .min_w(px(64.))
+                                .text_sm()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .child(seed.to_string()),
+                        )
+                        .child(
+                            Button::new("music-new-seed")
+                                .small()
+                                .outline()
+                                .label(t("Ony.Settings.MusicNewSeed"))
+                                .on_click(move |_, _, cx| {
+                                    let seed = new_seed(seed);
+                                    Prefs::update(cx, |p| p.set("terminalMusicSeed", seed));
+                                }),
+                        )
+                        .child(
+                            Button::new("music-preview")
+                                .small()
+                                .when(previewing, |b| b.primary())
+                                .when(!previewing, |b| b.outline())
+                                .label(t(if previewing { "Ony.Settings.MusicStop" } else { "Ony.Settings.MusicPlay" }))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    crate::term_sound::set_preview(!previewing, cx);
+                                    cx.notify();
+                                })),
+                        ),
+                    Some(t("Ony.Settings.MusicSeedNote")),
+                    cx,
+                ))
+                .child(row(
+                    t("Ony.Settings.MusicVolume"),
+                    choice("music-volume", percent(music_volume), volumes, music_volume.to_string(), |v, _, cx| {
+                        let v = v.parse::<f64>().unwrap_or(30.0) / 100.0;
+                        Prefs::update(cx, |p| p.set("terminalMusicVolume", v));
+                    }),
+                    None,
+                    cx,
+                ))
+            })
+            .when(on || music, |d| {
+                d.child(row(
+                    "",
+                    toggle(
+                        "sound-only-active",
+                        t("Ony.Settings.SoundOnlyWhileActive"),
+                        "terminalSoundOnlyWhileActive",
+                        true,
+                        cx,
+                    ),
+                    Some(t("Ony.Settings.SoundOnlyWhileActiveNote")),
+                    cx,
+                ))
+            })
     }
 
     fn render_saving(&self, cx: &mut Context<Self>) -> Div {

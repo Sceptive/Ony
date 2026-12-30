@@ -78,6 +78,13 @@ pub const INHERIT_ICON_COLOR_ATTRIBUTE: &str = "InheritOnyIconColor";
 pub const KEEP_AWAKE_ATTRIBUTE: &str = "OnyRdpKeepAwake";
 pub const INHERIT_KEEP_AWAKE_ATTRIBUTE: &str = "InheritOnyRdpKeepAwake";
 
+/// Ony's terminal sound for one connection or folder: "off" silences its terminal tabs, effects
+/// and music both. Anything else, or nothing, leaves it to Settings. It can only silence: a file
+/// cannot turn sound on for a computer whose Settings have it off. Kept by an Ony that does not
+/// know it, as every attribute is.
+pub const TERM_SOUND_ATTRIBUTE: &str = "OnyTermSound";
+pub const INHERIT_TERM_SOUND_ATTRIBUTE: &str = "InheritOnyTermSound";
+
 /// The database protocols, named as mRemoteNG names its own. A file without database support
 /// keeps them as text, as it keeps any protocol it does not know.
 pub const DATABASE_PROTOCOLS: [&str; 5] = ["SQLServer", "PostgreSQL", "Oracle", "SQLite", "MySQL"];
@@ -485,6 +492,12 @@ impl ConfCons {
             "false" => Some(false),
             _ => None,
         }
+    }
+
+    /// Whether this connection's terminal tabs make no sound, through the folders while it
+    /// inherits the answer: `OnyTermSound` is "off".
+    pub fn term_sound_off(&self, n: NodeId) -> bool {
+        self.resolved(n, TERM_SOUND_ATTRIBUTE, INHERIT_TERM_SOUND_ATTRIBUTE) == Some("off")
     }
 
     /// A database connection's database, through the folders while it inherits it.

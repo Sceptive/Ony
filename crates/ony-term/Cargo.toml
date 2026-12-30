@@ -8,6 +8,9 @@ rust-version.workspace = true
 
 [dependencies]
 alacritty_terminal.workspace = true
+# The poller in alacritty's pseudo-terminal trait, which output.rs implements; the version
+# alacritty_terminal is built with.
+polling = "=3.12.0"
 
 # The terminal tests' own program on Windows, which turns on VT input (tests/terminal.rs).
 [target.'cfg(windows)'.dev-dependencies]

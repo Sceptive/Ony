@@ -332,7 +332,9 @@ file.
   - nested tabs and split panes (see [Terminal tabs and splits](#terminal-tabs-and-splits));
   - mouse reporting and IME;
   - 10,000 lines of scrollback and zoom;
-  - six colour themes.
+  - six colour themes;
+  - sound effects as text appears, and generated background music, both off until turned on
+    (see [Terminal sound](#terminal-sound)).
 - **SSH keys.** Ony generates ed25519 keys (passphrases never reach a command line) and copies
   public keys for you.
 - **Importing SSH config.** *File › Import SSH Configuration* turns `~/.ssh/config` (with its
@@ -380,6 +382,44 @@ can be changed in **Settings › General**.
 <p align="center">
   <img src="docs/media/terminal-split.png" alt="A shell tab with two nested tabs: a deploy log on the left, a server list top right and a file listing bottom right" width="85%">
 </p>
+
+### Terminal sound
+
+A terminal can sound like an old computer at work. Both parts are off until turned on in
+**Settings › Terminal › Sound**, and every sound is made by Ony as it plays: there are no sound
+files, and nothing goes over the network.
+
+<p align="center">
+  <a href="docs/media/terminal-sound.mp4"><img src="docs/media/terminal-sound.png" alt="A shell tab printing start-up lines and a directory listing, first with sound effects alone, then with background music" width="85%"></a>
+</p>
+<p align="center"><em>Click the picture for the video, with sound. First the effects alone: start-up lines tick
+a character at a time and blip at each new line, and typing is silent. Then the background
+music is turned on, in the Focus mood, under the same lines and a build log that floods and
+ends with the bell.</em></p>
+
+- **Sound effects.** A tick as each character appears, a blip for each new line and a chime
+  for the bell. Three styles: *Chip* (square waves, the default), *Soft* and *Typewriter*.
+- **What programs print, not what you type.** The keys you type make no sound, and neither does
+  their echo, the characters the shell or the server shows back as you type: only what a
+  program prints ticks, and only its new lines blip. Echo that does not come within a second is
+  no longer waited for.
+- **Floods stay pleasant.** At most 24 ticks a second are played; while a program prints more
+  than that, such as `cat` of a large file, the ticks slow to 8 a second until it stops.
+- **Background music,** generated while it plays, in three moods: *Calm*, *Focus* and *Night*.
+  It gets busier while text pours in and thins to a pad after half a minute of quiet.
+  Each piece comes from a number, its **seed**, shown in Settings: **New seed** picks another
+  and the music changes at once, and **Play** lets you listen there without a terminal on
+  screen. The seed is kept, so the same piece plays next time.
+- **Only the terminal on screen is heard,** in the window in front (Settings can allow any of
+  Ony's windows). Background tabs, locked windows and RDP, VNC and web tabs are silent, and the
+  music fades out when another kind of tab is shown.
+- **Silent connections.** A connection or a folder can be set to *Silent* in the editor, for
+  example a folder of production servers. A file can only silence: it cannot turn sound on.
+- **Mute** is in the View menu, ⇧⌘M on macOS and Ctrl+Shift+Alt+M elsewhere.
+
+The sound plays through the system's default output: CoreAudio, WASAPI, or ALSA on Linux
+(PulseAudio and PipeWire through their ALSA plugins). While both settings are off, Ony opens no
+audio device at all.
 
 ## File manager: SFTP and SMB in two panes
 
