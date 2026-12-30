@@ -1,6 +1,6 @@
 <h3 align="center"><a href="../../README.md">English</a> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp;|&nbsp; <a href="README.ru.md">Русский</a> &nbsp;|&nbsp; <a href="README.tr.md">Türkçe</a> &nbsp;|&nbsp; Español</h3>
 
-> Esta es una traducción del [README en inglés](../../README.md) tal como estaba en el commit `976fedb` (versión 0.1.4-beta, 2026-12-30). Si el README en inglés ha cambiado desde entonces, la versión vigente es la inglesa.
+> Esta es una traducción del [README en inglés](../../README.md) tal como estaba en el commit `eb7965c` (versión 0.1.4-beta, 2026-12-30). Si el README en inglés ha cambiado desde entonces, la versión vigente es la inglesa.
 
 <p align="center">
   <img src="../media/hero-remote.gif" alt="Ony cambia con Tab Tab de una pestaña RDP que muestra un escritorio de Windows a una pestaña VNC que muestra un escritorio de macOS, luego a una pestaña SQL donde se escribe y ejecuta una consulta, y vuelve" width="100%">
@@ -413,7 +413,7 @@ pueden cambiar en **Settings › General**.
 
 ### Sonido del terminal
 
-Un terminal puede sonar como un ordenador antiguo trabajando. Las dos partes están desactivadas
+Puedes activar una experiencia de terminal con temas de sonido. Las dos partes están desactivadas
 hasta que se activan en **Settings › Terminal › Sound**, y Ony genera cada sonido mientras lo
 reproduce: no hay archivos de sonido y nada pasa por la red.
 
@@ -421,7 +421,7 @@ reproduce: no hay archivos de sonido y nada pasa por la red.
   <a href="../media/terminal-sound.mp4"><img src="../media/terminal-sound.png" alt="Una pestaña de shell que imprime líneas de arranque y un listado de directorio, primero solo con efectos de sonido y después con música de fondo" width="85%"></a>
 </p>
 <p align="center"><em>Haz clic en la imagen para ver el vídeo, con sonido. Primero, solo los efectos: las líneas de
-arranque hacen tic carácter a carácter y un pitido corto en cada línea nueva, y escribir no suena.
+arranque aparecen de una en una, enteras, cada una con unos tics y un pitido corto, y escribir no suena.
 Después se activa la música de fondo, con el estado de ánimo Focus, bajo las mismas líneas y un
 registro de compilación que inunda la pantalla y termina con la campana.</em></p>
 

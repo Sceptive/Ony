@@ -387,15 +387,15 @@ can be changed in **Settings › General**.
 
 ### Terminal sound
 
-A terminal can sound like an old computer at work. Both parts are off until turned on in
+You can trigger terminal experience with sound themes. Both parts are off until turned on in
 **Settings › Terminal › Sound**, and every sound is made by Ony as it plays: there are no sound
 files, and nothing goes over the network.
 
 <p align="center">
   <a href="docs/media/terminal-sound.mp4"><img src="docs/media/terminal-sound.png" alt="A shell tab printing start-up lines and a directory listing, first with sound effects alone, then with background music" width="85%"></a>
 </p>
-<p align="center"><em>Click the picture for the video, with sound. First the effects alone: start-up lines tick
-a character at a time and blip at each new line, and typing is silent. Then the background
+<p align="center"><em>Click the picture for the video, with sound. First the effects alone: start-up lines appear
+a whole line at a time, each with a few ticks and a blip, and typing is silent. Then the background
 music is turned on, in the Focus mood, under the same lines and a build log that floods and
 ends with the bell.</em></p>
 

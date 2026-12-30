@@ -1,6 +1,6 @@
 <h3 align="center"><a href="../../README.md">English</a> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp;|&nbsp; <a href="README.ru.md">Русский</a> &nbsp;|&nbsp; Türkçe &nbsp;|&nbsp; <a href="README.es.md">Español</a></h3>
 
-> Bu belge, [English README](../../README.md) dosyasının `976fedb` commit'indeki (sürüm 0.1.4-beta, 2026-12-30) hâlinin çevirisidir. İngilizce README o tarihten bu yana değiştiyse geçerli olan İngilizce sürümdür.
+> Bu belge, [English README](../../README.md) dosyasının `eb7965c` commit'indeki (sürüm 0.1.4-beta, 2026-12-30) hâlinin çevirisidir. İngilizce README o tarihten bu yana değiştiyse geçerli olan İngilizce sürümdür.
 
 <p align="center">
   <img src="../media/hero-remote.gif" alt="Ony'de Tab Tab ile Windows masaüstü gösteren bir RDP sekmesinden macOS masaüstü gösteren bir VNC sekmesine, ardından bir sorgunun yazılıp çalıştırıldığı bir SQL sekmesine geçiş ve geri dönüş" width="100%">
@@ -391,7 +391,7 @@ Komutlar **View** menüsünde ve terminalin sağ tık menüsünde de bulunur; he
 
 ### Terminal sesi
 
-Bir terminal, çalışan eski bir bilgisayar gibi ses çıkarabilir. İki bölüm de
+Ses temalarıyla terminal deneyimini canlandırabilirsiniz. İki bölüm de
 **Settings › Terminal › Sound** sayfasında açılana kadar kapalıdır ve her ses çalınırken Ony tarafından
 üretilir: hiçbir ses dosyası yoktur ve ağ üzerinden hiçbir şey gitmez.
 
@@ -399,7 +399,7 @@ Bir terminal, çalışan eski bir bilgisayar gibi ses çıkarabilir. İki bölü
   <a href="../media/terminal-sound.mp4"><img src="../media/terminal-sound.png" alt="Başlangıç satırları ve bir dizin listesi yazdıran bir kabuk sekmesi; önce yalnızca ses efektleriyle, sonra arka plan müziğiyle" width="85%"></a>
 </p>
 <p align="center"><em>Sesli videoyu izlemek için resme tıklayın. Önce yalnızca efektler: başlangıç satırları
-karakter karakter tıkırdar ve her yeni satırda bip sesi çıkarır; yazmak ise sessizdir. Ardından arka plan
+her seferinde bir satır olarak belirir, her biri birkaç tık ve bir bip sesiyle; yazmak ise sessizdir. Ardından arka plan
 müziği Focus havasında açılır; aynı satırların ve taşarcasına akıp zil sesiyle biten bir derleme
 günlüğünün altında.</em></p>
 
