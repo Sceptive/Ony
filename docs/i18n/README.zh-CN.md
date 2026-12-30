@@ -1,6 +1,6 @@
 <h3 align="center"><a href="../../README.md">English</a> &nbsp;|&nbsp; 简体中文 &nbsp;|&nbsp; <a href="README.ru.md">Русский</a> &nbsp;|&nbsp; <a href="README.tr.md">Türkçe</a> &nbsp;|&nbsp; <a href="README.es.md">Español</a></h3>
 
-> 本文是 [English README](../../README.md) 截至提交 `976fedb`（版本 0.1.4-beta，2026-12-30）的译文。如果英文 README 在那之后有所改动，请以英文版为准。
+> 本文是 [English README](../../README.md) 截至提交 `eb7965c`（版本 0.1.4-beta，2026-12-30）的译文。如果英文 README 在那之后有所改动，请以英文版为准。
 
 <p align="center">
   <img src="../media/hero-remote.gif" alt="Ony 用 Tab Tab 从显示 Windows 桌面的 RDP 标签页切换到显示 macOS 桌面的 VNC 标签页，再切换到一个 SQL 标签页，在其中输入并运行查询，然后切换回来" width="100%">
@@ -279,13 +279,13 @@ Ctrl-R 归终端自己使用（如 shell 的历史搜索）。两者都可以在
 
 ### 终端声音
 
-终端可以发出像老式计算机工作时那样的声音。两部分功能默认都关闭，需在
+你可以用声音主题开启全新的终端体验。两部分功能默认都关闭，需在
 **Settings › Terminal › Sound** 中开启；所有声音都由 Ony 在播放时实时生成：没有任何声音文件，也不会通过网络传输任何内容。
 
 <p align="center">
   <a href="../media/terminal-sound.mp4"><img src="../media/terminal-sound.png" alt="一个 shell 标签页输出启动信息和目录列表，先是只有音效，然后加上背景音乐" width="85%"></a>
 </p>
-<p align="center"><em>点击图片观看带声音的视频。先是只有音效：启动信息每出现一个字符就发出一声滴答，每换一行就发出一声哔音，而打字是无声的。然后开启背景音乐，使用 Focus 情绪，伴着同样的输出，以及一段刷屏般涌出、最后以响铃结束的构建日志。</em></p>
+<p align="center"><em>点击图片观看带声音的视频。先是只有音效：启动信息一次出现一整行，每行伴着几声滴答和一声哔音，而打字是无声的。然后开启背景音乐，使用 Focus 情绪，伴着同样的输出，以及一段刷屏般涌出、最后以响铃结束的构建日志。</em></p>
 
 - **音效。** 每个字符出现时一声滴答，每换一行一声哔音，响铃时一声钟鸣。三种风格：*Chip*（方波，默认）、
   *Soft* 和 *Typewriter*。
