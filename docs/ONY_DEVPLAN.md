@@ -88,7 +88,6 @@ untested there. The rest is in [LINUX_SUPPORT.md](LINUX_SUPPORT.md).
 - files on the clipboard (text and pictures work);
 - the wait-for-the-server panel and the statistics window;
 - opening `.rdp` files and `rdp://` links (Quick Connect takes `rdp://host` as an address);
-- typing through a "closest" keyboard layout (it is typed as characters);
 - Command-W sent to the session (it always closes the tab);
 - the RDPEngine tests that need RDPProbe;
 - native key codes from GPUI, which a small patch to GPUI would give (risk 2 below): off

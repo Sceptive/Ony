@@ -78,6 +78,12 @@ pub const INHERIT_ICON_COLOR_ATTRIBUTE: &str = "InheritOnyIconColor";
 pub const KEEP_AWAKE_ATTRIBUTE: &str = "OnyRdpKeepAwake";
 pub const INHERIT_KEEP_AWAKE_ATTRIBUTE: &str = "InheritOnyRdpKeepAwake";
 
+/// Ony's keyboard layout for one RDP connection or folder: "auto", or a Windows layout (KLID)
+/// as eight hex digits, such as "0001041F" for Turkish F. Without it the layout chosen in
+/// Settings is used. Kept by an Ony that does not know it, as every attribute is.
+pub const KEYBOARD_LAYOUT_ATTRIBUTE: &str = "OnyRdpKeyboardLayout";
+pub const INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE: &str = "InheritOnyRdpKeyboardLayout";
+
 /// Ony's terminal sound for one connection or folder: "off" silences its terminal tabs, effects
 /// and music both. Anything else, or nothing, leaves it to Settings. It can only silence: a file
 /// cannot turn sound on for a computer whose Settings have it off. Kept by an Ony that does not
@@ -492,6 +498,15 @@ impl ConfCons {
             "false" => Some(false),
             _ => None,
         }
+    }
+
+    /// The keyboard layout this connection asks for, through the folders while it inherits it:
+    /// the attribute as written, which `ony_rdp::keys::LayoutChoice` reads. `None`: it does not
+    /// say, so Settings decides.
+    pub fn rdp_keyboard_layout(&self, n: NodeId) -> Option<&str> {
+        self.resolved(n, KEYBOARD_LAYOUT_ATTRIBUTE, INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
     }
 
     /// Whether this connection's terminal tabs make no sound, through the folders while it

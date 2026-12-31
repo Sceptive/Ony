@@ -32,7 +32,7 @@ use gpui_kit::*;
 use ony_rdp::idle::KeepAwake;
 #[cfg(not(target_os = "macos"))]
 use ony_rdp::keys::NamedKey;
-use ony_rdp::keys::{CommandAsCtrl, KeySettings, KeyState, Modifiers};
+use ony_rdp::keys::{CommandAsCtrl, KeySettings, KeyState, LayoutChoice, Modifiers};
 #[cfg(target_os = "macos")]
 use ony_rdp::keys::{MacKey, Match};
 use ony_rdp::trust::{self, Policy, Store, Verdict};
@@ -202,6 +202,7 @@ pub fn target(doc: &ony_core::Document, node: ony_core::NodeId, local: &Local) -
         automatic_resize: c.automatic_resize(node),
         authentication_level: c.rdp_authentication_level(node).to_owned(),
         keep_awake: c.rdp_keep_awake(node),
+        keyboard_layout: c.rdp_keyboard_layout(node).and_then(LayoutChoice::parse),
         local_port: None,
     }
 }
@@ -231,6 +232,9 @@ pub struct Target {
     /// `OnyRdpKeepAwake`: this connection's answer about moving the pointer while nobody is
     /// using the tab. None: it does not say, so the preference decides.
     pub keep_awake: Option<bool>,
+    /// `OnyRdpKeyboardLayout`: the layout this connection asks for. None: it does not say (or
+    /// says something Ony does not know), so the preference decides.
+    pub keyboard_layout: Option<LayoutChoice>,
     /// Connect to 127.0.0.1 on this port, an SSH tunnel's local end, while `config` keeps the
     /// server's own name and port: the certificate is checked, and remembered, as the
     /// server's. None: connect to the server itself.
@@ -551,16 +555,37 @@ impl RdpView {
             iso: ony_platform::key_events::keyboard_is_iso(),
         };
         // The layout goes out with the logon: without it the server reads key positions
-        // through whatever layout the session happens to have.
-        //
-        // Off macOS this is left alone: GPUI reports a key by name and not by position
+        // through whatever layout the session happens to have. The connection's choice, else
+        // Settings'.
+        let layout = self
+            .target
+            .keyboard_layout
+            .or_else(|| LayoutChoice::parse(&prefs.rdp_keyboard_layout()))
+            .unwrap_or(LayoutChoice::Automatic);
+        self.keyboard_notice = None;
+        // A layout chosen is announced as it is, on every system. Typing goes by position only
+        // where it is the Mac's own layout exactly; otherwise it goes out as characters, which
+        // any layout types correctly.
+        if let LayoutChoice::Layout(klid) = layout {
+            config.keyboard_layout = Some(klid);
+            #[cfg(target_os = "macos")]
+            if prefs.rdp_scancode_typing() {
+                let id = ony_platform::key_events::input_source_id().unwrap_or_default();
+                if ony_rdp::keys::klid_for_input_source(&id) == Some((klid, Match::Exact)) {
+                    self.key_settings.layout_exact = true;
+                } else {
+                    let name = ony_rdp::keys::layout_name(klid).unwrap_or_default();
+                    self.keyboard_notice = Some(tf("Ony.Keyboard.Chosen", &[name]));
+                }
+            }
+        }
+        // Automatic, off macOS, is left alone: GPUI reports a key by name and not by position
         // (gpui-pre 0.3.16), so Ony cannot say which key was pressed, only what it types.
         // Typing goes out as characters, which every layout types correctly; announcing a
         // layout would only make the server read those characters as other keys. The
-        // development plan's risk 3 is the GPUI patch that would settle it.
-        self.keyboard_notice = None;
+        // development plan's risk 2 is the GPUI patch that would settle it.
         #[cfg(target_os = "macos")]
-        if prefs.rdp_scancode_typing() {
+        if layout == LayoutChoice::Automatic && prefs.rdp_scancode_typing() {
             let id = ony_platform::key_events::input_source_id().unwrap_or_default();
             let name = id.rsplit('.').next().unwrap_or("?").to_owned();
             match ony_rdp::keys::klid_for_input_source(&id) {

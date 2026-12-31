@@ -561,6 +561,11 @@ impl Prefs {
     pub fn rdp_scancode_typing(&self) -> bool {
         self.bool("rdpScancodeTyping", true)
     }
+    /// The keyboard layout RDP sessions are given: "auto" (the default), or a Windows layout
+    /// as eight hex digits (`ony_rdp::keys::LayoutChoice`). A connection can choose its own.
+    pub fn rdp_keyboard_layout(&self) -> String {
+        self.string("rdpKeyboardLayout", "auto")
+    }
     /// Whether an RDP connection's 15- or 16-bit colour is used as it says. Off: those
     /// connect at 32 bits, with the graphics pipeline (mRemoteNG's default is 16 bits, which
     /// most connections carry without anyone having chosen it).
