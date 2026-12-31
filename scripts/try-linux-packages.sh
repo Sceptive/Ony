@@ -51,9 +51,11 @@ case "$1" in
     appimage)
         # What a desktop has, which the AppImage leaves to it.
         quiet apt-get update
+        # ALSA is libasound2t64 from Ubuntu 24.04 and Debian 13 on, libasound2 before.
+        alsa=libasound2t64; apt-cache show "$alsa" >/dev/null 2>&1 || alsa=libasound2
         quiet apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers xdotool openssh-client \
-            libasound2t64 libusb-1.0-0 libx11-xcb1 libfontconfig1 libfreetype6 libwayland-client0 libvulkan1 \
-            libgpg-error0 libgmp10 libcom-err2
+            "$alsa" libusb-1.0-0 libx11-xcb1 libfontconfig1 libfreetype6 libwayland-client0 libvulkan1 \
+            libgpg-error0 libgmp10 libcom-err2 libdrm2 libharfbuzz0b libfribidi0
         cd /tmp
         # Unpacked by its own runtime; mounting it needs FUSE, which a container has not. Under
         # QEMU the mark of an AppImage in the ELF header has to go first.
@@ -94,6 +96,9 @@ try() {
         "$image" bash -c "$inside" try "$kind" "/try/$file" || failed=1
 }
 
+# The oldest systems first: the packages are built for Ubuntu 22.04's glibc (build/deps.env).
+try ubuntu:22.04 deb "$deb"
+try debian:12 deb "$deb"
 try debian:13 deb "$deb"
 try ubuntu:24.04 deb "$deb"
 try ubuntu:26.04 deb "$deb"
@@ -104,5 +109,7 @@ if [ "$arch" = x86_64 ]; then
 else
     [ -f "dist/$pkg" ] && echo "$pkg: not tried, there is no Arch image for $arch"
 fi
+# Ubuntu 22.04 is what the AppImage catalog (appimage.github.io) tests on.
+try ubuntu:22.04 appimage "$appimage"
 try debian:13 appimage "$appimage"
 exit "$failed"

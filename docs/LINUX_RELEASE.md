@@ -1,6 +1,7 @@
 # Releasing Ony for Linux
 
-Releases are made on a Linux machine, for x86_64. aarch64 is optional, and **untested: none of
+Releases are made on a Linux machine, for x86_64, and built in an Ubuntu 22.04 container on it
+(below). aarch64 is optional, and **untested: none of
 its packages has been built yet** (see below). Each is a GitHub release of this repository, the
 same one that has the macOS DMG when both are released, and it has to be public for people to
 download it without logging in. Nothing is signed, and there is no update feed: Ony has no
@@ -33,13 +34,21 @@ So a security fix in FreeRDP or OpenSSL reaches people only with a new release o
 release machine up to date before building (`sudo apt upgrade`), and raise the FreeRDP version
 and checksum in the Flatpak manifest.
 
-**The oldest system they run on** is decided by the machine they are built on: the first four
+**The oldest system they run on** is decided by the system they are built on: the first four
 need a glibc at least as new as the newest one the program or a bundled library asks for.
-`scripts/package-linux.sh` prints that version and writes it into the packages. Release on the
-oldest distribution you want to support. The other architecture's packages are built on Ubuntu 24.04 whatever the
-machine is, so use Ubuntu 24.04 for the machine as well and both need the same. It has glibc
-2.39, which Debian 13 (2.41)
-and the current Fedora, openSUSE Tumbleweed and Arch are newer than, and Debian 12 (2.36) is not.
+`scripts/package-linux.sh` prints that version and writes it into the packages. So
+`scripts/release-linux.sh` builds them, for every architecture, in an Ubuntu 22.04 container
+(`packaging/linux/release.Dockerfile`), whatever the machine runs. They then need glibc 2.35:
+Ubuntu 22.04 and newer, Debian 12 (2.36) and newer, and the current Fedora, openSUSE Tumbleweed
+and Arch. `LINUX_RELEASE_GLIBC` in [build/deps.env](../build/deps.env) holds them to it: the
+release stops if something would need a newer glibc, and names what does.
+
+Ubuntu 22.04 is the oldest Ubuntu LTS release in standard support, and the one the
+[AppImage catalog](https://appimage.github.io) tests an AppImage on: one built on 24.04 (glibc
+2.39) fails its test. 22.04 has no FreeRDP 3 package, so the container builds FreeRDP from
+source, at the version and checksum of the Flatpak's manifest. When 22.04 leaves standard support
+(April 2027), move the container to the next LTS release, together with `LINUX_RELEASE_GLIBC`.
+The Flatpak is not affected: its glibc is its runtime's.
 
 ## aarch64, optional
 
@@ -58,9 +67,9 @@ x86_64; compiling Ony that way has not.
 
 1. The kernel hands programs of the other architecture to QEMU (`binfmt_misc`). If it does not
    yet, the script installs `qemu-user-static` with apt and sudo, which stays installed.
-2. An Ubuntu 24.04 image for that architecture is made from
-   `packaging/linux/release.Dockerfile`, with Rust, the libraries of `build/deps.env` and the
-   packaging tools. Docker keeps it for the next release.
+2. An Ubuntu 22.04 image for that architecture is made from
+   `packaging/linux/release.Dockerfile`, with Rust, FreeRDP 3, the libraries of `build/deps.env`
+   and the packaging tools. Docker keeps it for the next release.
 3. In it, `scripts/package-linux.sh` builds a clone of the commit, kept in
    `target/release-<arch>`, and makes the AppImage, `.deb`, `.rpm` and Arch package.
 4. The Flatpak is built outside the container, by `scripts/package-flatpak.sh <arch>`:
@@ -75,25 +84,28 @@ a real machine, its graphics above all. `scripts/try-linux-packages.sh aarch64` 
 
 ## Once per machine
 
-1. What Ony builds with: Rust from [rustup](https://rustup.rs), then `scripts/install-deps.sh`.
-2. **linuxdeploy** and **nfpm**, from their GitHub releases
-   ([linuxdeploy](https://github.com/linuxdeploy/linuxdeploy/releases),
-   [nfpm](https://github.com/goreleaser/nfpm/releases)), in a folder on `PATH` such as
-   `~/.local/bin`, or named by `LINUXDEPLOY` and `NFPM`. The versions the scripts were written for
-   are in [build/deps.env](../build/deps.env). Compare each download with the SHA-256 on its
-   release page.
-3. **AppStream and Flatpak**; on Debian and Ubuntu:
+1. **Docker** with buildx, usable by your user: the packages are built in its container, which
+   has Rust, FreeRDP, linuxdeploy and nfpm, and they are tried in it too. QEMU is for an
+   architecture the machine is not. On Debian and Ubuntu:
+
+       sudo apt install docker.io docker-buildx qemu-user-static
+       sudo usermod -aG docker $USER      # then log out and in; this is as good as root
+
+   The first release makes the image, which compiles FreeRDP; Docker keeps it for the next.
+2. **Flatpak**; on Debian and Ubuntu:
 
        sudo apt install appstream flatpak flatpak-builder
 
    The script adds Flathub for your user, and downloads the runtime and SDK (several GB) the
    first time.
-4. For trying the packages, and for an architecture the machine is not, **Docker** with buildx, usable by your user; on Debian and Ubuntu:
-
-       sudo apt install docker.io docker-buildx qemu-user-static
-       sudo usermod -aG docker $USER      # then log out and in; this is as good as root
-
-5. To publish, the [GitHub CLI](https://cli.github.com) (`gh`), logged in with `gh auth login` as
+3. Only to build and test Ony on the machine itself, outside the container: Rust from
+   [rustup](https://rustup.rs), then `scripts/install-deps.sh`; and for
+   `scripts/package-linux.sh` on its own, **linuxdeploy** and **nfpm** from their GitHub releases
+   ([linuxdeploy](https://github.com/linuxdeploy/linuxdeploy/releases),
+   [nfpm](https://github.com/goreleaser/nfpm/releases)), on `PATH` or named by `LINUXDEPLOY`
+   and `NFPM`, at the versions in `packaging/linux/release.Dockerfile`. Packages made that way
+   need this machine's glibc.
+4. To publish, the [GitHub CLI](https://cli.github.com) (`gh`), logged in with `gh auth login` as
    someone who can write to Sceptive/Ony.
 
 ## Each release

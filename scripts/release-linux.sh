@@ -15,24 +15,23 @@
 #                           adds to the first one's release. No aarch64 package has been
 #                           built or tried yet (docs/LINUX_RELEASE.md).
 #
-# This machine's own architecture is built here, with scripts/package-linux.sh. Another one is
-# built by its own compiler under QEMU: in an Ubuntu container (packaging/linux/release.Dockerfile)
-# from a clone of the commit in target/release-<arch>, and the Flatpak in the Flatpak SDK. That
-# takes hours. If the machine cannot run the other architecture's programs yet, the script
+# Every architecture is built in an Ubuntu 22.04 container (packaging/linux/release.Dockerfile),
+# from a clone of the commit in target/release-<arch>, so the packages need only its glibc, 2.35
+# (build/deps.env's LINUX_RELEASE_GLIBC), whatever this machine runs; the Flatpak is built in the
+# Flatpak SDK. This machine's architecture runs natively. Another one is built by its own
+# compiler under QEMU, which takes hours; if the machine cannot run its programs yet, the script
 # installs QEMU's user emulation (qemu-user-static, with apt and sudo).
 #
 # Nothing is signed: the sums say that a download is whole, not who made it. There is no update
 # feed either (docs/LINUX_SUPPORT.md). When both systems are released, macOS goes first:
 # release-macos.sh makes its release itself and stops at one that is already there.
 #
-# Needs, once per machine (docs/LINUX_RELEASE.md): linuxdeploy, nfpm, appstreamcli, flatpak and
-# flatpak-builder; Docker with buildx for the other architecture; and gh, logged in, for
-# --publish. The packages need a glibc as new as that of the machine, or the container, they are
-# built on, so release on the oldest distribution they are for.
+# Needs, once per machine (docs/LINUX_RELEASE.md): Docker with buildx, usable by this user;
+# flatpak and flatpak-builder; and gh, logged in, for --publish. linuxdeploy, nfpm and
+# appstreamcli are in the container.
 #
 # Settings, from the environment:
 #   ONY_RELEASES_REPO   where the release goes; default Sceptive/Ony (public)
-#   LINUXDEPLOY, NFPM   those tools, when they are not on PATH
 
 set -euo pipefail
 
@@ -52,7 +51,7 @@ while [ $# -gt 0 ]; do
                 x86_64|aarch64) arches=("$2"); shift ;;
                 *) die "--arch is x86_64 or aarch64" ;;
             esac ;;
-        -h|--help) sed -n '5,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '5,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
     shift
@@ -68,6 +67,9 @@ build=$(git rev-list --count HEAD)
 commit=$(git rev-parse HEAD)
 short=$(git rev-parse --short "$commit")
 here=$(uname -m)
+# The newest glibc the packages may need (build/deps.env).
+max_glibc=$(sed -n 's/^LINUX_RELEASE_GLIBC="\(.*\)"/\1/p' build/deps.env)
+[ -n "$max_glibc" ] || die "build/deps.env has no LINUX_RELEASE_GLIBC"
 tag="v$version"
 
 # Docker's and Debian's name for an architecture.
@@ -93,11 +95,15 @@ emulated() {
     [ -r "$entry" ] && grep -qx enabled "$entry" && grep -q '^flags:.*F' "$entry"
 }
 
+# What the container needs, before anything is built.
+prepare_docker() {
+    command -v docker >/dev/null && docker info >/dev/null 2>&1 \
+        || die "Docker is needed to build the packages, and this user has to be able to use it"
+    docker buildx version >/dev/null 2>&1 || die "Docker's buildx is needed to build the packages (docker-buildx)"
+}
+
 # What the other architecture needs, before anything is built.
 prepare_emulation() {
-    command -v docker >/dev/null && docker info >/dev/null 2>&1 \
-        || die "Docker is needed to build for $1 here, and this user has to be able to use it"
-    docker buildx version >/dev/null 2>&1 || die "Docker's buildx is needed to build for $1 here (docker-buildx)"
     if ! emulated "$1"; then
         command -v apt-get >/dev/null \
             || die "install QEMU's static user emulation for $1, registered with binfmt_misc and the F flag"
@@ -107,8 +113,8 @@ prepare_emulation() {
     fi
 }
 
-# The packages of an architecture this machine is not, all but the Flatpak.
-package_emulated() {
+# The packages of an architecture, all but the Flatpak, built in the container.
+package_in_container() {
     local arch=$1 platform work
     platform=linux/$(other_name "$arch")
     work="$root/target/release-$arch"
@@ -126,7 +132,7 @@ package_emulated() {
         -f packaging/linux/release.Dockerfile .
     docker run --rm --init --platform "$platform" --user "$(id -u):$(id -g)" \
         -v "$work/src:/src" -v "$work/cargo:/cargo" -e CARGO_HOME=/cargo -e HOME=/tmp \
-        -e ONY_REQUIRE_ALL=1 -w /src "ony-release-$arch" scripts/package-linux.sh
+        -e ONY_REQUIRE_ALL=1 -e ONY_MAX_GLIBC="$max_glibc" -w /src "ony-release-$arch" scripts/package-linux.sh
     mkdir -p dist
     packages_of "$arch" | grep -v '\.flatpak$' | while IFS= read -r name; do
         cp "$work/src/dist/$name" dist/
@@ -166,20 +172,15 @@ if $publish; then
     else echo "a new release $tag in $repo, on $short"; fi
 fi
 
+prepare_docker
 for arch in "${arches[@]}"; do
     [ "$arch" = "$here" ] || prepare_emulation "$arch"
 done
 
-# This machine's own first: a mistake shows there in minutes.
 for arch in "${arches[@]}"; do
-    [ "$arch" = "$here" ] || continue
-    step "Building and packaging for $arch"
-    ONY_REQUIRE_ALL=1 ONY_FLATPAK=1 scripts/package-linux.sh
-done
-for arch in "${arches[@]}"; do
-    [ "$arch" != "$here" ] || continue
-    step "Building and packaging for $arch, under QEMU"
-    package_emulated "$arch"
+    if [ "$arch" = "$here" ]; then step "Building and packaging for $arch, on Ubuntu 22.04"
+    else step "Building and packaging for $arch, on Ubuntu 22.04 under QEMU"; fi
+    package_in_container "$arch"
     scripts/package-flatpak.sh "$arch"
 done
 

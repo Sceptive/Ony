@@ -95,8 +95,9 @@ MSI and says that no update is offered for Windows.
        scripts/release_all_workflow.sh build
 
    - **Mac:** builds, signs and notarizes the DMG, and uploads it, its SHA-256 and its feed entry.
-   - **Linux:** run the tests first (`scripts/build.sh --test`). `build` then uploads the packages
-     and their SHA-256 sums. For aarch64 as well, run it again with `--arch aarch64`
+   - **Linux:** run the tests first (`scripts/build.sh --test`). `build` then builds the packages
+     in an Ubuntu 22.04 container, so they run on systems as old as that, and uploads them and
+     their SHA-256 sums. The first time, making the container's image takes a while longer. For aarch64 as well, run it again with `--arch aarch64`
      ([LINUX_RELEASE.md](LINUX_RELEASE.md#aarch64-optional)).
    - **Windows, in Git Bash:** builds the MSI and uploads it, its SHA-256 and, with the
      WinSparkle key, its feed entry.

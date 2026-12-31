@@ -14,7 +14,8 @@
 # (OpenSSL 3 or 4, libjpeg.so.8 or .62), so a package that took them from the system would be
 # for one distribution only. What every desktop has (glibc, X11, Wayland, ALSA, the Vulkan loader)
 # comes from the system, and the packages depend on it. They run where glibc is at least as new as this machine's: make a
-# release on the oldest distribution it is for.
+# release on the oldest distribution it is for. With ONY_MAX_GLIBC=<version> (scripts/release-linux.sh
+# sets it to build/deps.env's LINUX_RELEASE_GLIBC) the script fails if they would need a newer one.
 #
 # The tools, from their release pages (the versions this was written for are in build/deps.env):
 #   linuxdeploy   on PATH, or LINUXDEPLOY=<path>   https://github.com/linuxdeploy/linuxdeploy
@@ -109,6 +110,14 @@ if [ -n "$linuxdeploy" ]; then
     if command -v dpkg >/dev/null; then
         for lib in "$appdir"/usr/lib/*.so*; do
             owner=$(dpkg -S "*/$(basename "$lib")" 2>/dev/null | head -1 | cut -d: -f1 | cut -d, -f1 || true)
+            # FreeRDP built from source (packaging/linux/release.Dockerfile) is no package's.
+            if [ -z "$owner" ] && [ -f /usr/local/share/doc/freerdp/copyright ]; then
+                case "$(basename "$lib")" in
+                    libfreerdp*|libwinpr*|librdtk*|libuwac*)
+                        install -Dm644 /usr/local/share/doc/freerdp/copyright "$appdir/usr/share/doc/ony/licenses/freerdp"
+                        continue ;;
+                esac
+            fi
             if [ -z "$owner" ] || [ ! -f "/usr/share/doc/$owner/copyright" ]; then
                 echo "note: no licence text found for $(basename "$lib")"
                 continue
@@ -123,16 +132,26 @@ if [ -n "$linuxdeploy" ]; then
         [ -e "$appdir/usr/lib/$lib" ] || die "$lib was not bundled"
     done
 
+    # The newest glibc anything in the bundle asks for: the oldest system the packages run on.
+    glibc=$(find "$appdir/usr" -type f \( -name ony -o -name '*.so*' \) -exec objdump -T {} + 2>/dev/null \
+        | grep -oE 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1 || true)
+    [ -n "$glibc" ] || die "could not read which glibc the bundle needs"
+    echo "the bundle needs glibc $glibc or newer"
+    if [ -n "${ONY_MAX_GLIBC:-}" ] && [ "$(printf '%s\n%s\n' "$glibc" "$ONY_MAX_GLIBC" | sort -V | tail -1)" != "$ONY_MAX_GLIBC" ]; then
+        find "$appdir/usr" -type f \( -name ony -o -name '*.so*' \) -print0 | while IFS= read -r -d '' f; do
+            newest=$(objdump -T "$f" 2>/dev/null | grep -oE 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1 || true)
+            [ -z "$newest" ] || [ "$(printf '%s\n%s\n' "$newest" "$ONY_MAX_GLIBC" | sort -V | tail -1)" = "$ONY_MAX_GLIBC" ] \
+                || echo "  $(basename "$f") needs glibc $newest"
+        done
+        die "the packages would need glibc $glibc, newer than $ONY_MAX_GLIBC: build them on an older system (packaging/linux/release.Dockerfile)"
+    fi
+
     step "AppImage"
     LDAI_OUTPUT="$root/$appimage" "$linuxdeploy" --appdir "$appdir" --output appimage
     [ -f "$appimage" ] || die "$appimage was not made"
 fi
 
 if [ -n "$linuxdeploy" ] && [ -n "$nfpm" ]; then
-    # The newest glibc anything in the bundle asks for.
-    glibc=$(find "$appdir/usr" -type f \( -name ony -o -name '*.so*' \) -exec objdump -T {} + 2>/dev/null \
-        | grep -oE 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1 || true)
-    [ -n "$glibc" ] || die "could not read which glibc the bundle needs"
     # What the bundle takes from the system: every library something in it names that is not in
     # it, and the two the interface opens by itself. In the .rpm by library, because Fedora and
     # openSUSE name the packages differently; the others by package. And a font: GPUI ends the
@@ -146,13 +165,17 @@ if [ -n "$linuxdeploy" ] && [ -n "$nfpm" ]; then
         [ ! -e "$appdir/usr/lib/$lib" ] || continue
         case "$lib" in
             ld-linux*|libc.so.6|libm.so.6|libresolv.so.2|libdl.so.2|libpthread.so.0|librt.so.1) continue ;;
-            libasound.so.2) names="libasound2t64 alsa-lib" ;;
+            # libasound2t64 from Ubuntu 24.04 and Debian 13 on, libasound2 before.
+            libasound.so.2) names="libasound2t64|libasound2 alsa-lib" ;;
             libcom_err.so.2) names="libcom-err2 e2fsprogs" ;;
             libfontconfig.so.1) names="libfontconfig1 fontconfig" ;;
+            libdrm.so.2) names="libdrm2 libdrm" ;;
             libfreetype.so.6) names="libfreetype6 freetype2" ;;
+            libfribidi.so.0) names="libfribidi0 fribidi" ;;
             libgcc_s.so.1) names="libgcc-s1 gcc-libs" ;;
             libgmp.so.10) names="libgmp10 gmp" ;;
             libgpg-error.so.0) names="libgpg-error0 libgpg-error" ;;
+            libharfbuzz.so.0) names="libharfbuzz0b harfbuzz" ;;
             libstdc++.so.6) names="libstdc++6 gcc-libs" ;;
             libusb-1.0.so.0) names="libusb-1.0-0 libusb" ;;
             libvulkan.so.1) names="libvulkan1 vulkan-icd-loader" ;;
@@ -163,7 +186,7 @@ if [ -n "$linuxdeploy" ] && [ -n "$nfpm" ]; then
             libz.so.1) names="zlib1g zlib" ;;
             *) die "the bundle needs $lib from the system, and this script does not know its package" ;;
         esac
-        deb_needs+=", ${names% *}"
+        deb_needs+=", $(printf '%s' "${names% *}" | sed 's/|/ | /g')"
         rpm_needs+=", \"$lib()(64bit)\""
         case ", $arch_needs," in *", ${names#* },"*) ;; *) arch_needs+=", ${names#* }" ;; esac
     done < <(printf '%s\nlibvulkan.so.1\nlibwayland-client.so.0\n' "$needed" | sort -u)
