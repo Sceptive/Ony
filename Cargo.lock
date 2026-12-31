@@ -6594,7 +6594,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "ony-app"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6629,7 +6629,7 @@ dependencies = [
 
 [[package]]
 name = "ony-core"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -6652,7 +6652,7 @@ dependencies = [
 
 [[package]]
 name = "ony-db"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "futures-channel",
  "futures-executor",
@@ -6673,7 +6673,7 @@ dependencies = [
 
 [[package]]
 name = "ony-engines-sys"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "cc",
  "pkg-config",
@@ -6681,21 +6681,21 @@ dependencies = [
 
 [[package]]
 name = "ony-git"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "ony-ssh",
 ]
 
 [[package]]
 name = "ony-i18n"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "sys-locale",
 ]
 
 [[package]]
 name = "ony-platform"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "block2 0.6.2",
  "chrono",
@@ -6711,7 +6711,7 @@ dependencies = [
 
 [[package]]
 name = "ony-rdp"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "base64 0.22.1",
  "core-foundation 0.10.1",
@@ -6726,7 +6726,7 @@ dependencies = [
 
 [[package]]
 name = "ony-scan"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
@@ -6734,7 +6734,7 @@ dependencies = [
 
 [[package]]
 name = "ony-sftp"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "ony-sftp",
  "ony-ssh",
@@ -6744,7 +6744,7 @@ dependencies = [
 
 [[package]]
 name = "ony-smb"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "ony-sftp",
  "smb2",
@@ -6754,7 +6754,7 @@ dependencies = [
 
 [[package]]
 name = "ony-sound"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "cpal",
  "crossbeam-queue",
@@ -6762,7 +6762,7 @@ dependencies = [
 
 [[package]]
 name = "ony-ssh"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.2.17",
@@ -6773,7 +6773,7 @@ dependencies = [
 
 [[package]]
 name = "ony-term"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "alacritty_terminal",
  "polling",
@@ -6782,7 +6782,7 @@ dependencies = [
 
 [[package]]
 name = "ony-update"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "libloading",
  "objc2 0.6.5",
@@ -6791,7 +6791,7 @@ dependencies = [
 
 [[package]]
 name = "ony-vault"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "aes 0.8.4",
  "argon2",
@@ -6815,7 +6815,7 @@ dependencies = [
 
 [[package]]
 name = "ony-vnc"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -6829,7 +6829,7 @@ dependencies = [
 
 [[package]]
 name = "ony-web"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -6851,7 +6851,7 @@ dependencies = [
 
 [[package]]
 name = "onyprobe"
-version = "0.1.4-beta"
+version = "0.1.5-beta"
 dependencies = [
  "ony-core",
 ]
