@@ -34,3 +34,6 @@ __pycache__/
 .vscode/
 *.swp
 *~
+
+# Local plans, not published
+/docs/PLAN_*.md
