@@ -551,6 +551,8 @@ other servers, and mounting a share in the system.
   - **Network.** RD Gateway, and automatic reconnection.
   - **Certificates.** Ask, strict or accept, with fingerprints remembered.
   - **Keep remote awake.** Stops the session idling out while you are away.
+  - **Keyboard layout.** The Windows layout a session is given when it signs in: on a Mac,
+    the Mac's own by default, or one chosen in Settings, and per connection or folder.
 - **VNC** runs on LibVNCClient.
   - **Sign-ins.** VNC password, Apple, UltraVNC MS-Logon II and VeNCrypt with TLS (TLSPlain
     only through an SSH jump host).

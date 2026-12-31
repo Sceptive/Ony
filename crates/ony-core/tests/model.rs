@@ -9,8 +9,8 @@ use common::fixture;
 use ony_core::crypto::DEFAULT_PASSWORD;
 use ony_core::model::{
     default_port, make_connection, make_container, normalize_color, ICON_COLOR_ATTRIBUTE, INHERIT_ICON_COLOR_ATTRIBUTE,
-    INHERIT_KEEP_AWAKE_ATTRIBUTE, INHERIT_TERM_SOUND_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE,
-    TERM_SOUND_ATTRIBUTE,
+    INHERIT_KEEP_AWAKE_ATTRIBUTE, INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE, INHERIT_TERM_SOUND_ATTRIBUTE,
+    JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE, KEYBOARD_LAYOUT_ATTRIBUTE, TERM_SOUND_ATTRIBUTE,
 };
 use ony_core::{parser, serializer, ConfCons, NodeId};
 
@@ -260,6 +260,31 @@ fn keeping_a_desktop_awake_is_the_connections_answer_or_none_at_all() {
     assert_eq!(d.rdp_keep_awake(off), Some(false), "its own no, beside a folder that says yes");
     assert_eq!(d.rdp_keep_awake(nonsense), None, "not an answer: the setting decides");
     assert_eq!(d.rdp_keep_awake(plain), None, "no attribute: the setting decides");
+}
+
+#[test]
+fn a_keyboard_layout_is_the_connections_or_its_folders_or_none() {
+    let mut d = doc();
+    let mut folder = make_container("f");
+    folder.set_attr(KEYBOARD_LAYOUT_ATTRIBUTE, "0001041F");
+    let folder = add(&mut d, folder, None);
+    let mut inherits = make_connection("a", "RDP", "h");
+    inherits.set_attr(INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE, "true");
+    let inherits = add(&mut d, inherits, Some(folder));
+    let mut own = make_connection("b", "RDP", "h");
+    own.set_attr(KEYBOARD_LAYOUT_ATTRIBUTE, " auto ");
+    own.set_attr(INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE, "false");
+    let own = add(&mut d, own, Some(folder));
+    let mut empty = make_connection("c", "RDP", "h");
+    empty.set_attr(KEYBOARD_LAYOUT_ATTRIBUTE, "");
+    let empty = add(&mut d, empty, Some(folder));
+    let plain = add(&mut d, make_connection("d", "RDP", "h"), None);
+
+    assert_eq!(d.rdp_keyboard_layout(folder), Some("0001041F"));
+    assert_eq!(d.rdp_keyboard_layout(inherits), Some("0001041F"), "the folder's, inherited");
+    assert_eq!(d.rdp_keyboard_layout(own), Some("auto"), "its own, beside the folder's");
+    assert_eq!(d.rdp_keyboard_layout(empty), None, "empty: Settings decides");
+    assert_eq!(d.rdp_keyboard_layout(plain), None, "no attribute: Settings decides");
 }
 
 #[test]

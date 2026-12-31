@@ -22,9 +22,10 @@ use ony_core::model::{
     default_port, DATABASE_PROTOCOLS, DB_CERTIFICATE_ATTRIBUTE, DB_NAME_ATTRIBUTE, DB_READ_ONLY_ATTRIBUTE,
     DB_TLS_ATTRIBUTE, DB_TRUST_CERT_ATTRIBUTE, ICON_COLOR_ATTRIBUTE, INHERIT_DB_NAME_ATTRIBUTE,
     INHERIT_DB_READ_ONLY_ATTRIBUTE, INHERIT_DB_TLS_ATTRIBUTE, INHERIT_DB_TRUST_CERT_ATTRIBUTE,
-    INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE, INHERIT_SMB_ENCRYPT_ATTRIBUTE,
-    INHERIT_SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE, INHERIT_TERM_SOUND_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE,
-    KEEP_AWAKE_ATTRIBUTE, SMB_ENCRYPT_ATTRIBUTE, SMB_FOLDER_ATTRIBUTE, SMB_SHARE_ATTRIBUTE, TERM_SOUND_ATTRIBUTE,
+    INHERIT_ICON_COLOR_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE, INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE,
+    INHERIT_SMB_ENCRYPT_ATTRIBUTE, INHERIT_SMB_FOLDER_ATTRIBUTE, INHERIT_SMB_SHARE_ATTRIBUTE,
+    INHERIT_TERM_SOUND_ATTRIBUTE, JUMP_CONNECTION_ATTRIBUTE, KEEP_AWAKE_ATTRIBUTE, KEYBOARD_LAYOUT_ATTRIBUTE,
+    SMB_ENCRYPT_ATTRIBUTE, SMB_FOLDER_ATTRIBUTE, SMB_SHARE_ATTRIBUTE, TERM_SOUND_ATTRIBUTE,
 };
 use ony_core::{ConfCons, Document, NodeId};
 use ony_ssh::auth::{AUTH_ATTRIBUTE, IDENTITY_FILE_ATTRIBUTE, INHERIT_AUTH_ATTRIBUTE, INHERIT_IDENTITY_FILE_ATTRIBUTE};
@@ -342,6 +343,12 @@ impl Editor {
         self.pick_keep_awake(value.to_owned(), cx);
     }
 
+    /// Picking in the "Keyboard layout" menu, for tests.
+    #[cfg(test)]
+    pub(crate) fn choose_keyboard_layout(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.pick_keyboard_layout(value.to_owned(), cx);
+    }
+
     /// Picking `value` in one of the RDP rows' menus, for tests.
     #[cfg(test)]
     pub(crate) fn choose_rdp(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
@@ -579,6 +586,22 @@ impl Editor {
         });
     }
 
+    /// The keyboard layout for this connection: Automatic, a Windows layout, or nothing at
+    /// all, which leaves it to Settings. Nothing takes the attribute away rather than writing
+    /// it empty, so a file that never used it saves exactly as it loaded.
+    fn pick_keyboard_layout(&mut self, picked: String, cx: &mut Context<Self>) {
+        self.change(cx, |cons, n| {
+            if let Some(node) = cons.get_mut(n) {
+                if picked.is_empty() {
+                    node.attributes.remove(KEYBOARD_LAYOUT_ATTRIBUTE);
+                } else {
+                    node.set_attr(KEYBOARD_LAYOUT_ATTRIBUTE, picked.clone());
+                    node.set_attr(INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE, "false");
+                }
+            }
+        });
+    }
+
     /// Terminal sound for this connection: "off", or from Settings. From Settings takes its own
     /// attribute away, and stops inheriting a folder's silence, so a file that never used it
     /// saves exactly as it loaded.
@@ -672,6 +695,9 @@ struct Snap {
     identity: String,
     /// `OnyRdpKeepAwake` as the file has it: "true", "false", or empty for "from Settings".
     keep_awake: String,
+    /// `OnyRdpKeyboardLayout` as `LayoutChoice` writes it, through the folders; empty for
+    /// "from Settings", and for a value Ony does not know, which reads as none.
+    keyboard_layout: String,
     /// "off" when its terminals are silent, through the folders; empty for "from Settings".
     term_sound: String,
     /// A database connection, which has the Database rows.
@@ -778,6 +804,7 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
         "InheritIcon",
         INHERIT_ICON_COLOR_ATTRIBUTE,
         INHERIT_KEEP_AWAKE_ATTRIBUTE,
+        INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE,
         "InheritExtApp",
         INHERIT_DB_NAME_ATTRIBUTE,
         INHERIT_DB_TLS_ATTRIBUTE,
@@ -884,6 +911,11 @@ fn snap(doc: &Document, n: NodeId) -> Option<Snap> {
             Some(value @ ("true" | "false")) => value.to_owned(),
             _ => String::new(),
         },
+        keyboard_layout: cons
+            .rdp_keyboard_layout(n)
+            .and_then(ony_rdp::keys::LayoutChoice::parse)
+            .map(ony_rdp::keys::LayoutChoice::value)
+            .unwrap_or_default(),
         term_sound: if cons.term_sound_off(n) { "off".to_owned() } else { String::new() },
         db: !node.is_container() && DATABASE_PROTOCOLS.contains(&cons.protocol_type(n)),
         db_tls: cons.db_tls(n).to_owned(),
@@ -1008,8 +1040,9 @@ impl Editor {
             .label(shown)
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |mut menu, _, _| {
-                if pictures {
-                    // 70-odd icons: the menu scrolls rather than running off the window.
+                if pictures || options.len() > 12 {
+                    // 70-odd icons, or as many keyboard layouts: the menu scrolls rather than
+                    // running off the window.
                     menu = menu.max_h(px(420.)).scrollable(true);
                 }
                 for (value, label) in &options {
@@ -1231,6 +1264,38 @@ impl Editor {
                 Some((KEEP_AWAKE_ATTRIBUTE, INHERIT_KEEP_AWAKE_ATTRIBUTE)),
                 picker,
                 vec![t("Ony.Editor.KeepAwakeNote").to_owned()],
+                cx,
+            ));
+        }
+        // The Windows keyboard layout an RDP session is given at logon; a folder carries it for
+        // the connections under it.
+        if s.protocol == "RDP" || s.container {
+            let mut layouts: Vec<(String, String)> = ony_rdp::keys::WINDOWS_LAYOUTS
+                .iter()
+                .map(|(klid, name)| (ony_rdp::keys::LayoutChoice::Layout(*klid).value(), (*name).to_owned()))
+                .collect();
+            layouts.sort_by(|a, b| a.1.cmp(&b.1));
+            let mut options = vec![
+                (String::new(), t("Ony.Editor.KeyboardLayout.FromSettings").to_owned()),
+                ("auto".to_owned(), t("Ony.Keyboard.Automatic").to_owned()),
+            ];
+            options.extend(layouts);
+            let shown =
+                options.iter().find(|(v, _)| *v == s.keyboard_layout).map(|(_, l)| l.clone()).unwrap_or_default();
+            let picker = self.menu_button(
+                "keyboard-layout",
+                shown,
+                options,
+                s.keyboard_layout.clone(),
+                |e, v, _, cx| e.pick_keyboard_layout(v, cx),
+                cx,
+            );
+            rows.push(self.row(
+                s,
+                t("Ony.Editor.Field.KeyboardLayout"),
+                Some((KEYBOARD_LAYOUT_ATTRIBUTE, INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE)),
+                picker,
+                vec![t("Ony.Editor.KeyboardLayoutNote").to_owned()],
                 cx,
             ));
         }

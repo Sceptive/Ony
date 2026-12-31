@@ -388,6 +388,21 @@ impl SettingsView {
         .collect();
         let switcher_shown =
             switcher_options.iter().find(|(v, _)| *v == switcher_now).map(|(_, l)| l.clone()).unwrap_or_default();
+        // The keyboard layout of RDP sessions: Automatic, then the Windows layouts by name.
+        let layout_now = ony_rdp::keys::LayoutChoice::parse(&p.rdp_keyboard_layout())
+            .unwrap_or(ony_rdp::keys::LayoutChoice::Automatic)
+            .value();
+        let mut layouts: Vec<(String, String)> = ony_rdp::keys::WINDOWS_LAYOUTS
+            .iter()
+            .map(|(klid, name)| (ony_rdp::keys::LayoutChoice::Layout(*klid).value(), (*name).to_owned()))
+            .collect();
+        layouts.sort_by(|a, b| a.1.cmp(&b.1));
+        // An empty value is a separator in `choice`.
+        let mut layout_options =
+            vec![("auto".to_owned(), t("Ony.Keyboard.Automatic").to_owned()), (String::new(), String::new())];
+        layout_options.extend(layouts);
+        let layout_shown =
+            layout_options.iter().find(|(v, _)| *v == layout_now).map(|(_, l)| l.clone()).unwrap_or_default();
         let appearance = p.appearance();
         let appearances: Vec<(String, String)> = crate::theme::APPEARANCES
             .iter()
@@ -494,6 +509,15 @@ impl SettingsView {
                     cx,
                 ),
                 Some(t("Ony.Settings.RdpUseConnectionColorDepthNote")),
+                cx,
+            ))
+            .child(row(
+                t("Ony.Settings.RdpKeyboardLayout"),
+                choice("rdp-keyboard-layout", layout_shown, layout_options, layout_now, |v, _, cx| {
+                    let v = v.to_owned();
+                    Prefs::update(cx, |p| p.set("rdpKeyboardLayout", v.clone()));
+                }),
+                Some(t("Ony.Settings.RdpKeyboardLayoutNote")),
                 cx,
             ))
             .child(row(

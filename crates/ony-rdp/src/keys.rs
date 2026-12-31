@@ -10,8 +10,10 @@
 //! as positions: Windows reads a character event as text and ignores the modifiers held
 //! with it, so Ctrl plus the character c would type a c. Command stands in for Ctrl.
 //!
-//! Not ported yet: typing a character through the Windows layout's own keys when the two
-//! layouts only come close (`WindowsLayouts.swift`); such characters go out as characters.
+//! A layout can also be chosen, in Settings or for a connection (`LayoutChoice`); it is
+//! announced as it is, and typing goes out as characters unless it is the Mac's own layout.
+//! A character is not typed through another layout's own keys (mRemoteNXT's
+//! `WindowsLayouts.swift`); it goes out as the character.
 
 use std::collections::HashSet;
 
@@ -592,11 +594,215 @@ pub fn klid_for_input_source(id: &str) -> Option<(u32, Match)> {
     })
 }
 
+/// The Windows keyboard layouts a session can be given, by KLID, named as Windows names them:
+/// every layout `klid_for_input_source` can announce, so a layout chosen in Settings or for a
+/// connection is one the automatic choice could also make.
+pub const WINDOWS_LAYOUTS: &[(u32, &str)] = &[
+    (0x0000_0409, "US"),
+    (0x0002_0409, "United States-International"),
+    (0x0001_0409, "United States-Dvorak"),
+    (0x0003_0409, "United States-Dvorak for left hand"),
+    (0x0004_0409, "United States-Dvorak for right hand"),
+    (0x0000_0809, "United Kingdom"),
+    (0x0000_0452, "United Kingdom Extended"),
+    (0x0000_1809, "Irish"),
+    (0x0000_0481, "Maori"),
+    (0x0000_043A, "Maltese 47-Key"),
+    (0x0001_1009, "Canadian Multilingual Standard"),
+    (0x0000_1009, "Canadian French"),
+    (0x0000_0407, "German"),
+    (0x0000_0807, "Swiss German"),
+    (0x0000_100C, "Swiss French"),
+    (0x0000_040C, "French"),
+    (0x0000_080C, "Belgian French"),
+    (0x0000_0410, "Italian"),
+    (0x0000_040A, "Spanish"),
+    (0x0000_080A, "Latin American"),
+    (0x0000_0816, "Portuguese"),
+    (0x0001_0416, "Portuguese (Brazil ABNT2)"),
+    (0x0000_041D, "Swedish"),
+    (0x0000_040B, "Finnish"),
+    (0x0002_083B, "Finnish with Sami"),
+    (0x0001_083B, "Sami Extended Finland-Sweden"),
+    (0x0000_0406, "Danish"),
+    (0x0000_0414, "Norwegian"),
+    (0x0000_040F, "Icelandic"),
+    (0x0000_0438, "Faeroese"),
+    (0x0000_0415, "Polish (Programmers)"),
+    (0x0001_0415, "Polish (214)"),
+    (0x0000_0405, "Czech"),
+    (0x0001_0405, "Czech (QWERTY)"),
+    (0x0000_041B, "Slovak"),
+    (0x0001_041B, "Slovak (QWERTY)"),
+    (0x0000_040E, "Hungarian"),
+    (0x0000_041A, "Croatian"),
+    (0x0001_0418, "Romanian (Standard)"),
+    (0x0000_041C, "Albanian"),
+    (0x0000_0425, "Estonian"),
+    (0x0001_0427, "Lithuanian"),
+    (0x0002_0427, "Lithuanian Standard"),
+    (0x0001_0426, "Latvian (QWERTY)"),
+    (0x0000_041F, "Turkish Q"),
+    (0x0001_041F, "Turkish F"),
+    (0x0000_042C, "Azerbaijani Latin"),
+    (0x0000_0419, "Russian"),
+    (0x0002_0419, "Russian - Mnemonic"),
+    (0x0000_0422, "Ukrainian"),
+    (0x0000_0423, "Belarusian"),
+    (0x0000_0402, "Bulgarian (Typewriter)"),
+    (0x0004_0402, "Bulgarian (Phonetic Traditional)"),
+    (0x0000_0C1A, "Serbian (Cyrillic)"),
+    (0x0000_042F, "Macedonian"),
+    (0x0000_043F, "Kazakh"),
+    (0x0000_0408, "Greek"),
+    (0x0006_0408, "Greek Polytonic"),
+    (0x0000_040D, "Hebrew"),
+    (0x0000_0401, "Arabic (101)"),
+    (0x0005_0429, "Persian (Standard)"),
+    (0x0001_0437, "Georgian (QWERTY)"),
+    (0x0000_041E, "Thai Kedmanee"),
+    (0x0001_041E, "Thai Pattachote"),
+    (0x0000_042A, "Vietnamese"),
+];
+
+/// The name Windows gives a layout Ony knows.
+pub fn layout_name(klid: u32) -> Option<&'static str> {
+    WINDOWS_LAYOUTS.iter().find(|(k, _)| *k == klid).map(|(_, name)| *name)
+}
+
+/// Which layout a session is given, as the `rdpKeyboardLayout` preference and the
+/// `OnyRdpKeyboardLayout` attribute write it: "auto", or a KLID as eight hex digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutChoice {
+    /// On a Mac, the Mac's own layout when Windows has it; elsewhere none is announced.
+    Automatic,
+    /// This layout, whatever the keyboard here is.
+    Layout(u32),
+}
+
+impl LayoutChoice {
+    /// None for anything else, a layout Ony does not know included: then the next place to
+    /// look decides (the connection's folders, then Settings, then Automatic).
+    pub fn parse(value: &str) -> Option<LayoutChoice> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("auto") {
+            return Some(LayoutChoice::Automatic);
+        }
+        if value.len() != 8 {
+            return None;
+        }
+        let klid = u32::from_str_radix(value, 16).ok()?;
+        layout_name(klid).map(|_| LayoutChoice::Layout(klid))
+    }
+
+    /// As it is written down.
+    pub fn value(self) -> String {
+        match self {
+            LayoutChoice::Automatic => "auto".to_owned(),
+            LayoutChoice::Layout(klid) => format!("{klid:08X}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use Action::*;
     use SpecialKey::*;
+
+    #[test]
+    fn every_layout_the_automatic_choice_can_make_can_be_chosen() {
+        let ids = [
+            "US",
+            "ABC-India",
+            "USInternational-PC",
+            "Dvorak",
+            "Dvorak-Left",
+            "Dvorak-Right",
+            "Maori",
+            "Maltese",
+            "British-PC",
+            "Irish",
+            "Welsh",
+            "Canadian-CSA",
+            "CanadianFrench-PC",
+            "German",
+            "SwissGerman",
+            "SwissFrench",
+            "French",
+            "French-PC",
+            "Italian-Pro",
+            "Spanish-ISO",
+            "LatinAmerican",
+            "Portuguese",
+            "Brazilian-ABNT2",
+            "Swedish",
+            "Finnish",
+            "FinnishExtended",
+            "FinnishSami-PC",
+            "Danish",
+            "Norwegian",
+            "Icelandic",
+            "Faroese",
+            "PolishPro",
+            "Polish",
+            "Czech",
+            "Czech-QWERTY",
+            "Slovak",
+            "Slovak-QWERTY",
+            "Hungarian",
+            "Croatian-PC",
+            "Romanian-Standard",
+            "Albanian",
+            "Estonian",
+            "Lithuanian",
+            "Lithuanian-LST1582",
+            "Latvian",
+            "Turkish-Standard",
+            "Turkish-QWERTY-PC",
+            "Azeri",
+            "RussianWin",
+            "Russian-Phonetic",
+            "Ukrainian-PC",
+            "Byelorussian",
+            "Bulgarian",
+            "Bulgarian-Phonetic",
+            "Serbian",
+            "Macedonian",
+            "Kazakh",
+            "Greek",
+            "GreekPolytonic",
+            "Hebrew-PC",
+            "ArabicPC",
+            "Persian-ISIRI2901",
+            "Georgian-QWERTY",
+            "Thai",
+            "Thai-PattaChote",
+            "Vietnamese",
+        ];
+        for id in ids {
+            let (klid, _) = klid_for_input_source(&format!("com.apple.keylayout.{id}")).unwrap();
+            assert!(layout_name(klid).is_some(), "{id}: {klid:08X} has no name");
+        }
+        let mut klids: Vec<u32> = WINDOWS_LAYOUTS.iter().map(|(k, _)| *k).collect();
+        klids.sort_unstable();
+        klids.dedup();
+        assert_eq!(klids.len(), WINDOWS_LAYOUTS.len(), "a layout is listed twice");
+    }
+
+    #[test]
+    fn a_layout_choice_reads_as_it_is_written() {
+        assert_eq!(LayoutChoice::parse("auto"), Some(LayoutChoice::Automatic));
+        assert_eq!(LayoutChoice::parse(" Auto "), Some(LayoutChoice::Automatic));
+        assert_eq!(LayoutChoice::parse("0001041F"), Some(LayoutChoice::Layout(0x0001_041F)));
+        assert_eq!(LayoutChoice::parse("0001041f"), Some(LayoutChoice::Layout(0x0001_041F)));
+        assert_eq!(LayoutChoice::Layout(0x0001_041F).value(), "0001041F");
+        assert_eq!(LayoutChoice::Automatic.value(), "auto");
+        // Not a choice: the next place to look decides.
+        for nonsense in ["", "41F", "0000041F0", "12345678", "German", "0x00000407"] {
+            assert_eq!(LayoutChoice::parse(nonsense), None, "{nonsense:?}");
+        }
+    }
 
     fn key(code: u16, down: bool, m: Modifiers, chars: &str, ignoring: &str) -> MacKey {
         MacKey { code, down, modifiers: m, characters: chars.into(), characters_ignoring: ignoring.into() }

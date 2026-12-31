@@ -1878,6 +1878,7 @@ mod rdp {
             authentication_level: String::new(),
             // The connection says nothing, so the setting set above decides.
             keep_awake: None,
+            keyboard_layout: None,
             local_port: None,
         };
         let store = Arc::new(ony_rdp::trust::Store::in_memory());
@@ -1932,6 +1933,7 @@ mod rdp {
             authentication_level: String::new(),
             // Nothing but this test may move the pointer here, whatever the setting says.
             keep_awake: Some(false),
+            keyboard_layout: None,
             local_port: None,
         };
         let store = Arc::new(ony_rdp::trust::Store::in_memory());
@@ -2154,6 +2156,51 @@ async fn a_connection_can_say_whether_its_desktop_is_kept_awake(cx: &mut TestApp
     // Back to Settings: the attribute goes away rather than being written empty, so a file
     // that never used it saves as it loaded.
     editor.update(cx, |e, cx| e.choose_keep_awake("", cx));
+    assert_eq!(stored(cx), (None, Some("false".to_owned()), None));
+    assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
+}
+
+/// The connection's own keyboard layout: written when one is picked, gone when it defers to
+/// Settings again, and what the RDP tab is given.
+#[gpui_kit::test]
+async fn a_connection_can_choose_its_keyboard_layout(cx: &mut TestAppContext) {
+    use ony_core::model::{INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE, KEYBOARD_LAYOUT_ATTRIBUTE};
+    use ony_rdp::keys::LayoutChoice;
+
+    setup(cx);
+    let (path, id) = file_with_connection("keyboard-layout.ony");
+    let (window, ws) = open(cx, &path);
+    cx.wait_for(window, Duration::from_secs(2), |_, cx| ws.read(cx).doc.is_some()).await;
+    cx.update_window(window, |_, window, cx| ws.update(cx, |w, cx| w.edit_named("Box", window, cx))).unwrap();
+    let editor = cx.update(|cx| ws.read(cx).editor.as_ref().and_then(|e| e.upgrade()).expect("the editor"));
+    let stored = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let doc = ws.read(cx).doc.as_ref().unwrap();
+            let c = doc.cons();
+            let n = c.all_nodes().into_iter().find(|&n| c.get(n).is_some_and(|x| x.id() == id)).unwrap();
+            let node = c.get(n).unwrap();
+            let local = crate::rdp_view::Local::of(Prefs::global(cx));
+            (
+                node.attr(KEYBOARD_LAYOUT_ATTRIBUTE).map(str::to_owned),
+                node.attr(INHERIT_KEYBOARD_LAYOUT_ATTRIBUTE).map(str::to_owned),
+                crate::rdp_view::target(doc, n, &local).keyboard_layout,
+            )
+        })
+    };
+    assert_eq!(stored(cx), (None, None, None), "a new connection leaves it to Settings");
+
+    editor.update(cx, |e, cx| e.choose_keyboard_layout("0001041F", cx));
+    assert_eq!(
+        stored(cx),
+        (Some("0001041F".to_owned()), Some("false".to_owned()), Some(LayoutChoice::Layout(0x0001_041F))),
+        "Turkish F"
+    );
+
+    editor.update(cx, |e, cx| e.choose_keyboard_layout("auto", cx));
+    assert_eq!(stored(cx), (Some("auto".to_owned()), Some("false".to_owned()), Some(LayoutChoice::Automatic)));
+
+    // Back to Settings: the attribute goes away rather than being written empty.
+    editor.update(cx, |e, cx| e.choose_keyboard_layout("", cx));
     assert_eq!(stored(cx), (None, Some("false".to_owned()), None));
     assert!(cx.update(|cx| ws.read(cx).dirty), "an edit");
 }
