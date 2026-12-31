@@ -94,6 +94,12 @@ case "$target" in
                 $sudo apt-get install -y -qq "$@"
             }
             needed=$LINUX_APT_PACKAGES later=$LINUX_APT_LATER_PACKAGES
+            # FreeRDP 3 built from source counts as there: releases older than Ubuntu 24.04 and
+            # Debian 13 have no package of it (packaging/linux/release.Dockerfile builds it).
+            if pkg-config --exists freerdp3 freerdp-client3 winpr3 2>/dev/null; then
+                say "FreeRDP" "$(pkg-config --modversion freerdp3), not from apt ($(cd "$(pkg-config --variable=libdir freerdp3)" && pwd -P))"
+                needed=$(printf '%s\n' $needed | grep -vx 'freerdp3-dev\|libwinpr3-dev' | tr '\n' ' ')
+            fi
         elif command -v dnf >/dev/null; then
             installed() { rpm -q "$1" >/dev/null 2>&1; }
             install_them() { $sudo dnf install -y -q "$@"; }

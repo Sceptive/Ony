@@ -1,19 +1,56 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Where scripts/release-linux.sh builds the packages of the architecture its machine is not, run
-# under QEMU. What Ony builds with (build/deps.env, rust-toolchain.toml) and the packaging tools;
-# the source is mounted, not copied in. Ubuntu 24.04 is what decides which glibc those packages
-# need. A new version here is a deps/ change: the version and its sha256s from the release page.
-FROM ubuntu:24.04
+# Where scripts/release-linux.sh builds the Linux packages, of every architecture: this machine's
+# natively, the other one under QEMU. What Ony builds with (build/deps.env, rust-toolchain.toml)
+# and the packaging tools; the source is mounted, not copied in.
+#
+# Ubuntu 22.04 is what decides which glibc the packages need: 2.35, LINUX_RELEASE_GLIBC in
+# build/deps.env, which scripts/package-linux.sh holds them to. It is the oldest Ubuntu LTS in
+# standard support, which the AppImage catalog tests on. Move it on, together with that value,
+# when 22.04 leaves standard support (April 2027).
+#
+# A new version here is a deps/ change: the version and its sha256s from the release page.
+FROM ubuntu:22.04
 ARG TARGETARCH
-ENV DEBIAN_FRONTEND=noninteractive RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
-RUN apt-get update -qq && apt-get install -y -qq ca-certificates curl git file openssl appstream rustup
+ENV DEBIAN_FRONTEND=noninteractive RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN apt-get update -qq && apt-get install -y -qq ca-certificates curl git file openssl appstream \
+        build-essential pkg-config cmake ninja-build
+# Rust's installer: 22.04 has no rustup package. The toolchain itself is rust-toolchain.toml's.
+RUN set -eu; case "$TARGETARCH" in \
+        amd64) t=x86_64-unknown-linux-gnu; s=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;; \
+        arm64) t=aarch64-unknown-linux-gnu; s=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;; \
+        *) echo "no rustup pinned for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    cd /tmp; curl -fsSL --proto '=https' -o rustup-init "https://static.rust-lang.org/rustup/archive/1.29.4/$t/rustup-init"; \
+    printf '%s  rustup-init\n' "$s" | sha256sum -c -; \
+    chmod +x rustup-init; ./rustup-init -y -q --no-modify-path --profile minimal --default-toolchain none; rm rustup-init
+# FreeRDP 3, which 22.04 does not have (it has 2), from source: the version and sha256 of
+# packaging/linux/app.ony.Ony.yml, so both packages carry the same. The libraries only, with
+# what the RDP engine can use: sound through ALSA and PulseAudio, H.264 through FFmpeg,
+# Kerberos, smart cards, Azure AD logins and clipboard files. Installed in /usr/local, where
+# pkg-config and the loader look, and install-deps.sh then counts it as there.
+RUN set -eu; \
+    apt-get install -y -qq libssl-dev libjpeg-dev zlib1g-dev libasound2-dev libpulse-dev \
+        libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libusb-1.0-0-dev libkrb5-dev \
+        libpcsclite-dev libcjson-dev libfuse3-dev libicu-dev; \
+    cd /tmp; curl -fsSL --proto '=https' -o freerdp.tar.gz https://github.com/FreeRDP/FreeRDP/releases/download/3.33.1/freerdp-3.33.1.tar.gz; \
+    printf '%s  freerdp.tar.gz\n' 4431bbf04d370545cfe2924b9d9f116b95c90c64ff156b2550bbaf82d34e7124 | sha256sum -c -; \
+    tar -xzf freerdp.tar.gz; \
+    cmake -G Ninja -S freerdp-3.33.1 -B freerdp-build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=lib \
+        -DWITH_SERVER=OFF -DWITH_SAMPLE=OFF -DWITH_X11=OFF -DWITH_WAYLAND=OFF -DWITH_CLIENT_SDL=OFF \
+        -DWITH_CUPS=OFF -DWITH_LIBSYSTEMD=OFF -DWITH_MANPAGES=OFF \
+        -DWITH_ALSA=ON -DWITH_PULSE=ON -DWITH_FFMPEG=ON -DWITH_SWSCALE=ON -DWITH_KRB5=ON \
+        -DWITH_PCSC=ON -DWITH_FUSE=ON -DWITH_CJSON_REQUIRED=ON; \
+    cmake --build freerdp-build; cmake --install freerdp-build; ldconfig; \
+    install -Dm644 freerdp-3.33.1/LICENSE /usr/local/share/doc/freerdp/copyright; \
+    rm -rf freerdp.tar.gz freerdp-3.33.1 freerdp-build
 COPY rust-toolchain.toml build/deps.env /ony/
 COPY scripts/install-deps.sh /ony/scripts/
 RUN mkdir -p /ony/build && mv /ony/deps.env /ony/build/ && cd /ony \
     && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" \
-        --no-self-update --profile minimal --component rustfmt --component clippy \
-    && scripts/install-deps.sh && chmod -R a+rX /opt/rustup
+        --profile minimal --component rustfmt --component clippy \
+    && scripts/install-deps.sh && chmod -R a+rX /opt/rustup /opt/cargo
 # linuxdeploy is unpacked here: an AppImage carries a mark in its ELF header that keeps the
 # kernel from handing it to QEMU, so the mark is cleared (after the checksum) to run it once.
 RUN set -eu; case "$TARGETARCH" in \

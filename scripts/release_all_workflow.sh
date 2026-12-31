@@ -477,7 +477,7 @@ check_windows_numbers() {
 # --- build ----------------------------------------------------------------------------------------
 
 build() {
-    local platform state commit build files=() item="" target buildinfo
+    local platform state commit build files=() item="" target buildinfo built_in=""
     platform=$(this_platform)
     [ -z "$arch" ] || [ "$platform" = linux ] || die "--arch is for Linux"
     state=$(release_state)
@@ -515,7 +515,10 @@ build() {
             sums="dist/Ony-$version-linux-$a.sha256"
             [ -s "$sums" ] || die "$sums was not made"
             while read -r _ name; do files+=("dist/$(sums_file "$name")"); done < "$sums"
-            [ "$a" = "$(uname -m)" ] && target=$a-unknown-linux-gnu || target=
+            # Built in release-linux.sh's container, from its clone of the commit.
+            target=$a-unknown-linux-gnu
+            built_in="target/release-$a/src/"
+            [ -f "${built_in}dist/$target/BUILDINFO" ] || die "${built_in}dist/$target/BUILDINFO was not made"
             ;;
         windows)
             $skip_build || {
@@ -537,11 +540,12 @@ build() {
     for f in "${files[@]}"; do [ -s "$f" ] || die "$f was not made"; done
 
     # Made from this commit, and nothing else: the build says so.
-    buildinfo="dist/$target/BUILDINFO"
+    buildinfo="${built_in}dist/$target/BUILDINFO"
     if [ -n "$target" ] && [ -f "$buildinfo" ]; then
         local built
         built=$(sed -n 's/^commit: *//p' "$buildinfo")
-        [ "$built" = "$(git rev-parse --short HEAD)" ] || die "$buildinfo says it was built from '$built', not from $(git rev-parse --short HEAD)"
+        # By prefix: a clone (release-linux.sh's) may shorten hashes to another length.
+        [ -n "$built" ] && [[ "$(git rev-parse HEAD)" == "$built"* ]] || die "$buildinfo says it was built from '$built', not from $(git rev-parse --short HEAD)"
     fi
 
     mkdir -p "$work"
